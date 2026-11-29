@@ -1039,9 +1039,12 @@ function updateSelChip(){
 }
 function focusNode(id){gFocus=id; leaveSearch(id); graphOpen.add(id); select(id,true); requestAnimationFrame(()=>graphFit());}
 function clearFocus(){gFocus=null; renderGraph(); requestAnimationFrame(()=>graphFit());}
-// "Land" on a search result: pin the node + its lineage, then drop the search filter.
+// "Land" on a search result: pin everything the search view shows (so expanding or
+// collapsing one node there does not drop the other matches), pin the node + its
+// lineage, then drop the search filter. Reset clears the pins.
 function leaveSearch(id){
   if(!state.q) return;
+  for(const s of graphVisible().keys()) if(byId.has(s)){ gPinned.add(s); graphFolded.delete(s); }
   if(byId.has(id)){ gPinned.add(id); graphFolded.delete(id); graphOpenUp.add(id);
     for(const a of ancestorSet(id)){ gPinned.add(a); graphFolded.delete(a); graphOpenUp.add(a); } }
   state.q=""; $("#search").value="";
@@ -1077,12 +1080,14 @@ function expandAllAncestors(id){
   renderGraph(); requestAnimationFrame(graphFit);
 }
 function collapseDescendants(id){
+  leaveSearch(id);   // the search view ignores open/folded state: leave it first
   for(const d of descendantSet(id)){ graphFolded.add(d); graphOpen.delete(d); graphOpenUp.delete(d); graphCap.delete(d); gPinned.delete(d); }
   graphOpen.delete(id); graphCap.delete(id);
   for(const s of [...gSel]) if(!canShowGraph(s)) gSel.delete(s);
   if(selected&&!canShowGraph(selected)) closeDrawer(); else renderGraph();
 }
 function collapseAncestors(id){
+  leaveSearch(id);
   for(const a of ancestorSet(id)){ if(isRoot(a))continue; graphFolded.add(a); graphOpen.delete(a); graphOpenUp.delete(a); gPinned.delete(a); }
   graphOpenUp.delete(id);
   for(const s of [...gSel]) if(!canShowGraph(s)) gSel.delete(s);
