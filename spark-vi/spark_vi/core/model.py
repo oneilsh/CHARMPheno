@@ -93,7 +93,8 @@ class VIModel(ABC):
 
         Default implementation is correct for models whose statistics live
         in dense NumPy arrays (most exponential-family VI models). Override
-        for sparse or structured statistics (see RISKS_AND_MITIGATIONS.md).
+        for sparse or structured statistics (the DAG-gated model's row-sparse
+        statistics are an example).
         """
         keys = set(a) | set(b)
         out: dict[str, np.ndarray] = {}

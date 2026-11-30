@@ -64,7 +64,9 @@ ALLOWLIST = (
 LEAK_PATTERNS = {
     "ADR reference": re.compile(r"\bADRs? ?\d{2,4}\b"),
     "CHARMPheno docs path": re.compile(
-        r"docs/(decisions|architecture|experiments|insights|reports|superpowers)\b"),
+        r"docs/(decisions|architecture|experiments|insights|reports|superpowers)\b"
+        r"|RISKS_AND_MITIGATIONS|SPARK_VI_FRAMEWORK|TOPIC_STATE_MODELING|LABEL_RULES"
+        r"|META_process|REVIEW_LOG|AGENTS\.md|CLAUDE\.md"),
     "experiment number": re.compile(r"\b[Ee]xp(eriment)?s?\.? ?0?\d{3,4}\b"),
     "insight number": re.compile(r"\b[Ii]nsights? ?0?\d{3,4}\b"),
     "CHARMPheno name": re.compile(r"charmpheno", re.IGNORECASE),

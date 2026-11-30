@@ -129,7 +129,7 @@ def test_leak_patterns_catch_the_kinds_we_care_about():
         "(ADR 0047)", "docs/insights/0106.md", "exp 0176", "Insight 0106",
         "charmpheno.readout", "All of Us", "OMOP concept", "MONDO:0000001",
         "/home/dataproc/workspace/runs", "C2024Q3R5", "someone@example.org",
-        "(spec R14.2)"]
+        "(spec R14.2)", "see RISKS_AND_MITIGATIONS.md"]
         for k, p in pub.LEAK_PATTERNS.items() if p.search(line)}
     assert hits == set(pub.LEAK_PATTERNS)
     clean = ["the ELBO", "expElogbeta", "Experiments show", "a DAG of 1000 nodes",
