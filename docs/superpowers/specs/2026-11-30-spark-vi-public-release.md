@@ -121,12 +121,18 @@ DOI.
 `charmpheno/tests/test_lda_compare.py` into spark-vi (its only external-implementation
 check; two spark-vi docstrings already point at it).
 
+## Settled after acceptance (maintainer, 2026-11-30)
+
+- **STM example:** the corpus R's `stm` package uses (poliblog), with a one-time
+  comparison against R's `stm` run offline under `benchmarks/` (D6 still holds: no R
+  in the package or CI); revisit if it becomes a burden.
+- **Python 3.13:** supported. pyspark 3.5 does not support 3.13, so the CI matrix
+  pairs 3.13 with pyspark 4.x only; the declared range stays `>=3.10`.
+- **First public release:** `0.2.0`, marking the breaking changes since the
+  never-released `0.1.0`.
+
 ## Open
 
-- The STM example corpus (R7.2).
-- Python 3.13 (depends on the pyspark versions in the CI matrix).
-- Whether the first public release is `0.1.0` or a `0.2.0` that marks the breaking
-  changes since the never-released `0.1.0`.
-- Push access: this session can read `oneilsh/spark-vi` but not push to it until the
-  Claude GitHub App has access to the repository (or the maintainer pushes the
-  snapshot commits the script prepares).
+- Push access: pushing to `oneilsh/spark-vi` is refused (403) until the Claude GitHub
+  App has access to the repository; until then the script stops at a local snapshot
+  commit.
