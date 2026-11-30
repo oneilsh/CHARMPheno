@@ -1,0 +1,3 @@
+# Leak-check exceptions for scripts/publish_spark_vi.py: a hit on a line of `path`
+# that contains `substring` is allowed. One per line:  path :: substring
+# Keep this short; every entry is a line the public repository is meant to carry.
