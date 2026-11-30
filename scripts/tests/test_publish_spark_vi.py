@@ -133,7 +133,8 @@ def test_leak_patterns_catch_the_kinds_we_care_about():
         for k, p in pub.LEAK_PATTERNS.items() if p.search(line)}
     assert hits == set(pub.LEAK_PATTERNS)
     clean = ["the ELBO", "expElogbeta", "Experiments show", "a DAG of 1000 nodes",
-             "insight into", "adr_ok = 1", "the spec says", "R2 score", "wp = 3"]
+             "insight into", "adr_ok = 1", "the spec says", "R2 score", "wp = 3",
+             "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js"]
     assert not [line for line in clean for p in pub.LEAK_PATTERNS.values()
                 if p.search(line)]
 

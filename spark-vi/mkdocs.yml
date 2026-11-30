@@ -1,0 +1,102 @@
+site_name: spark-vi
+site_description: Stochastic variational inference on Spark, with an in-memory engine under the same model contract
+site_url: https://oneilsh.github.io/spark-vi/
+repo_url: https://github.com/oneilsh/spark-vi
+repo_name: oneilsh/spark-vi
+edit_uri: ""
+copyright: Copyright &copy; 2026 Shawn T. O'Neil, MIT License
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: {icon: material/brightness-7, name: Switch to dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: {icon: material/brightness-4, name: Switch to light mode}
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Concepts:
+      - The model contract: concepts/model-contract.md
+      - Two engines: concepts/engines.md
+      - The training loop: concepts/training.md
+      - Saving, checkpoints and resume: concepts/persistence.md
+      - Performance: concepts/performance.md
+  - Models:
+      - LDA: models/lda.md
+      - HDP: models/hdp.md
+      - Structural topic model: models/stm.md
+      - DAG-gated LDA: models/dag-gated.md
+  - API reference:
+      - spark_vi.core: api/core.md
+      - spark_vi.models: api/models.md
+      - spark_vi.mllib: api/mllib.md
+      - spark_vi.dag: api/dag.md
+      - spark_vi.eval.topic: api/eval.md
+      - spark_vi.io and diagnostics: api/io.md
+  - Design notes:
+      - design/README.md
+      - Two engines, one contract: design/two-engines.md
+      - Minibatch sampling: design/minibatch-sampling.md
+      - Persistence: design/persistence.md
+      - MLlib stages: design/mllib-stages.md
+      - Broadcasts: design/broadcasts.md
+      - BLAS threads: design/blas-threads.md
+      - LDA: design/lda.md
+      - HDP: design/hdp.md
+      - Coherence: design/coherence.md
+      - STM: design/stm.md
+      - STM covariates: design/stm-covariates.md
+      - Spectral initialization: design/spectral-init.md
+      - DAG-gated LDA: design/dag-gated.md
+  - Changelog: changelog.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - footnotes
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: ["."]
+          options:
+            docstring_style: google
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            members_order: source
+            merge_init_into_class: true
+            filters: ["!^_"]
+            heading_level: 2
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
