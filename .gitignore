@@ -54,6 +54,7 @@ data/
 !**/tests/data/
 !tests/*/data/
 !dashboard/public/data/
+!spark-vi/examples/data/   # small, public example inputs (e.g. a PubMed id list)
 
 # Free-form exploratory notebooks
 notebooks/exploratory/
