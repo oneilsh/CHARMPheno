@@ -2,7 +2,7 @@
 
 Covers: formula parsing, validation rejecting stateful transforms,
 schema-frame categorical discovery, ModelSpec construction, and the spec's JSON
-persistence (ADR 0056).
+persistence (docs/design/stm-covariates.md).
 """
 from __future__ import annotations
 
@@ -119,7 +119,7 @@ class TestFormulaVariables:
 class TestCovariateSpecState:
     """The saved covariate spec is JSON (formula + schema-frame), never a pickle;
     rebuilding the ModelSpec from it must encode any row exactly as the fitted spec
-    does (ADR 0056)."""
+    does."""
 
     def _schema_frame(self):
         return pd.DataFrame({

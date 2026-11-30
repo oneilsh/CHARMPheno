@@ -4,10 +4,10 @@ The engine's lambda starts from its random Gamma draw; under the leaves-first ga
 schedule (`set_gate_schedule`) each node block is additionally seeded from the
 documents its gate admits, the moment it opens (and, with `leaves=True`, the leaf
 blocks at iteration 0). This module builds those seed rows in one distributed pass
-over the cached document RDD (ADR 0047 closure discipline), or over an in-memory
+over the cached document RDD (docs/design/broadcasts.md closure discipline), or over an in-memory
 sequence of documents for a fit without Spark (LocalRunner): the same accumulation
 code runs either way. The DAG spectral
-(anchor-word) init that used to live here was removed by ADR 0050; the flat
+(anchor-word) init that used to live here was removed (docs/design/dag-gated.md); the flat
 anchor-word init for the STM stays in `spectral_init.py`.
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ def gate_open_seed_counts(docs, lay, V: int, *, mode: str = "subtree",
     Why counts, not a fit: the seed only has to make a block competitive when it
     opens (`DagGatedOnlineLDA.set_gate_schedule`); the gated EM then strips what the
     already-sharp children and background explain. The cost is one pass of the
-    E-step's own sparse scatter without CAVI. ADR 0047: the layout rides a broadcast,
+    E-step's own sparse scatter without CAVI. Closure discipline: the layout rides a broadcast,
     per-partition accumulators are allocated executor-side, the reduction identity is
     a None sentinel, and the broadcast is destroyed after the pass.
     `docs` is an RDD of documents or an in-memory iterable of them (a fit without
@@ -110,7 +110,7 @@ def _accumulate(docs, part, comb, lay, rows, V, *, depth):
     """Run `part(docs_iter, lay, rows, V)` (a generator yielding one accumulator or
     None) over `docs` and merge with `comb`.
 
-    An RDD: per partition, with `lay` and `rows` on broadcasts (ADR 0047: no
+    An RDD: per partition, with `lay` and `rows` on broadcasts (no
     structure in the task closure) destroyed after the pass, and a treeReduce of
     `depth`. Anything else is an in-memory iterable of documents: one accumulator
     over all of them. Same float32 accumulation either way; word counts are integers,
@@ -150,7 +150,7 @@ def _subtree_part(docs, L, R, V):
 
 
 def _sum_or_none(a, b):
-    """treeReduce combine with the None identity (ADR 0047), for one array or a
+    """treeReduce combine with the None identity (docs/design/broadcasts.md), for one array or a
     tuple of arrays."""
     if a is None:
         return b
@@ -188,7 +188,7 @@ def _balanced_part(docs, L, rows, V):
 def _balanced_seed(docs, lay, V: int, own_idx: dict, *, leaves: bool = False):
     """`gate_open_seed_counts(mode="balanced")`: one pass accumulating, per node, the
     word counts of its subtree's documents (S) and of the documents coded at the node
-    itself (O); the driver combines them child-balanced. Same ADR 0047 discipline;
+    itself (O); the driver combines them child-balanced. Same broadcast / None-identity discipline;
     `docs` as in `gate_open_seed_counts`."""
     nodes = list(lay.nodes)
     out = np.zeros((lay.K, V), dtype=np.float64)

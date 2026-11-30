@@ -592,7 +592,7 @@ def test_iteration_summary_handles_small_T():
 
 
 # ---------------------------------------------------------------------------
-# Concentration-hyperparameter optimization tests (ADR 0013).
+# Concentration-hyperparameter optimization tests (docs/design/hdp.md).
 # ---------------------------------------------------------------------------
 
 

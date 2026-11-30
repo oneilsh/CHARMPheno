@@ -6,15 +6,15 @@ Distributed variational inference for PySpark.
 `VIModel` and implement three methods; the framework handles Spark
 orchestration, the training loop, convergence monitoring, and model export.
 
-See the [framework design](../docs/architecture/SPARK_VI_FRAMEWORK.md) for the
-architectural context and [CHARMPheno](../README.md) for the project this
-framework was extracted from.
+The design notes in [docs/design/](docs/design/) record why the engines, models and
+persistence take the shape they do. The framework was extracted from a clinical
+phenotyping project.
 
 It ships the engines (`spark_vi.core`: `VIRunner` on Spark, `LocalRunner` in memory),
 topic models with MLlib shims (LDA, online HDP, STM, DAG-gated LDA), label-DAG node-set
 learning (`spark_vi.dag`) and topic evaluation (`spark_vi.eval.topic`). Supervised
-readouts over a fitted model are the application's (CHARMPheno keeps its per-node
-heads in `charmpheno.readout`, ADR 0054).
+readouts over a fitted model belong to the consuming application
+([docs/design/two-engines.md](docs/design/two-engines.md)).
 
 ## License and versions
 

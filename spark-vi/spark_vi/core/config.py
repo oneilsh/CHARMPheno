@@ -1,6 +1,5 @@
 """Training-loop hyperparameters for VIRunner.
 
-See docs/architecture/SPARK_VI_FRAMEWORK.md#viconfig for the design rationale.
 Hoffman, Blei, Wang, Paisley 2013 ("Stochastic Variational Inference") set
 the tau0 / kappa conventions for the Robbins-Monro step size schedule.
 """

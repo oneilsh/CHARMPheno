@@ -1,4 +1,4 @@
-"""spark-vi's own MLlib Params metadata writer/reader (ADR 0055).
+"""spark-vi's own MLlib Params metadata writer/reader (docs/design/mllib-stages.md).
 
 Replaces pyspark's private `DefaultParamsWriter._get_metadata_to_save` /
 `DefaultParamsReader._parseMetaData`. Pinned to MLlib's document two ways: against a
@@ -6,7 +6,7 @@ fixture written by MLlib's (private) writer (`data/metadata_v0`, made by
 `data/make_metadata_v0.py`), which our writer reproduces and our reader reads, and,
 while pyspark still has it, against that writer itself. The pin is for MLlib format
 compatibility (a saved stage MLlib can read), not an old spark-vi layout: saved models
-have no backward compatibility (ADR 0055)."""
+have no backward compatibility."""
 import json
 from pathlib import Path
 

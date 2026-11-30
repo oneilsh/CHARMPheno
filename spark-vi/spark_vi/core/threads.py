@@ -1,11 +1,11 @@
-"""BLAS thread limit around the per-document E-step (scoping report WP6).
+"""BLAS thread limit around the per-document E-step (docs/design/blas-threads.md).
 
 Why a limit at all: every model's E-step is many small per-document matrix
 operations (the LDA-family CAVI's matrix-vector products over a document's distinct
 words; STM's K x K Laplace solves). A multithreaded BLAS splits even those across
 threads, and when several E-step workers share a machine (LocalRunner's forked
 processes, Spark tasks on one executor VM) the threads only contend. Measured
-2026-11-25: on Dataproc workers with the thread variables removed, OpenBLAS took all
+2026-11-25: on Spark cluster workers with the thread variables removed, OpenBLAS took all
 4 cores per process and the DAG-gated CAVI ran ~4x slower at 150 distinct codes per
 document; an STM E-step on a loaded 4-core box ran ~30x slower. The parallelism the
 engines want is across documents (processes, partitions), not inside one product.

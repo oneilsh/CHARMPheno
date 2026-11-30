@@ -53,7 +53,7 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 markers = [
     "slow: integration tests (simulator data, local Spark, minutes-scale)",
-    "cluster: tests that require a real Dataproc cluster (manual only)",
+    "cluster: tests that require a real Spark cluster (manual only)",
 ]
 addopts = "-m 'not slow and not cluster'"
 filterwarnings = [

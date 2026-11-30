@@ -103,7 +103,7 @@ def test_free_offdiagonal_gets_zero_precision_completion():
     Σ value under the block-wise unit-diagonal M-step (no completion): with no
     completion machinery in the fit path, a never-supported cross pair simply
     carries forward, and every diagonal entry is pinned to 1.0 exactly.
-    Spec: docs/superpowers/specs/2026-06-30-stm-gated-sigma-pd-completion-design.md
+    Design: docs/design/stm.md
     """
     from spark_vi.models.topic.stm import OnlineSTM
     K, V, P = 3, 6, 1

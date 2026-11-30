@@ -3,8 +3,8 @@
 Wraps spark_vi.models.topic.online_hdp.OnlineHDP + spark_vi.core.runner.VIRunner so
 the model behaves like a pyspark.ml.clustering.LDA-shaped Estimator/Model
 pair. The shim is a translation layer; all SVI/CAVI logic lives in
-OnlineHDP. See ADR 0012 (docs/decisions/0012-hdp-mllib-shim.md) for the
-design rationale; ADR 0011 covers the underlying model.
+OnlineHDP. See docs/design/mllib-stages.md for the shim's design rationale;
+docs/design/hdp.md covers the underlying model.
 """
 from __future__ import annotations
 
@@ -33,12 +33,12 @@ from spark_vi.models.topic.online_hdp import (
 def _validate_unsupported_params(estimator: "OnlineHDPEstimator") -> None:
     """Raise ValueError for any configuration the shim cannot honor.
 
-    Per ADR 0013, γ/α/η optimization flags are now first-class. Remaining
+    γ/α/η optimization flags are first-class (docs/design/hdp.md). Remaining
     rejections are genuinely-unsupported values:
 
       * optimizer != "online" — we are SVI-only.
       * vector docConcentration — HDP α is scalar (paper Eq 9, doc-stick
-        concentration). The closed-form M-step in ADR 0013 produces a
+        concentration). The closed-form M-step (docs/design/hdp.md) produces a
         single scalar; vector α has no derivation in HDP.
       * vector topicConcentration — HDP η is scalar symmetric Dirichlet
         on the topic-word prior.
@@ -57,7 +57,7 @@ def _validate_unsupported_params(estimator: "OnlineHDPEstimator") -> None:
         if doc_conc is not None and len(doc_conc) > 1:
             raise ValueError(
                 "OnlineHDPEstimator only supports scalar docConcentration "
-                f"(α); got vector of length {len(doc_conc)}. ADR 0011 keeps α "
+                f"(α); got vector of length {len(doc_conc)}. OnlineHDP keeps α "
                 "scalar in v1 (γ/α optimization deferred)."
             )
 
@@ -76,7 +76,7 @@ def _build_model_and_config(
 ) -> tuple[OnlineHDP, VIConfig]:
     """Translate Estimator Params into (OnlineHDP, VIConfig).
 
-    Param mapping (see ADRs 0012, 0013):
+    Param mapping (see docs/design/mllib-stages.md, docs/design/hdp.md):
       k                            → T (corpus truncation)
       docTruncation                → K (doc truncation)
       docConcentration[0]          → α (scalar; default 1.0 if unset)
@@ -179,7 +179,7 @@ class _OnlineHDPParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams):
     )
     docConcentration = Param(
         Params._dummy(), "docConcentration",
-        "doc-stick concentration α (scalar only); see ADR 0011 / 0012",
+        "doc-stick concentration α (scalar only); see docs/design/hdp.md",
         typeConverter=TypeConverters.toListFloat,
     )
     corpusConcentration = Param(
@@ -194,7 +194,7 @@ class _OnlineHDPParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams):
     )
     gammaShape = Param(
         Params._dummy(), "gammaShape",
-        "shape parameter for Gamma init of variational λ; ADR 0011 default 100.0",
+        "shape parameter for Gamma init of variational λ; default 100.0",
         typeConverter=TypeConverters.toFloat,
     )
     caviMaxIter = Param(
@@ -210,21 +210,21 @@ class _OnlineHDPParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams):
     optimizeDocConcentration = Param(
         Params._dummy(), "optimizeDocConcentration",
         "if True, run a closed-form M-step on doc-stick concentration α each "
-        "iteration; default True. See ADR 0013.",
+        "iteration; default True. See docs/design/hdp.md.",
         typeConverter=TypeConverters.toBoolean,
     )
     optimizeCorpusConcentration = Param(
         Params._dummy(), "optimizeCorpusConcentration",
         "if True, run a closed-form M-step on corpus-stick concentration γ each "
         "iteration; default True. HDP-specific extra (no MLlib LDA analog). "
-        "See ADR 0013.",
+        "See docs/design/hdp.md.",
         typeConverter=TypeConverters.toBoolean,
     )
     optimizeTopicConcentration = Param(
         Params._dummy(), "optimizeTopicConcentration",
         "if True, run a scalar Newton step on topic-word concentration η each "
         "iteration; default False (matches LDA — least stable in SVI per "
-        "Hoffman 2010 §3.4). See ADR 0013.",
+        "Hoffman 2010 §3.4). See docs/design/hdp.md.",
         typeConverter=TypeConverters.toBoolean,
     )
 
@@ -233,7 +233,7 @@ class OnlineHDPEstimator(_OnlineHDPParams, Estimator):
     """MLlib-shaped Estimator wrapping spark_vi.models.topic.online_hdp.OnlineHDP.
 
     Param defaults mirror pyspark.ml.clustering.LDA for the shared subset
-    and ADR 0011 for HDP-specific extras (corpusConcentration, docTruncation,
+    and docs/design/hdp.md for HDP-specific extras (corpusConcentration, docTruncation,
     topicConcentration, gammaShape, caviMaxIter, caviTol).
 
     `k` here is the corpus truncation T (upper bound on discoverable topics);
@@ -285,7 +285,7 @@ class OnlineHDPEstimator(_OnlineHDPParams, Estimator):
         self._set_persistence_defaults()
         # Diagnostic-only iteration callback. Stored as an instance attribute
         # rather than a Param because callables aren't MLlib-serializable
-        # (the Estimator is not persisted; the fitted Model is, ADR 0055).
+        # (the Estimator is not persisted; the fitted Model is).
         self._on_iteration = None
         kwargs = self._input_kwargs
         self.setParams(**kwargs)
@@ -420,7 +420,7 @@ class OnlineHDPModel(_OnlineHDPParams, _ResultStagePersistence, Model):
     # matches pyspark.ml.clustering.LDAModel which exposes
     # docConcentration() / topicConcentration() as methods. Values are
     # read from the trained global_params dict so optimize_* flags
-    # surface their post-fit values (ADR 0013); when optimization is off,
+    # surface their post-fit values; when optimization is off,
     # global_params still carries the original constructor inputs because
     # initialize_global seeds them there.
     def trainedAlpha(self) -> float:

@@ -6,11 +6,11 @@ wrapper only adds an observation side-channel. We then assert the exact DESTROY
 count for each terminal branch (max-iterations vs convergence) of fit() —
 destroy, not unpersist, because unpersist frees executor copies only and leaves
 the driver-local pickled temp file behind (one lambda-sized pickle per fit
-iteration: the exp 0104 ENOSPC leak). The proxy implements BOTH methods so
-_destroy_broadcast's primary path is what gets exercised, not its fallback.
+iteration: a long cluster fit once died of a full driver disk, ENOSPC, this way).
+The proxy implements BOTH methods so _destroy_broadcast's primary path is what gets
+exercised, not its fallback.
 
-See docs/architecture/RISKS_AND_MITIGATIONS.md §Broadcast lifecycle for the
-failure mode this guards against.
+See docs/design/broadcasts.md for the failure mode this guards against.
 """
 from unittest.mock import patch
 

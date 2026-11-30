@@ -123,7 +123,7 @@ def test_labels_from_array_column_and_background(spark):
 
 
 def test_int_label_sources_are_refused_with_a_cast_hint(spark):
-    """Node ids are strings (ADR 0053): an array<int> labels column or an integer
+    """Node ids are strings: an array<int> labels column or an integer
     node column in a labels table is refused, naming the cast."""
     docs = spark.createDataFrame([(1, ["a"], [1, 2])],
                                  "doc_id long, words array<string>, nodes array<int>")

@@ -13,8 +13,8 @@ import warnings
 # load, one STM local_update over 1,500 documents took ~80 s with default threads
 # and ~3 s with one, so the STM suite ran for hours. Inherited by local Spark's
 # Python workers and LocalRunner's forked workers. setdefault: an explicit
-# setting in the environment wins. The library-side cap is WP6 of
-# docs/reports/2026-11-24-spark-vi-split-scoping.md.
+# setting in the environment wins. The library-side cap is VIConfig.blas_threads
+# (docs/design/blas-threads.md).
 for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_var, "1")
 
@@ -45,7 +45,7 @@ def spark():
     """
     warnings.filterwarnings("ignore")
     os.environ["SPARK_LOCAL_IP"] = "127.0.0.1"
-    # Pin worker Python to the driver's interpreter. Dataproc presets
+    # Pin worker Python to the driver's interpreter. Some cluster images preset
     # PYSPARK_PYTHON to the cluster's system conda Python, which has a
     # different numpy than our poetry venv; broadcast unpickling then
     # fails across the boundary. sys.executable = the venv we're in.

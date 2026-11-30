@@ -8,7 +8,8 @@ per-topic between-doc variance of eta_hat (Welford) PLUS the mean per-doc Laplac
 posterior variance (diag of nu_d) -- the two terms of the law of total variance --
 pools those per-topic totals over the free, observed topics into one scalar, and
 iterates c toward the self-consistent value. Because c is a single pooled number
-and beta is frozen, no topic can run away (insight 0033).
+and beta is frozen, no topic can run away (a free per-topic variance runs away
+on document-scarce topics in gated fits).
 
 Tests: (a) bounded + climbs above the ~c=1 single-pass estimate on a known-scale
 synthetic; (b) converges within max_iter (last step <= tol*c); (c) the reference

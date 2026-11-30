@@ -205,10 +205,10 @@ def lda_concentration_readout(theta_arr, *, n_bins: int = 50) -> dict:
     path's ConcentrationAcc.summary() schema so a fit driver writes one
     metadata key ("concentration_readout") regardless of model class.
 
-    Lives in spark_vi (not the analysis/ scripts dir) so the cloud fit drivers
-    import it the same way they import the STM readout primitives: the analysis/
-    package is NOT on the Dataproc executor/driver path, so an ``analysis.*``
-    import fails at fit time on the cluster (and the readout was silently
+    Lives in spark_vi (not in an application's driver scripts) so a cluster fit
+    driver imports it the same way it imports the STM readout primitives: a
+    driver-script package is often NOT on a cluster's executor/driver path, so
+    importing the helper from there fails at fit time (and the readout is silently
     omitted). Keeping the pure helper in the shippable spark_vi
     package is the fix.
     """

@@ -21,13 +21,11 @@ Each iteration executes the canonical distributed-VI step:
        iteration count falls relative to `checkpoint_interval`.
 
 The MLlib `OnlineLDAOptimizer` uses an equivalent pattern (with
-treeAggregate); see docs/architecture/SPARK_VI_FRAMEWORK.md and
-docs/decisions/0005-mini-batch-sampling.md for references. Auto-checkpoint
-and resume_from semantics are described in
-docs/decisions/0006-unified-persistence-format.md.
+treeAggregate); see docs/design/minibatch-sampling.md. Auto-checkpoint
+and resume_from semantics are described in docs/design/persistence.md.
 
 Steps 5-6 and all the bookkeeping live in `spark_vi.core.loop.run_svi_loop`,
-shared with the in-memory `LocalRunner` (ADR 0051 §2); this module supplies only
+shared with the in-memory `LocalRunner` (docs/design/two-engines.md); this module supplies only
 the Spark E-step (steps 1-4).
 """
 from __future__ import annotations

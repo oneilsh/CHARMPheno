@@ -3,7 +3,7 @@
 Wraps spark_vi.models.topic.lda.OnlineLDA + spark_vi.core.runner.VIRunner so the
 model behaves like a pyspark.ml.clustering.LDA-shaped Estimator/Model pair.
 The shim is a translation layer; all SVI logic lives in OnlineLDA. See
-ADR 0009 (docs/decisions/0009-mllib-shim.md) for the design rationale.
+docs/design/mllib-stages.md for the design rationale.
 """
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ from spark_vi.models.topic.lda import OnlineLDA
 def _validate_unsupported_params(estimator: "OnlineLDAEstimator") -> None:
     """Raise ValueError for any configuration the shim cannot honor.
 
-    Per ADR 0010 the v0 rejections of `optimizeDocConcentration=True` and
-    vector `docConcentration` are gone — both are now first-class. The
+    The v0 rejections of `optimizeDocConcentration=True` and
+    vector `docConcentration` are gone — both are now first-class (docs/design/lda.md). The
     only remaining rejections are the genuinely unsupported ones:
 
       * optimizer != "online" — we are SVI-only.
@@ -62,7 +62,7 @@ def _build_model_and_config(
 ) -> tuple[OnlineLDA, VIConfig]:
     """Translate Estimator Params into (OnlineLDA, VIConfig).
 
-    Per ADR 0010, docConcentration may be:
+    docConcentration may be:
       * unset / None → broadcast 1/k (symmetric).
       * length-1 list → scalar (broadcast to length-k symmetric).
       * length-k list → asymmetric vector α.
@@ -158,18 +158,18 @@ class _OnlineLDAParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams):
     )
     optimizeDocConcentration = Param(
         Params._dummy(), "optimizeDocConcentration",
-        "whether to optimize α via Newton-Raphson (Blei 2003 App. A.4.2); see ADR 0010",
+        "whether to optimize α via Newton-Raphson (Blei 2003 App. A.4.2); see docs/design/lda.md",
         typeConverter=TypeConverters.toBoolean,
     )
     optimizeTopicConcentration = Param(
         Params._dummy(), "optimizeTopicConcentration",
         "whether to optimize η (symmetric scalar) via Newton-Raphson; "
-        "see ADR 0010",
+        "see docs/design/lda.md",
         typeConverter=TypeConverters.toBoolean,
     )
     gammaShape = Param(
         Params._dummy(), "gammaShape",
-        "shape parameter for Gamma init of variational gamma; ADR 0008 default 100.0",
+        "shape parameter for Gamma init of variational gamma; default 100.0",
         typeConverter=TypeConverters.toFloat,
     )
     caviMaxIter = Param(
@@ -188,7 +188,7 @@ class OnlineLDAEstimator(_OnlineLDAParams, Estimator):
     """MLlib-shaped Estimator wrapping spark_vi.models.topic.lda.OnlineLDA.
 
     Param defaults mirror pyspark.ml.clustering.LDA for the shared subset
-    and ADR 0008 for our extras (gammaShape, caviMaxIter, caviTol).
+    and docs/design/lda.md for our extras (gammaShape, caviMaxIter, caviTol).
     """
 
     @keyword_only
@@ -232,7 +232,7 @@ class OnlineLDAEstimator(_OnlineLDAParams, Estimator):
         self._set_persistence_defaults()
         # Diagnostic-only iteration callback. Stored as an instance attribute
         # rather than a Param because callables aren't MLlib-serializable
-        # (the Estimator is not persisted; the fitted Model is, ADR 0055).
+        # (the Estimator is not persisted; the fitted Model is).
         self._on_iteration = None
         kwargs = self._input_kwargs
         self.setParams(**kwargs)
@@ -361,7 +361,7 @@ class OnlineLDAModel(_OnlineLDAParams, _ResultStagePersistence, Model):
         constructor input either way.
 
         Method (not @property) to match the HDP shim's pattern; see
-        ADR 0012 §"Trained-scalar accessors" for the methods-vs-properties
+        docs/design/mllib-stages.md for the methods-vs-properties
         rationale (the latent collision in this shim was discovered while
         writing the HDP sibling).
         """
@@ -375,7 +375,7 @@ class OnlineLDAModel(_OnlineLDAParams, _ResultStagePersistence, Model):
         initial η.
 
         Method (not @property) to avoid colliding with the same-named Param
-        descriptor — see ADR 0012 §"Trained-scalar accessors".
+        descriptor — see docs/design/mllib-stages.md.
         """
         return float(self._result.global_params["eta"])
 

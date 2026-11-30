@@ -99,7 +99,7 @@ def test_mstep_estimate_sigma_diagonal_keeps_estimated_variance():
 
 def test_mstep_default_still_pins_unit_diagonal():
     # Default (estimate_sigma_diagonal=False, the implicit default): diagonal
-    # stays exactly 1.0 — current ADR 0034 behavior UNCHANGED.
+    # stays exactly 1.0 — current unit-diagonal behavior UNCHANGED.
     m = OnlineSTM(K=2, vocab_size=8, P=1, random_seed=0)
     assert m.estimate_sigma_diagonal is False
     gp = m.initialize_global(None)

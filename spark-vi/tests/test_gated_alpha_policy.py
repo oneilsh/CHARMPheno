@@ -1,7 +1,7 @@
 """Alpha policy for the gated engine: `DagGatedOnlineLDA.set_alpha_policy`, the
 post-construction seam the MLlib estimator uses to turn on the per-node tied
 empirical-Bayes alpha (the frontier histogram exists only once the document RDD
-does). The equalized initial alpha (exp 0121) was removed by ADR 0050. Spark-free.
+does). The earlier equalized initial alpha was removed. Spark-free.
 """
 import numpy as np
 

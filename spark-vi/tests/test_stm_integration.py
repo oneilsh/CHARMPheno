@@ -59,7 +59,7 @@ def test_minibatch_converges_to_neighborhood_of_full_batch():
 
     Failure of either gate is a signal that ρ-blended stochastic-EM on
     Γ, Σ has correctness issues — investigate before shipping STM
-    with mini-batch enabled by default (ADR 0023).
+    with mini-batch enabled by default (docs/design/stm.md).
     """
     K, V, P, D, doc_len = 4, 30, 2, 200, 60
     Gamma_true = np.array([
@@ -95,7 +95,7 @@ def test_minibatch_converges_to_neighborhood_of_full_batch():
         scale = D / batch_size
         # Scale every stat to the full-corpus target. Scaling all keys
         # generically (rather than an explicit allowlist) keeps the gating
-        # stats added by ADR 0027 — XtX_groups, n_docs_per_topic — present;
+        # stats added for lazy block updates — XtX_groups, n_docs_per_topic — present;
         # an earlier hand-picked dict dropped them and update_global raised
         # KeyError('XtX_groups').
         scaled_stats = {
@@ -117,7 +117,7 @@ def test_minibatch_converges_to_neighborhood_of_full_batch():
     sign_match = float(np.mean(np.sign(Gamma_mb_aligned) == np.sign(gp_fb["Gamma"])))
     assert sign_match >= 0.75, (
         f"Mini-batch Γ̂ sign pattern diverges from full-batch: {sign_match=}. "
-        f"Stochastic-EM blending of Γ may have a correctness bug; see ADR 0023."
+        f"Stochastic-EM blending of Γ may have a correctness bug; see docs/design/stm.md."
     )
 
     # ELBO comparison.
@@ -128,7 +128,7 @@ def test_minibatch_converges_to_neighborhood_of_full_batch():
     rel_diff = abs(elbo_mb - elbo_fb) / abs(elbo_fb)
     assert rel_diff < 0.05, (
         f"Mini-batch ELBO too far from full-batch: rel_diff={rel_diff:.3f}. "
-        f"See ADR 0023 mini-batch convergence-to-neighborhood discussion."
+        f"See docs/design/stm.md on mini-batch convergence to a neighborhood."
     )
 
 

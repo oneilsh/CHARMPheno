@@ -33,7 +33,7 @@ Two conventions matter and are easy to get backwards:
     E[beta]) is the actual predictive word distribution and MUST be what
     ``_predictive_loglik`` scores against. Swapping them silently
     miscalibrates every Delta_k.
-  - SCALE ENTERS VIA CORRELATION, NOT RAW SIGMA. Per ADR 0034/0036, the
+  - SCALE ENTERS VIA CORRELATION, NOT RAW SIGMA. Per docs/design/stm.md, the
     fit's Sigma is normalized to a correlation R = Sigma / sqrt(outer(d, d))
     (d = diag(Sigma)) and the scalar generative scale c multiplies R's
     inverse: Sigma_inv_allowed = (1/c) * safe_inverse(R[allowed, allowed]).

@@ -1,11 +1,11 @@
-"""Scalable raw-Gaussian spectral recovery vs the dense oracle (ADR 0032).
+"""Scalable raw-Gaussian spectral recovery vs the dense oracle (docs/design/spectral-init.md).
 
 Task 8 (Phase B) RISK-GATE characterization. The scalable init
 (``scalable_spectral_init_beta``) projects the V×V co-occurrence to V×d via a
 RAW Gaussian sketch (Johnson–Lindenstrauss), d = ``default_projection_dim`` =
 min(V, max(K, 1000)) — a FIXED ~1000 per the Arora et al. 2013 (ICML) and Mimno
 anchor-words reference implementation convention. This is APPROXIMATE — the JL
-projection distorts the anchor geometry by O(1/sqrt(d)). CHARMPheno's purpose
+projection distorts the anchor geometry by O(1/sqrt(d)). The intended use
 is RARE-subgroup phenotype discovery, so the load-bearing empirical question is:
 does the raw-Gaussian projection recover planted topics — ESPECIALLY a thinned
 rare arm — as well as the dense oracle, at a V where d < V?

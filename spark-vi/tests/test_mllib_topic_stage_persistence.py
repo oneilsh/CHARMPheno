@@ -1,4 +1,4 @@
-"""MLlib persistence of OnlineLDAModel / OnlineHDPModel (ADR 0055).
+"""MLlib persistence of OnlineLDAModel / OnlineHDPModel (docs/design/mllib-stages.md).
 
 Both moved from the bare-VIResult `save` / `load` to `_ResultStagePersistence`:
 `<path>/metadata/` (Params) + `<path>/result/` (the VIResult), Pipeline-capable,
@@ -71,7 +71,7 @@ def test_save_refuses_an_existing_path_unless_overwrite(fitted, tmp_path):
 
 
 def test_a_bare_result_directory_is_not_a_saved_stage(fitted, tmp_path):
-    """No backward compatibility (maintainer, ADR 0055): the pre-0055 `save` layout and a
+    """No backward compatibility (maintainer's decision): the earlier `save` layout and a
     saveDir checkpoint are bare VIResult directories; `load` refuses them, and a model
     is wrapped around one instead."""
     from spark_vi.io.export import load_result, save_result

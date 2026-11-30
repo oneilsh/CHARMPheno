@@ -1,3 +1,7 @@
 # Leak-check exceptions for scripts/publish_spark_vi.py: a hit on a line of `path`
 # that contains `substring` is allowed. One per line:  path :: substring
 # Keep this short; every entry is a line the public repository is meant to carry.
+
+# The test asserts the DAG-gated Param help text is domain-neutral by listing the
+# forbidden words; the list itself is the point of the line.
+tests/test_mllib_dag_gated_lda.py :: for word in ("mondo", "hpo", "omop", "clinical"

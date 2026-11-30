@@ -10,7 +10,7 @@ quality (does the fitted beta match the synthetic ground truth?) is
 intentionally NOT tested here; topic collapse at small synthetic-corpus
 scales is a known SVI characteristic (MLlib has the same behavior;
 Hoffman 2010 §4 uses corpora of 100K-352K documents). Recovery is
-verified by the MLlib parity test in charmpheno/tests/test_lda_compare.py
+verified by an MLlib parity test kept outside this package
 which runs both OnlineLDA and pyspark.ml.clustering.LDA on the same
 data and asserts the two implementations agree — any math regression on
 our side will diverge from the reference.

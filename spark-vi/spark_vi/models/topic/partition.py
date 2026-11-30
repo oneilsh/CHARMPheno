@@ -4,7 +4,7 @@ Partitions the K topics into a background block (every document may express it)
 and one contiguous foreground block per group (only that group's documents may
 express it). The engine consumes only the resolved index sets; the contiguous
 layout (background first, then groups in declared order) is a readability
-convention. See docs/superpowers/specs/2026-06-23-gated-stm-background-foreground-design.md.
+convention. See docs/design/stm.md.
 """
 from __future__ import annotations
 

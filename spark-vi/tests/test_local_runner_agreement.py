@@ -1,4 +1,4 @@
-"""LocalRunner agrees with VIRunner on Spark (ADR 0051 §2): the one slow check.
+"""LocalRunner agrees with VIRunner on Spark (docs/design/two-engines.md): the one slow check.
 
 Both engines drive the same loop (`spark_vi.core.loop`) and the same model
 methods, so they can differ only in the E-step's minibatch draw and in floating-

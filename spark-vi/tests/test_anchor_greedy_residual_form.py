@@ -1,5 +1,5 @@
 """The anchor greedy in residual-matrix form equals the basis-reprojection
-form it replaced (exp 0134: 1,200 background anchors made the old
+form it replaced (measured on a real fit: 1,200 background anchors made the old
 O(n^2 V d) Python-loop form unrunnable).
 
 The reference below IS the old implementation, kept here as the oracle:
@@ -114,7 +114,7 @@ def test_dense_greedy_matches_the_reprojection_reference(seed):
 
 @pytest.mark.slow
 def test_projected_greedy_scales_to_a_wide_background():
-    """1,200 anchors from an 11.6k x 2048 sketch is exp 0134's background. The
+    """1,200 anchors from an 11.6k x 2048 sketch is a real fit's background. The
     old form needed days; this must take seconds (no timing assert — the point
     is that it finishes and returns the asked-for count from distinct rows)."""
     rng = np.random.default_rng(3)

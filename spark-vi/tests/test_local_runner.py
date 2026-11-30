@@ -1,4 +1,4 @@
-"""LocalRunner, the in-memory engine (ADR 0051 §2): fast, Spark-free checks.
+"""LocalRunner, the in-memory engine (docs/design/two-engines.md): fast, Spark-free checks.
 
 Agreement with VIRunner on Spark is the one slow test in
 test_local_runner_agreement.py; these pin the sampler, the shared-loop bookkeeping

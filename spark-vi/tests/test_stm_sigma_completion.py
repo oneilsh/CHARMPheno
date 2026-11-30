@@ -1,13 +1,12 @@
 """Σ M-step contract for OnlineSTM.
 
-The gated Σ M-step is block-wise unit-diagonal (ADR 0034): it standardizes the
+The gated Σ M-step is block-wise unit-diagonal (docs/design/stm.md): it standardizes the
 observed per-pair scatter to correlations, lazy-keeps unsupported pairs (support
 N below min_pair_support) at their prior Σ value, and pins the diagonal to 1 —
 no PD completion. (The earlier full-covariance-with-max-determinant-completion
 M-step was retired from the fit path; pd_complete remains a tested linalg
 utility.) The removed inverse-Wishart / diag-shrink knobs stay rejected.
 
-Spec: docs/superpowers/specs/2026-07-01-stm-blockwise-unit-diagonal-correlation-design.md
 """
 from __future__ import annotations
 

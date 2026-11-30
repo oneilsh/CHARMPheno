@@ -21,7 +21,7 @@ Inputs, per domain, are either
 
 Labels come from an array column on the documents (``setLabelsInputCol``) or a long
 table ``(doc_id, node)`` (``setLabelsTable``), collected per document. Node ids are
-strings (ADR 0053): a label source of any other type is refused with a hint to cast
+strings: a label source of any other type is refused with a hint to cast
 it. A document with no labels gets an EMPTY array (a background
 document); a document absent from a domain gets an all-zero vector of that domain's
 width.

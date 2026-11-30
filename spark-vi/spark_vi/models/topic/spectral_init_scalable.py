@@ -2,7 +2,8 @@
 
 The dense anchor-word recipe (``spectral_init.word_cooccurrence``) materializes
 the V×V same-document co-occurrence matrix Q on the driver — O(V²), ~80GB at
-V=100k. ADR 0032 scales it by RANDOM PROJECTION: we never form V×V, instead we
+V=100k. This module scales it by RANDOM PROJECTION (docs/design/spectral-init.md):
+we never form V×V, instead we
 project the co-occurrence rows onto a d-dimensional Gaussian sketch R (V×d) and
 accumulate only the V×d projected matrix QR, plus the V-vectors p_w (word
 marginal = true Q row sums) and df_w (document frequency). Anchor finding and
@@ -304,7 +305,7 @@ def find_anchors_projected(QR: np.ndarray, p_w: np.ndarray, df_w: np.ndarray,
     ``Qbar_proj = QR / p_w[:,None]`` (see ``_row_normalize_projected``) instead of
     the dense ``Qbar``.
 
-    Candidate floor (ADR 0032): a word may BE an anchor only if its absolute
+    Candidate floor: a word may BE an anchor only if its absolute
     document frequency ``df_w[i] >= min_doc_freq``. This replaces the dense
     version's mean-relative ``min_marginal_frac`` floor, which over-excludes
     rare-but-pure signature words (a minority group's signature is below the corpus

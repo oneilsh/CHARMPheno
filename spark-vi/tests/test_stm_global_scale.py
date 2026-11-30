@@ -44,8 +44,9 @@ def test_global_scale_is_pooled_and_unit_correlation():
 
 
 def test_pooling_is_runaway_safe():
-    # One topic (2) has a blown-up residual variance mle_22=1e6 (mimics ess~15 ->
-    # Sigma_var~1e6, exp 0032 / insight 0036: the estimate_sigma_diagonal branch
+    # One topic (2) has a blown-up residual variance mle_22=1e6 (mimics a
+    # document-scarce topic, effective sample size ~15, whose variance ran away in a
+    # real gated fit: the estimate_sigma_diagonal branch
     # would place ~1e6 directly on that topic's own diagonal). Pooling averages the
     # outlier against the other two topics' variance (~4.0 each), and the damping
     # cap additionally bounds a single step's growth to at most tau2_prev * cap.

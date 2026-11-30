@@ -1,6 +1,6 @@
 """A FLAT layout through the gated engine: `tpn=0`, `n_bg=K`.
 
-Exp 0132 (spec 2026-10-06 Part B) fits HSLDA's flat shared topics with the
+A flat-topic baseline (HSLDA's flat shared topics) can be fitted with the
 SAME engine, corpus and saved-fit format as every gated run: every node's
 block is empty, K == n_bg, and every document's allowed set is the whole
 topic range — i.e. plain online LDA, multi-domain λ included, with nothing

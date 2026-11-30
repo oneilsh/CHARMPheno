@@ -369,7 +369,7 @@ def spectral_init_beta(docs, partition, V: int, *, domain_bounds=None) -> np.nda
 
     No in-repo caller passes ``domain_bounds`` here yet: this is the BLOCK-AWARE
     STM entry point (the DAG-gated multi-domain spectral seed that used it was
-    removed by ADR 0050). The passthrough is kept because a
+    since removed). The passthrough is kept because a
     multi-domain STM would need exactly it, and it is covered by
     ``test_spectral_init_beta_threads_domain_bounds_to_both_anchor_passes`` (which
     asserts both anchor passes receive it), not left as untested surface.

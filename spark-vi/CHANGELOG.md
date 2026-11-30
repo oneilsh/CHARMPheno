@@ -12,7 +12,7 @@ change is listed here.
   saved by an earlier version, and a `saveDir` checkpoint, are bare VIResult
   directories: wrap one with `OnlineLDAModel(load_result(dir))` (Params at their
   defaults). A model saved now does not load in earlier versions.
-- STM is an MLlib Estimator / Model pair (ADR 0056): `StreamingSTM` and `STMModel` are
+- STM is an MLlib Estimator / Model pair (docs/design/stm-covariates.md): `StreamingSTM` and `STMModel` are
   replaced by `OnlineSTMEstimator` and `OnlineSTMModel` (also exported from
   `spark_vi.mllib`). The constructor keywords and `fit`'s keywords become camelCase
   Params (`K` -> `k`, `features_col` -> `featuresCol`, `covariates_col` ->
@@ -31,7 +31,7 @@ change is listed here.
 - A saved VIResult (and so a checkpoint, and a model's `result/`) keeps its arrays in
   a fresh `params_<n_iterations>_<random>/` directory named by the manifest's
   `params_dir`, locally as well as remotely; code that read `<dir>/params/*.npy`
-  directly should use `load_result` (ADR 0058). Directories in the old local layout
+  directly should use `load_result` (docs/design/persistence.md). Directories in the old local layout
   still load.
 
 ### Removed
@@ -62,14 +62,14 @@ change is listed here.
   Other submodules are internal.
 - `VIConfig.blas_threads` (default 1): the BLAS thread limit per E-step worker in both
   engines, applied with `threadpoolctl` (a new dependency) and restored afterwards
-  (ADR 0057). Without it, workers sharing a machine can run several times slower.
+  (docs/design/blas-threads.md). Without it, workers sharing a machine can run several times slower.
 - `gate_open_seed_counts` accepts an in-memory list of documents as well as an RDD,
   and `leaves_first_seeds` returns the `(open_seed, init_seed)` pair
   `DagGatedOnlineLDA.set_gate_schedule` takes: a leaves-first DAG-gated fit can run
   with `LocalRunner` and no Spark.
 
 ### Changed
-- `OnlineLDAModel` and `OnlineHDPModel` use MLlib persistence (ADR 0055): `save(path)`
+- `OnlineLDAModel` and `OnlineHDPModel` use MLlib persistence (docs/design/mllib-stages.md): `save(path)`
   writes `metadata/` (Params) and `result/` (the VIResult), refuses an existing path
   (`write().overwrite().save(path)` replaces it), and the models work inside a saved
   `PipelineModel`.
@@ -85,7 +85,7 @@ change is listed here.
 - `DagGatedLDAEstimator(engine="local")` computes the leaves-first seeds and the
   empirical-Bayes α histogram from the documents it collected, not with further Spark
   passes. Same results.
-- Saving is crash-safe in the same way everywhere (ADR 0058): arrays go into a fresh
+- Saving is crash-safe in the same way everywhere (docs/design/persistence.md): arrays go into a fresh
   directory, then the manifest is replaced atomically (`fs.replace_bytes`: temp file
   and rename locally and on HDFS, a direct write on an object store). A crash
   mid-save leaves the previous checkpoint loadable; before, a local crash during

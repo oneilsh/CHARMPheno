@@ -155,7 +155,7 @@ def test_vi_runner_full_batch_uses_undamped_step(spark):
     freezes the parameters while the fixed-point residual is still large -- the fit
     lands short of the batch-VB fixed point and the relative-ELBO early stop fires
     on the vanishing step rather than on convergence (fix 3f71de55; it silently
-    under-fit the exp 0070/0071 full-batch baselines).
+    under-fit earlier full-batch baselines).
 
     Also pins that learning_rate_tau0/kappa are INERT on the full-batch path: the
     values below would give rho_1 = 0.19 if the schedule were (wrongly) applied.

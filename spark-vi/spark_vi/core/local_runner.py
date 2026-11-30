@@ -1,4 +1,4 @@
-"""LocalRunner: the in-memory engine for the same VIModel contract (ADR 0051 §2).
+"""LocalRunner: the in-memory engine for the same VIModel contract (docs/design/two-engines.md).
 
 A corpus often fits in a large machine's memory, and a cluster costs a spin-up; LocalRunner runs a `VIModel` over a Python sequence of rows with no Spark.
 It drives the exact loop VIRunner drives (`spark_vi.core.loop.run_svi_loop`: the

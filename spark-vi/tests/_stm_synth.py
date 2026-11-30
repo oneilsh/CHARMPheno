@@ -254,8 +254,8 @@ def gated_ln_corpus_overlap(*, group_weights, fg_per_group, bg_k, V, D, doc_len,
     [0:C] (the 'common codes appear in every phenotype' effect) and the rest on a
     disjoint per-topic signature block. Unlike gated_ln_corpus (which puts ~89% of
     mass on signatures, so beta trivially separates topics and ABSORBS the
-    per-document concentration, leaving the generative scale nothing to do -- see
-    feedback_synthetic_vocab_overlap / exp 0040), a high shared-mass fraction keeps
+    per-document concentration, leaving the generative scale nothing to do), a
+    high shared-mass fraction keeps
     most tokens ambiguous, so beta CANNOT resolve the topic from tokens alone and
     the prior/scale must do real work. Support-Jaccard lands ~1/3 (pool size = one
     signature block) matching the real HF beta ~0.35; verify per-run with
@@ -864,9 +864,9 @@ def _midrank_auc(scores, y):
 def placement_metrics(profiles, test_labels, lay):
     """The placement scores the SVI-vs-Gibbs equivalence tests compare: per-node
     subtree-membership AUC averaged by depth, MRR and top-2 of the best true frontier
-    node. A patient is positive for node u if any frontier node lies in subtree(u).
-    (The full placement evaluation of the `dag_placement` model class was removed by
-    ADR 0050; this keeps only what the oracle comparison reads.)"""
+    node. A document is positive for node u if any frontier node lies in subtree(u).
+    (The full placement evaluation of the `dag_placement` model class was removed;
+    this keeps only what the oracle comparison reads.)"""
     fronts = [set(t) if hasattr(t, "__iter__") else {t} for t in test_labels]
     P = np.array([[pr[u] for u in lay.nodes] for pr in profiles])
     node_auc = {u: _midrank_auc(P[:, i], [bool(f & lay.subtree(u)) for f in fronts])

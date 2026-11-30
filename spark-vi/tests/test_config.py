@@ -6,7 +6,7 @@ def test_vi_config_defaults_are_sensible():
     from spark_vi.core import VIConfig
 
     cfg = VIConfig()
-    # Hoffman-style defaults (see docs/architecture/SPARK_VI_FRAMEWORK.md).
+    # Hoffman-style defaults.
     assert cfg.max_iterations >= 1
     assert 0.0 < cfg.learning_rate_tau0
     assert 0.0 < cfg.learning_rate_kappa < 1.0

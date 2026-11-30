@@ -7,8 +7,8 @@ on workers (`local_update`), natural-gradient SVI step on the driver
 Notation. We follow Wang's reference-code convention (also used by intel-spark):
   T = corpus-level truncation (paper's K)
   K = doc-level truncation    (paper's T)
-The AISTATS paper inverts these letters; see
-docs/architecture/TOPIC_STATE_MODELING.md "Notation" for the rationale.
+The AISTATS paper inverts these letters; see docs/design/hdp.md for the
+rationale.
 
 References:
   - Wang, Paisley, Blei (2011). "Online Variational Inference for the
@@ -261,7 +261,7 @@ def _doc_e_step(
         # and the intel-spark Scala port both omit the count weighting and sum
         # per-unique-type. Without `* counts_col` the per-iter doc-ELBO trace is
         # not monotonic non-decreasing on docs with peaky counts (regression
-        # caught by test_doc_e_step_per_iter_elbo_nondecreasing). See ADR 0011.
+        # caught by test_doc_e_step_per_iter_elbo_nondecreasing). See docs/design/hdp.md.
         doc_c_term = float(np.sum((Elog_sticks_corpus[None, :] - log_var_phi) * var_phi))
         doc_z_term = float(np.sum((Elog_sticks_doc[None, :] - log_phi) * phi * counts_col))
         data_part = var_phi @ weighted_Elogbeta  # (K, Wt)
@@ -317,10 +317,10 @@ class OnlineHDP(VIModel):
         concentration γ each iteration. Default True — γ optimization is
         the headline appeal of HDP (auto-discovers effective topic count).
         Closed form because Beta(1, γ) admits an exact ELBO maximizer
-        (β* = -N/S); ρ_t damping applied at the call site. See ADR 0013.
+        (β* = -N/S); ρ_t damping applied at the call site. See docs/design/hdp.md.
       optimize_alpha: if True, run a closed-form M-step on the doc-stick
         concentration α each iteration. Default True (matches LDA's
-        optimize_alpha default after ADR 0010). Same Beta(1, α) closed
+        optimize_alpha default, docs/design/lda.md). Same Beta(1, α) closed
         form as γ; sufficient stat accumulated per-doc in local_update.
       optimize_eta: if True, run a scalar Newton step on the symmetric
         Dirichlet topic-word concentration η each iteration. Default
@@ -514,7 +514,7 @@ class OnlineHDP(VIModel):
         """SVI natural-gradient step on (λ, u, v) plus optional M-steps on
         the concentration hyperparameters γ, α, η. Paper Eqs 22-27 cover
         the (λ, u, v) updates; the concentration M-steps are a v3 follow-on
-        documented in ADR 0013.
+        documented in docs/design/hdp.md.
 
         target_stats arrive already corpus-scaled by the runner — i.e.
         lambda_stats here is D × (sum over batch) / batch_size, same for
@@ -553,7 +553,7 @@ class OnlineHDP(VIModel):
         contribution is N · log β + (β − 1) · S, whose derivative
         N/β + S has a single root at β* = -N/S — exact, in one step. η
         on a Dirichlet has no such closed form (gammaln of a sum), so
-        Newton is the cheapest exact iterate. See ADR 0013 for the full
+        Newton is the cheapest exact iterate. See docs/design/hdp.md for the full
         derivation.
         """
         rho = float(learning_rate)

@@ -91,7 +91,7 @@ def test_block_aware_sigma_divisor_uses_per_topic_counts():
 
 
 def test_absent_group_block_left_unchanged_lazy_update():
-    # ADR 0027: a minibatch with NO documents for group 'rare' carries no
+    # Lazy block update: a minibatch with NO documents for group 'rare' carries no
     # information about that block, so its Gamma columns and Sigma entry must be
     # left exactly as-is rather than decaying toward (Gamma=0, Sigma=floor) via
     # a rho-blend toward a target built from zero documents.
@@ -408,7 +408,7 @@ class TestIterationSummary:
     def test_reports_max_variance_topic_identity_and_coherence(self):
         """The per-iter line names the highest-variance topic (the runaway suspect)
         plus its beta peak / effective support, so a variance blowup is attributable
-        to a specific topic and its identification quality (insight 0033)."""
+        to a specific topic and its identification quality."""
         m = OnlineSTM(K=4, vocab_size=12, P=1, random_seed=0)
         gp = m.initialize_global(None)
         Sig = np.eye(4)

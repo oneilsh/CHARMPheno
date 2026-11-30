@@ -5,7 +5,7 @@ Public API:
     from spark_vi.core import VIModel, VIRunner, LocalRunner, VIConfig, VIResult
 
 Two engines run one model contract: VIRunner on Spark, LocalRunner in memory
-(ADR 0051). Pre-built models live in spark_vi.models.topic (LDA, HDP, STM, the
+(docs/design/two-engines.md). Pre-built models live in spark_vi.models.topic (LDA, HDP, STM, the
 DAG-gated LDA) with MLlib shims in spark_vi.mllib. Supervised readouts over a fitted
 model's output (heads, classification metrics) are left to the consuming application.
 """

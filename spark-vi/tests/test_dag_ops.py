@@ -1,7 +1,7 @@
-"""`spark_vi.dag.ops`: the generic graph primitives (ADR 0051).
+"""`spark_vi.dag.ops`: the generic graph primitives.
 
-The transitive reduction and the closure product have their own tests in the charmpheno
-native-DAG suite and the readout's stacked tests; these pin the primitives below them.
+The transitive reduction and the closure product are exercised further by the consuming
+application's own label-DAG and readout tests; these pin the primitives below them.
 """
 import numpy as np
 

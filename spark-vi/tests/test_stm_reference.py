@@ -195,7 +195,8 @@ def test_reference_elbo_finite():
 
 @pytest.mark.slow
 def test_reference_on_is_the_default():
-    """reference_topic now defaults to True (validated default, insight 0030):
+    """reference_topic now defaults to True (validated default: with spectral init,
+    it kept Σ bounded on a real clinical corpus):
     omitting the kwarg is identical to reference_topic=True, and differs from the
     explicit-off (legacy full-K) fit."""
     rng = np.random.default_rng(0)

@@ -6,7 +6,7 @@ public surface for the convenience top-level
 
 Opt-in import path — `import spark_vi` does not transitively load this
 subpackage, so users who don't need MLlib integration don't pay the
-pyspark.ml import cost. Per ADR 0009.
+pyspark.ml import cost. See docs/design/mllib-stages.md.
 """
 from spark_vi.mllib.topic import (
     DagGatedFeaturizer,
