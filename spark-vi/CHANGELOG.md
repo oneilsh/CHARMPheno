@@ -28,6 +28,12 @@ change is listed here.
   `covariate_spec.json`); the old layout (`manifest.json` + `model_spec.pkl` +
   `covariate_names.json` at the top) does not load.
 
+- A saved VIResult (and so a checkpoint, and a model's `result/`) keeps its arrays in
+  a fresh `params_<n_iterations>_<random>/` directory named by the manifest's
+  `params_dir`, locally as well as remotely; code that read `<dir>/params/*.npy`
+  directly should use `load_result` (ADR 0058). Directories in the old local layout
+  still load.
+
 ### Removed
 - `spark_vi.mllib._common._PersistableModel` (internal; replaced by
   `_ResultStagePersistence`).
@@ -70,6 +76,11 @@ change is listed here.
 - `DagGatedLDAEstimator(engine="local")` computes the leaves-first seeds and the
   empirical-Bayes α histogram from the documents it collected, not with further Spark
   passes. Same results.
+- Saving is crash-safe in the same way everywhere (ADR 0058): arrays go into a fresh
+  directory, then the manifest is replaced atomically (`fs.replace_bytes`: temp file
+  and rename locally and on HDFS, a direct write on an object store). A crash
+  mid-save leaves the previous checkpoint loadable; before, a local crash during
+  the renames, or an HDFS crash during the manifest write, could leave it torn.
 - DAG node ids and term ids are strings; a non-string label raises `TypeError`.
 - `DagGatedLDA`: `topicConcentration` accepts one value per domain; a node block is
   flat only when every domain of every one of its topics is flat

@@ -2,17 +2,17 @@
 
 Layout:
     <dir>/
-      manifest.json           # everything except the np.ndarrays
-      params/
+      manifest.json           # everything except the np.ndarrays; names params_dir
+      params_<n>_<random>/    # a fresh directory per save (n = n_iterations)
         <name>.npy            # one file per entry in global_params
-      traces/                 # only created if any vector-valued
-        <name>.npy            # diagnostic_traces entry exists; one
+        traces/               # only created if any vector-valued
+          <name>.npy          # diagnostic_traces entry exists; one
                               # 2D array per trace, shape (n_iter, dim)
 
-On a non-local URI (`hdfs://`, `gs://`, ...) the arrays go to a fresh directory per
-save instead, `params_<n_iterations>_<random>/` (traces under its `traces/`), named by
-the manifest's "params_dir"; see `save_result`. Readers go through `load_result`,
-which reads "params_dir" (default "params").
+The arrays go to a fresh directory on every save, named by the manifest's
+"params_dir"; see `save_result` for why. Readers go through `load_result`, which
+reads "params_dir" (default "params", the layout earlier versions wrote locally, so
+those directories still load).
 
 Rationale: JSON + .npy is the simplest format that is inspectable from the
 command line, survives long-term storage without opaque binary blobs, and
@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import secrets
 from pathlib import Path
 
@@ -190,28 +189,21 @@ def save_result(result: VIResult, out_dir: Path | str) -> None:
     is the write; a process killed during it must leave the previous checkpoint
     intact, not a manifest from one iteration over params from another.
 
-    * Local path: staged, then committed. Every file is first written under a
-      `.tmp` name, and only after ALL of them are on disk are they renamed into
-      place, manifest.json last. The remaining window is the renames themselves.
-    * Non-local URI (`hdfs://`, `gs://`, ...): renames are not cheap or not atomic
-      there (on an object store a "rename" is a copy), and overwriting a file in
-      place can tear it (HDFS truncates on create). So every save writes its arrays
-      into a FRESH directory, `params_<n_iterations>_<random>/` (array traces under
-      its `traces/`), then the manifest, which names it ("params_dir"), last; only
-      after the manifest is written are the previous params directories removed. A
-      crash before the manifest lands leaves the old manifest naming the old,
-      untouched directory (plus an orphan the next save removes). The manifest
-      itself is one small object, overwritten in place.
+    Every save, local or remote, writes its arrays into a FRESH directory,
+    `params_<n_iterations>_<random>/` (array traces under its `traces/`), then
+    replaces the manifest, which names it ("params_dir"); only after that are the
+    previous params directories removed. A crash before the manifest is replaced
+    leaves the old manifest naming the old, untouched directory (plus an orphan the
+    next save removes). Nothing large is renamed or overwritten: a rename is a copy
+    on an object store and on a FUSE-mounted bucket (hundreds of MB, a long window),
+    and overwriting a file in place can tear it (HDFS truncates on create). The
+    manifest is replaced with `fs.replace_bytes`: temp file then atomic rename,
+    locally and on HDFS; a plain overwrite on an object store, where one object is
+    all-or-nothing anyway (scoping report WP4).
     """
     out = str(out_dir)
-    local = _is_local(out)
-    if local:
-        params_name = "params"
-        traces_name = "traces"
-    else:
-        params_name = (f"params_{int(result.n_iterations)}_"
-                       f"{secrets.token_hex(4)}")
-        traces_name = f"{params_name}/traces"
+    params_name = f"params_{int(result.n_iterations)}_{secrets.token_hex(4)}"
+    traces_name = f"{params_name}/traces"
     params_dir = fs.join(out, params_name)
     staged: list[tuple[str, bytes]] = []
 
@@ -273,45 +265,22 @@ def save_result(result: VIResult, out_dir: Path | str) -> None:
         "param_names": list(result.global_params.keys()),
         "diagnostic_traces": diagnostic_traces_manifest,
         "dict_param_keys": dict_param_keys,
+        "params_dir": params_name,
     }
-    if not local:
-        manifest["params_dir"] = params_name
     manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
-    if local:
-        # Stage every file under a `.tmp` name, then commit by rename, manifest last.
-        root = fs.local_path(out)
-        os.makedirs(os.path.join(root, "params"), exist_ok=True)
-        if traces_dir is not None:
-            os.makedirs(os.path.join(root, "traces"), exist_ok=True)
-        locs = [(fs.local_path(p), data) for p, data in staged]
-        for p, data in locs:
-            with open(p + ".tmp", "wb") as f:
-                f.write(data)
-        man = os.path.join(root, "manifest.json")
-        with open(man + ".tmp", "wb") as f:
-            f.write(manifest_bytes)
-        for p, _ in locs:
-            os.replace(p + ".tmp", p)
-        os.replace(man + ".tmp", man)
-    else:
-        # Fresh params directory, then the manifest that names it, then drop the
-        # previous directories (no renames, nothing overwritten but the manifest).
-        for p, data in staged:
-            fs.write_bytes(p, data, atomic=False)
-        fs.write_bytes(fs.join(out, "manifest.json"), manifest_bytes, atomic=False)
-        for stale in _stale_params_dirs(fs.listdir(out), params_name):
-            fs.remove_tree(fs.join(out, stale))
-
-
-def _is_local(uri) -> bool:
-    """`fs.is_local`, as a seam: tests drive the non-local branch on a local dir."""
-    return fs.is_local(uri)
+    # Fresh params directory, then the manifest that names it, then drop the
+    # previous directories (nothing renamed or overwritten but the manifest).
+    for p, data in staged:
+        fs.write_bytes(p, data, atomic=False)
+    fs.replace_bytes(fs.join(out, "manifest.json"), manifest_bytes)
+    for stale in _stale_params_dirs(fs.listdir(out), params_name):
+        fs.remove_tree(fs.join(out, stale))
 
 
 def _stale_params_dirs(names, current: str) -> list:
-    """Entries of a result directory a non-local save superseded: earlier
+    """Entries of a result directory a save superseded: earlier
     `params_<n>_<random>` directories (including orphans of a crashed save), and the
-    local layout's `params` / `traces`. Never `current`, never anything else."""
+    old local layout's `params` / `traces`. Never `current`, never anything else."""
     return sorted(n for n in names if n != current and (
         n in ("params", "traces") or n.startswith("params_")))
 

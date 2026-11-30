@@ -40,7 +40,7 @@ class VIConfig:
             Must be set together with checkpoint_dir or not at all.
         checkpoint_dir: target directory for auto-checkpoints. The runner
             writes via spark_vi.io.export.save_result, producing the same
-            human-inspectable manifest.json + params/*.npy layout used for
+            human-inspectable manifest.json + params-directory layout used for
             final-result exports. Must be set together with checkpoint_interval.
         mini_batch_fraction: if set, the runner samples this fraction of the
             input RDD per iteration (with replacement by default), matching

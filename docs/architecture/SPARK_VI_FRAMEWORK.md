@@ -491,13 +491,14 @@ too small to gain from threads, and workers sharing a machine only contend: abou
 `checkpoint_interval` iterations, overwriting the previous checkpoint (last
 one is the only one needed for resume). The two fields are coupled: setting
 one without the other raises `ValueError` at construction. The on-disk format
-is the same `manifest.json + params/*.npy` layout used for `save_result`, so
+is the same `manifest.json` + params-directory layout used for `save_result`, so
 auto-checkpoints can be loaded directly via `load_result` or fed into
 `VIRunner.fit(rdd, resume_from=path)` to continue training: the Robbins–Monro
 counter, the minibatch seed stream and the diagnostic traces all continue, so
-checkpoint + resume is the uninterrupted fit (given `random_seed`). Writes are
-staged and committed manifest-last, so a process killed mid-save leaves the
-previous checkpoint intact. See ADR 0006.
+checkpoint + resume is the uninterrupted fit (given `random_seed`). Each save
+writes a fresh params directory and then replaces the manifest that names it, so
+a process killed mid-save leaves the previous checkpoint intact. See ADR 0006 and
+ADR 0058.
 
 **Mini-batch fields** (`mini_batch_fraction`, `sample_with_replacement`, `random_seed`)
 adopt the MLlib `OnlineLDAOptimizer` `subsamplingRate` pattern. With
@@ -548,14 +549,19 @@ unification rationale.
 
 **Export format:** A directory containing:
 - `manifest.json` — `format_version`, `elbo_trace`, `n_iterations`, `converged`,
-  `metadata`, `param_names`
-- `params/*.npy` — one file per entry in `global_params`
+  `metadata`, `param_names`, `params_dir`
+- `params_<n_iterations>_<random>/*.npy` — one file per entry in `global_params`
+  (array-valued traces under its `traces/`)
 
-On a non-local URI (`hdfs://`, `gs://`) each save writes the arrays into a fresh
-`params_<n_iterations>_<random>/` directory, then the manifest naming it (`params_dir`),
-then removes the superseded directory: overwriting in place could leave a manifest over
-mixed iterations after a crash, and HDFS truncates a file it overwrites (code review B1,
-2026-11-13). A local save stages every file and commits by rename, manifest last.
+Every save, local or remote, writes the arrays into a fresh params directory, then
+replaces the manifest naming it (`params_dir`), then removes the superseded directory:
+overwriting in place could leave a manifest over mixed iterations after a crash, HDFS
+truncates a file it overwrites (code review B1, 2026-11-13), and renaming hundreds of MB
+is a copy on an object store or a FUSE-mounted bucket. The manifest is replaced through
+a temp file and an atomic rename locally and on HDFS (`FileContext.rename` with
+OVERWRITE), and overwritten directly on an object store, where one object is
+all-or-nothing (ADR 0058). Directories in the older local layout (`params/`, no
+`params_dir`) still load.
 
 Human-inspectable, no pickle. No patient data — only population-level distributional
 parameters. The `format_version` field provides a migration handle: `load_result` raises
@@ -1070,7 +1076,7 @@ with `VIConfig.checkpoint_dir` causes `VIRunner.fit` to auto-save a `VIResult` e
 N iterations to a directory, overwriting the previous checkpoint.
 `VIRunner.fit(rdd, resume_from=path)` loads a saved checkpoint and continues training
 with the Robbins-Monro counter preserved across the boundary. The format is the same
-`manifest.json + params/*.npy` layout used for `save_result`.
+`manifest.json` + params-directory layout used for `save_result`.
 
 Configurable `elbo_eval_interval` (ELBO computation may be expensive and needn't run
 every iteration) is still future work — currently every iteration computes ELBO. For

@@ -29,7 +29,9 @@ single object is never torn (a "rename" there is a copy). On HDFS that does NOT 
 `create(overwrite=True)` truncates first, so a crash mid-write leaves a torn file.
 Multi-file writers therefore never overwrite their data files in place: they write a
 fresh set and then the small file that names it (a manifest) last
-(`spark_vi.io.export.save_result`).
+(`spark_vi.io.export.save_result`), and replace that file with `replace_bytes`: on
+HDFS a sibling temp file renamed over it in one step (`FileContext.rename` with
+OVERWRITE), so a crash leaves the old file or the new one, never an empty one.
 
 Never wrap a URI in `pathlib.Path`: it collapses `gs://b/x` to `gs:/b/x`. Use `join`.
 """
@@ -40,7 +42,8 @@ import os
 import re
 
 __all__ = ["is_local", "local_path", "qualify", "join", "exists", "makedirs",
-           "write_bytes", "read_bytes", "write_text", "read_text", "remove",
+           "write_bytes", "replace_bytes", "read_bytes", "write_text", "read_text",
+           "remove",
            "remove_tree", "listdir"]
 
 _CHUNK = 16 * 1024 * 1024
@@ -183,6 +186,46 @@ def write_bytes(uri, data: bytes, *, atomic: bool = True) -> None:
         os.replace(tmp, p)
         return
     _h_write(uri, data)
+
+
+# Object stores: an object becomes visible only when its upload completes, so a plain
+# overwrite is already all-or-nothing (and a "rename" there would be a copy).
+_OBJECT_STORES = frozenset({"gs", "s3", "s3a", "s3n", "abfs", "abfss", "wasb", "wasbs",
+                            "oss", "cos", "cosn"})
+
+
+def replace_bytes(uri, data: bytes) -> None:
+    """Replace the file at `uri` with `data` so that a crash leaves either the old
+    content or the new, never a torn or empty file.
+
+    Local: a sibling `.tmp` and `os.replace`. An object store: a plain overwrite
+    (all-or-nothing by itself). Any other Hadoop filesystem (HDFS, where `create`
+    truncates first): a sibling `.tmp`, then `FileContext.rename(..., OVERWRITE)`,
+    which HDFS performs as one namenode operation."""
+    if is_local(uri):
+        write_bytes(uri, data, atomic=True)
+        return
+    if _scheme(uri) in _OBJECT_STORES:
+        _h_write(uri, data)
+        return
+    _h_replace(uri, data)
+
+
+def _h_replace(uri, data: bytes) -> None:
+    """`replace_bytes` on a Hadoop filesystem: write `<uri>.tmp`, rename it over `uri`."""
+    from pyspark import SparkContext
+    tmp = f"{uri}.tmp"
+    _h_write(tmp, data)
+    sc = SparkContext._active_spark_context
+    jvm = sc._jvm
+    src = jvm.org.apache.hadoop.fs.Path(str(tmp))
+    dst = jvm.org.apache.hadoop.fs.Path(str(uri))
+    fc = jvm.org.apache.hadoop.fs.FileContext.getFileContext(
+        dst.toUri(), sc._jsc.hadoopConfiguration())
+    rename = jvm.org.apache.hadoop.fs.Options.Rename
+    opts = sc._gateway.new_array(rename, 1)
+    opts[0] = rename.OVERWRITE
+    fc.rename(src, dst, opts)
 
 
 def read_bytes(uri) -> bytes:

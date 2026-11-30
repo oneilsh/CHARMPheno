@@ -105,7 +105,11 @@ Ordered so the package is usable at every step.
    `DefaultParamsWriter._get_metadata_to_save` and `DefaultParamsReader._parseMetaData`.
    Then declare a pyspark lower bound only and run CI on the bound and the latest
    release; no upper pin.
-4. **Crash safety.** Local checkpoints: use the fresh-directory scheme the remote path
+4. **Crash safety.** *Done 2026-11-30 (ADR 0058):* one scheme for local and remote
+   saves (fresh params directory, then the manifest replaced atomically:
+   `os.replace` locally, `FileContext.rename` with OVERWRITE on HDFS, a direct write
+   on an object store); the two STM drivers write `correlation.npy` beside the
+   manifest. Original scope: Local checkpoints: use the fresh-directory scheme the remote path
    already uses (closes the rename window, and leaves one strategy). HDFS: write the
    manifest without truncate-then-write (a temp file plus HDFS rename, which is atomic
    within one filesystem).

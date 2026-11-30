@@ -1262,8 +1262,8 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
 
         <path>/metadata/   Params (MLlib's metadata layout), written last
         <path>/result/     the VIResult, in the fit checkpoints' format
-                           (spark_vi.io.export.save_result: manifest.json,
-                           params/*.npy, traces/*.npy); the node set rides its
+                           (spark_vi.io.export.save_result: manifest.json and
+                           the params directory it names); the node set rides its
                            metadata (dag_node_set)
 
     ``load`` refuses a result stamped with another model class. A fit checkpoint

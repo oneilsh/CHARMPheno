@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis" / "local
 
 import json
 import numpy as np
+from spark_vi.io import load_result
 
 
 def _make_sim(tmp_path):
@@ -41,7 +42,7 @@ def test_fit_stm_local_writes_gated_checkpoint(tmp_path):
     assert manifest["metadata"]["vocab"]            # top-level vocab present
     assert "name_by_id" in manifest["metadata"]     # top-level name_by_id present
     assert (out / "covariates.parquet").exists()
-    lam = np.load(out / "params" / "lambda.npy")
+    lam = load_result(out).global_params["lambda"]
     assert lam.shape[0] == 5  # K rows
 
 
@@ -111,7 +112,7 @@ def test_fit_stm_local_reference_topic_end_to_end(tmp_path):
     # twice, so it no longer over-asserts the full hardening dict.
     assert hardening["reference_topic"] is True
     assert hardening["spectral_init"] is False
-    Gamma = np.load(out / "params" / "Gamma.npy")
+    Gamma = load_result(out).global_params["Gamma"]
     assert np.allclose(Gamma[:, 0], 0.0)               # reference column zeroed
 
 
@@ -160,8 +161,8 @@ def test_fit_stm_local_full_sigma_end_to_end(tmp_path):
     """Full-Sigma pipeline smoke test with --min-pair-support 2.
 
     Runs fit_main on the existing gated sim (K=5, 8 iters) with the
-    min-pair-support guard engaged. Asserts rc==0, params/Sigma.npy is (K,K),
-    and params/correlation.npy exists (written beside the checkpoint). Uses
+    min-pair-support guard engaged. Asserts rc==0, Sigma is (K,K),
+    and correlation.npy exists (written beside the checkpoint's manifest). Uses
     --no-spectral-init and --no-reference-topic to keep the path cheap and
     isolated to the full-covariance M-step arc."""
     import numpy as np
@@ -176,6 +177,6 @@ def test_fit_stm_local_full_sigma_end_to_end(tmp_path):
         "--no-spectral-init", "--no-reference-topic",
         "--max-iter", "8", "--out-dir", str(out)])
     assert rc == 0
-    Sigma = np.load(out / "params" / "Sigma.npy")
+    Sigma = load_result(out).global_params["Sigma"]
     assert Sigma.shape == (5, 5)
-    assert (out / "params" / "correlation.npy").exists()
+    assert (out / "correlation.npy").exists()

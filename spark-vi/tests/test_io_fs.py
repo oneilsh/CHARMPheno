@@ -120,3 +120,43 @@ def test_save_and_load_result_through_the_hadoop_branch(spark, tmp_path, hadoop_
     assert back.n_iterations == 2
 
 
+
+
+def test_hadoop_branch_replace_bytes_renames_over_the_old_file(spark, tmp_path, hadoop_branch):
+    """HDFS-style replace (WP4): temp file, then FileContext.rename with OVERWRITE, so
+    the target always holds the old content or the new; no temp file is left."""
+    uri = "file://" + str(tmp_path / "m" / "manifest.json")
+    fs.replace_bytes(uri, b"one")
+    fs.replace_bytes(uri, b"two")
+    assert fs.read_bytes(uri) == b"two"
+    assert [n for n in fs.listdir("file://" + str(tmp_path / "m"))
+            if not n.startswith(".")] == ["manifest.json"]
+
+
+def test_replace_bytes_on_an_object_store_overwrites_without_a_rename(monkeypatch):
+    """An object is all-or-nothing on gs:// / s3a://: no temp file, no rename (which
+    would be a copy there)."""
+    wrote, replaced = [], []
+    monkeypatch.setattr(fs, "_h_write", lambda uri, data: wrote.append(uri))
+    monkeypatch.setattr(fs, "_h_replace", lambda uri, data: replaced.append(uri))
+    fs.replace_bytes("gs://b/run/manifest.json", b"x")
+    fs.replace_bytes("hdfs://nn/run/manifest.json", b"x")
+    assert wrote == ["gs://b/run/manifest.json"]
+    assert replaced == ["hdfs://nn/run/manifest.json"]
+
+
+def test_save_result_twice_through_the_hadoop_branch(spark, tmp_path, hadoop_branch):
+    """A checkpoint rewritten through the Hadoop backend: the manifest is replaced
+    by rename and the previous params directory removed."""
+    from spark_vi.core.result import VIResult
+    from spark_vi.io.export import load_result, save_result
+    uri = "file://" + str(tmp_path / "ck")
+    for n in (1, 2):
+        save_result(VIResult(global_params={"a": np.full(3, float(n))}, elbo_trace=[-1.0] * n,
+                             n_iterations=n, converged=False), uri)
+    back = load_result(uri)
+    assert back.n_iterations == 2
+    np.testing.assert_array_equal(back.global_params["a"], np.full(3, 2.0))
+    names = [p.name for p in (tmp_path / "ck").iterdir() if not p.name.startswith(".")]
+    assert sorted(names) == sorted(["manifest.json",
+                                    [x for x in names if x.startswith("params_2_")][0]])

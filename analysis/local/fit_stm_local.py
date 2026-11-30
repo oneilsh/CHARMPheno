@@ -267,16 +267,17 @@ def main(argv=None) -> int:
         except Exception as exc:  # never fatal
             log.warning("concentration readout failed (%s); metadata omits it.", exc)
 
-        # The checkpoint is the fitted VIResult (manifest.json, params/, traces/: what
-        # build_dashboard.py reads) plus params/correlation.npy (R from Sigma) and
-        # covariate_names.json, as the cloud driver writes.
+        # The checkpoint is the fitted VIResult (manifest.json and the params
+        # directory it names: what build_dashboard.py reads, through load_result)
+        # plus correlation.npy (R from Sigma) and covariate_names.json beside the
+        # manifest, as the cloud driver writes.
         import numpy as np
 
         from spark_vi.io import save_result
         from spark_vi.models.topic._linalg import topic_correlation
         args.out_dir.mkdir(parents=True, exist_ok=True)
         save_result(model, args.out_dir)
-        np.save(args.out_dir / "params" / "correlation.npy",
+        np.save(args.out_dir / "correlation.npy",
                 topic_correlation(model.global_params["Sigma"]))
         (args.out_dir / "covariate_names.json").write_text(json.dumps(covariate_names))
 

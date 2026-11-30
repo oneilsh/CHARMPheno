@@ -544,10 +544,11 @@ def main() -> int:
 
         # --- Save ---
         with _phase("save"):
-            # The run dir is the fitted VIResult (manifest.json, params/, traces/:
-            # what build_dashboard_cloud, --resume-from and run_experiment read), plus
-            # params/correlation.npy (R from Sigma, for consumers that want it without
-            # re-deriving) and covariate_names.json. The MLlib stage layout
+            # The run dir is the fitted VIResult (manifest.json and the params
+            # directory it names: what build_dashboard_cloud, --resume-from and
+            # run_experiment read, through load_result), plus correlation.npy (R from
+            # Sigma, for consumers that want it without re-deriving) and
+            # covariate_names.json beside the manifest. The MLlib stage layout
             # (OnlineSTMModel.save: metadata/ + result/) is the package's own format;
             # this driver keeps the checkpoint layout, as the LDA driver does.
             import json as _json
@@ -557,7 +558,7 @@ def main() -> int:
             out = Path(args.out_dir)
             out.mkdir(parents=True, exist_ok=True)
             save_result(stm_model.result, out)
-            np.save(out / "params" / "correlation.npy",
+            np.save(out / "correlation.npy",
                     topic_correlation(stm_model.result.global_params["Sigma"]))
             (out / "covariate_names.json").write_text(_json.dumps(covariate_names))
             print(f"[driver]   saved the STM fit to {out}", flush=True)

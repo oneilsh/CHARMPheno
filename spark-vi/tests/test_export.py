@@ -1,6 +1,13 @@
 """VIResult.save + load roundtrip via JSON + .npy sidecar files."""
+import json as _json
+
 import pytest
 import numpy as np
+
+
+def _pdir(out):
+    """The params directory a save wrote: fresh per save, named by the manifest."""
+    return out / _json.loads((out / "manifest.json").read_text())["params_dir"]
 
 
 def test_export_roundtrip_preserves_params_exactly(tmp_path):
@@ -49,7 +56,7 @@ def test_export_produces_inspectable_files(tmp_path):
     manifest = json.loads((out / "manifest.json").read_text())
     assert manifest["n_iterations"] == 1
     assert manifest["converged"] is False
-    assert (out / "params" / "alpha.npy").is_file()
+    assert (_pdir(out) / "alpha.npy").is_file()
 
 
 def test_export_writes_format_version_in_manifest(tmp_path):
@@ -146,7 +153,7 @@ def test_save_result_round_trips_scalar_diagnostic_traces(tmp_path):
 
     assert loaded.diagnostic_traces == {"gamma": [1.0, 2.0, 3.0]}
     # No traces/ directory should be created for purely scalar traces.
-    assert not (out / "traces").exists()
+    assert not (out / "traces").exists() and not (_pdir(out) / "traces").exists()
 
 
 def test_save_result_round_trips_object_array_diagnostic_traces(tmp_path):
@@ -200,7 +207,7 @@ def test_save_result_round_trips_vector_diagnostic_traces(tmp_path):
     save_result(r, out)
 
     # Sidecar file must exist and be 2D (n_iterations x dim).
-    sidecar = out / "traces" / "alpha.npy"
+    sidecar = _pdir(out) / "traces" / "alpha.npy"
     assert sidecar.is_file()
     on_disk = np.load(sidecar)
     assert on_disk.shape == (3, 2)
@@ -287,7 +294,7 @@ def test_save_result_round_trips_zero_d_ndarray_as_scalar(tmp_path):
 
     assert [float(x) for x in loaded.diagnostic_traces["foo"]] == [1.5, 2.5]
     # 0-d arrays are scalar-classified, so no traces/ sidecar is written.
-    assert not (out / "traces").exists()
+    assert not (out / "traces").exists() and not (_pdir(out) / "traces").exists()
 
 
 def test_save_result_round_trips_high_rank_arrays(tmp_path):
@@ -313,7 +320,7 @@ def test_save_result_round_trips_high_rank_arrays(tmp_path):
     out = tmp_path / "high_rank"
     save_result(r, out)
 
-    sidecar = out / "traces" / "Gamma.npy"
+    sidecar = _pdir(out) / "traces" / "Gamma.npy"
     assert sidecar.is_file()
     assert np.load(sidecar).shape == (2, 2, 3)   # (n_iter, P, K)
 
@@ -354,7 +361,7 @@ def test_save_result_round_trips_json_diagnostic_traces(tmp_path):
 
     assert loaded.diagnostic_traces["top_terms"] == top_terms
     assert loaded.diagnostic_traces["phase"] == notes
-    assert not (out / "traces").exists()
+    assert not (out / "traces").exists() and not (_pdir(out) / "traces").exists()
 
     manifest = json.loads((out / "manifest.json").read_text())
     assert manifest["diagnostic_traces"]["top_terms"] == {"json": top_terms}
@@ -421,7 +428,7 @@ def test_save_result_round_trips_empty_diagnostic_trace(tmp_path):
     loaded = load_result(out)
 
     assert loaded.diagnostic_traces == {"foo": []}
-    assert not (out / "traces").exists()
+    assert not (out / "traces").exists() and not (_pdir(out) / "traces").exists()
 
 
 def test_save_result_writes_dict_valued_global_param_with_ragged_widths(tmp_path):
@@ -443,9 +450,9 @@ def test_save_result_writes_dict_valued_global_param_with_ragged_widths(tmp_path
     )
     out = tmp_path / "dict_lambda"
     save_result(r, out)
-    assert not (out / "params" / "lambda.npy").exists()
-    assert (out / "params" / "lambda_0.npy").exists()
-    assert (out / "params" / "lambda_1.npy").exists()
+    assert not (_pdir(out) / "lambda.npy").exists()
+    assert (_pdir(out) / "lambda_0.npy").exists()
+    assert (_pdir(out) / "lambda_1.npy").exists()
 
     loaded = load_result(out)
     lam = loaded.global_params["lambda"]
@@ -505,9 +512,9 @@ def test_dict_param_round_trips_per_key(tmp_path):
                    elbo_trace=[-1.0], n_iterations=1, converged=False,
                    metadata={"model_class": "DagGatedOnlineLDA"})
     save_result(res, tmp_path / "r")
-    assert (tmp_path / "r" / "params" / "lambda_0.npy").exists()
-    assert (tmp_path / "r" / "params" / "lambda_1.npy").exists()
-    assert not (tmp_path / "r" / "params" / "lambda.npy").exists()
+    assert (_pdir(tmp_path / "r") / "lambda_0.npy").exists()
+    assert (_pdir(tmp_path / "r") / "lambda_1.npy").exists()
+    assert not (_pdir(tmp_path / "r") / "lambda.npy").exists()
     back = load_result(tmp_path / "r")
     got = back.global_params["lambda"]
     assert isinstance(got, dict)
@@ -596,14 +603,7 @@ def test_a_save_that_fails_midway_leaves_the_previous_checkpoint(tmp_path):
     np.testing.assert_array_equal(back.global_params["a"], np.zeros(3))
 
 
-# ---- non-local layout (code review B1) ------------------------------------- #
-def _remote(monkeypatch):
-    """Drive save_result's non-local branch on a local directory: the fs calls it
-    makes (write_bytes, listdir, remove_tree) work on local paths as well."""
-    import spark_vi.io.export as e
-    monkeypatch.setattr(e, "_is_local", lambda uri: False)
-
-
+# ---- fresh params directory per save (code review B1; WP4: local and remote) ---- #
 def _res(n, fill, trace=False):
     from spark_vi.core.result import VIResult
     return VIResult(global_params={"a": np.full(3, fill), "lam": {0: np.full((2, 2), fill),
@@ -612,10 +612,9 @@ def _res(n, fill, trace=False):
                     diagnostic_traces=({"v": [np.full(2, fill)] * n} if trace else {}))
 
 
-def test_non_local_save_writes_a_fresh_params_dir_named_by_the_manifest(tmp_path, monkeypatch):
+def test_save_writes_a_fresh_params_dir_named_by_the_manifest(tmp_path):
     import json
     from spark_vi.io.export import load_result, save_result
-    _remote(monkeypatch)
     save_result(_res(1, 1.0, trace=True), tmp_path)
     man1 = json.loads((tmp_path / "manifest.json").read_text())
     d1 = man1["params_dir"]
@@ -633,14 +632,13 @@ def test_non_local_save_writes_a_fresh_params_dir_named_by_the_manifest(tmp_path
     np.testing.assert_array_equal(back.diagnostic_traces["v"][1], np.full(2, 2.0))
 
 
-def test_non_local_save_interrupted_before_the_manifest_keeps_the_previous(tmp_path, monkeypatch):
+def test_save_interrupted_before_the_manifest_keeps_the_previous(tmp_path, monkeypatch):
     """A crash after the new arrays but before the manifest: the old manifest still
     names the old, untouched directory; the next save removes the orphan."""
     import json
     import spark_vi.io.export as e
     from spark_vi.io import fs
     from spark_vi.io.export import load_result, save_result
-    _remote(monkeypatch)
     save_result(_res(1, 1.0), tmp_path)
     real = fs.write_bytes
 
@@ -661,24 +659,35 @@ def test_non_local_save_interrupted_before_the_manifest_keeps_the_previous(tmp_p
     assert left == [json.loads((tmp_path / "manifest.json").read_text())["params_dir"]]
 
 
-def test_non_local_save_over_a_local_layout_result_supersedes_it(tmp_path, monkeypatch):
+def test_save_over_an_old_layout_result_supersedes_it(tmp_path):
+    """A directory in the layout earlier versions wrote locally (`params/`,
+    `traces/`, no "params_dir"): it loads, and the next save removes it."""
     from spark_vi.io.export import load_result, save_result
-    save_result(_res(1, 1.0, trace=True), tmp_path)        # local layout
-    assert (tmp_path / "params").is_dir() and (tmp_path / "traces").is_dir()
-    _remote(monkeypatch)
+    (tmp_path / "params").mkdir()
+    (tmp_path / "traces").mkdir()
+    np.save(tmp_path / "params" / "a.npy", np.zeros(3))
+    (tmp_path / "manifest.json").write_text(_json.dumps({
+        "format_version": 2, "elbo_trace": [-1.0], "n_iterations": 1,
+        "converged": False, "metadata": {}, "param_names": ["a"],
+        "diagnostic_traces": {}, "dict_param_keys": {}}))
+    assert load_result(tmp_path).n_iterations == 1
     save_result(_res(2, 2.0), tmp_path)
     assert not (tmp_path / "params").exists() and not (tmp_path / "traces").exists()
     assert load_result(tmp_path).n_iterations == 2
 
 
-def test_local_save_layout_is_unchanged(tmp_path):
-    import json
+def test_no_tmp_files_left_and_nothing_renamed_but_the_manifest(tmp_path, monkeypatch):
+    """The arrays are written in place in their fresh directory; the only rename is
+    the manifest's (temp file, then os.replace)."""
+    import os
     from spark_vi.io.export import save_result
+    renamed = []
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: (renamed.append(str(b)), real(a, b))[1])
     save_result(_res(1, 1.0, trace=True), tmp_path)
-    man = json.loads((tmp_path / "manifest.json").read_text())
-    assert "params_dir" not in man
-    assert man["diagnostic_traces"]["v"] == {"file": "traces/v.npy"}
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["manifest.json", "params", "traces"]
+    save_result(_res(2, 2.0, trace=True), tmp_path)
+    assert renamed == [str(tmp_path / "manifest.json")] * 2
+    assert not [p for p in tmp_path.rglob("*.tmp")]
 
 
 def test_stale_params_dirs_never_names_current_or_other_files():
