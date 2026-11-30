@@ -1,18 +1,54 @@
 # Hierarchical Dirichlet process
 
-The HDP topic model (Teh, Jordan, Beal and Blei, 2006) with online variational
-inference (Wang, Paisley and Blei, 2011): a corpus-level stick-breaking process over up
-to \(T\) topics and a document-level one over up to \(K\), so the data decide how many
-topics are used.
+The HDP topic model (Teh, Jordan, Beal and Blei, 2006), fitted by online variational
+inference (Wang, Paisley and Blei, 2011). Unlike LDA it does not fix the number of
+topics: the data decide how many of up to \(T\) topics carry weight.
 
-- **Model:** `spark_vi.models.topic.OnlineHDP`, rows are `BOWDocument`s.
+## The model
+
+A corpus-level stick-breaking process over topics, and a document-level one that
+reuses the corpus's topics:
+
+\[
+\beta_k \sim \mathrm{Dir}(\eta),\quad
+\beta'_k \sim \mathrm{Beta}(1, \gamma),\quad
+\pi_d' \sim \mathrm{Beta}(1, \alpha),\quad
+c_{dj} \sim \mathrm{Cat}(\sigma(\beta')),\quad
+z_{dn} \sim \mathrm{Cat}(\sigma(\pi'_d)),\quad
+w_{dn} \sim \mathrm{Cat}(\beta_{c_{d z_{dn}}}),
+\]
+
+where \(\sigma(\cdot)\) is the stick-breaking construction. The variational family is
+truncated at \(T\) corpus-level topics and \(K\) document-level atoms. The corpus-level
+stick weights say how much of the corpus each topic holds, and most of the \(T\)
+topics end up with almost none. The concentrations \(\gamma\) and \(\alpha\) can be
+learned (a closed-form update) and \(\eta\) too (a Newton step). Design: the
+[HDP design note](../design/hdp.md).
+
+## Using it
+
 - **MLlib stage:** `spark_vi.mllib.OnlineHDPEstimator` / `OnlineHDPModel`, shaped like
-  the LDA stage (`k` is the corpus-level truncation \(T\), `docTruncation` the
-  document-level one), with optional updates of the concentration parameters.
-- **Evaluation:** `spark_vi.eval.topic.top_k_used_topics` selects the topics the corpus
-  uses.
+  the [LDA](lda.md) stage:
+  - `k` is the corpus-level truncation \(T\), `docTruncation` the document-level \(K\);
+  - `docConcentration` (\(\alpha\)), `corpusConcentration` (\(\gamma\)) and
+    `topicConcentration` (\(\eta\)), each with an `optimize…` switch.
+- **The model:** `spark_vi.models.topic.OnlineHDP`, over `BOWDocument` rows.
+- **Outputs:**
+  - `corpusStickWeights()` (the expected corpus-level topic weights);
+  - `activeTopicCount(mass_threshold)` (how many topics hold that share of the weight);
+  - `describeTopics`, `topicsMatrix`, `transform`.
 
-Design: the [HDP design note](../design/hdp.md).
+  `spark_vi.eval.topic.top_k_used_topics` selects the most-used topics for coherence
+  scoring.
 
-!!! note "Guide in progress"
-    A worked example on a public text corpus is planned for this page.
+## Example: 20 Newsgroups
+
+`examples/hdp_newsgroups.py` fits the HDP with a truncation of 50 topics to the 20
+Newsgroups training posts, reports how many topics hold 95% of the corpus weight, and
+prints the most-used ones:
+
+```python
+--8<-- "examples/hdp_newsgroups.py:fit"
+```
+
+`python examples/hdp_newsgroups.py --small` runs a four-newsgroup version.

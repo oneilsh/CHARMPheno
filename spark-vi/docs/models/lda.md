@@ -1,21 +1,64 @@
 # Latent Dirichlet allocation
 
-Latent Dirichlet allocation (Blei, Ng and Jordan, 2003) with online variational Bayes
-(Hoffman, Blei and Bach, 2010): \(K\) topics, each a distribution \(\beta_k\) over the
-vocabulary; each document has topic proportions \(\theta_d \sim \mathrm{Dir}(\alpha)\),
-and each word a topic assignment.
+Latent Dirichlet allocation (Blei, Ng and Jordan, 2003), fitted by online variational
+Bayes (Hoffman, Blei and Bach, 2010).
 
-- **Model:** `spark_vi.models.topic.OnlineLDA(K, vocab_size, alpha=1/K, eta=1/K, ...)`,
-  rows are `BOWDocument`s.
+## The model
+
+\(K\) topics, each a distribution over the vocabulary; each document mixes them:
+
+\[
+\beta_k \sim \mathrm{Dir}(\eta),\qquad
+\theta_d \sim \mathrm{Dir}(\alpha),\qquad
+z_{dn} \sim \mathrm{Cat}(\theta_d),\qquad
+w_{dn} \sim \mathrm{Cat}(\beta_{z_{dn}}).
+\]
+
+The variational posterior over the topics is \(q(\beta_k) = \mathrm{Dir}(\lambda_k)\).
+The E-step fits each document's \(q(\theta_d)\) by coordinate ascent, carrying only the
+per-document Dirichlet parameter and a per-word normalizer, never a full topic
+assignment matrix. The M-step is the SVI step on \(\lambda\). \(\alpha\) can be
+asymmetric and learned by empirical Bayes (a Newton step per iteration); \(\eta\) can
+be learned too. Design: the [LDA design note](../design/lda.md).
+
+## Using it
+
 - **MLlib stage:** `spark_vi.mllib.OnlineLDAEstimator` / `OnlineLDAModel`. Param names
-  and defaults follow `pyspark.ml.clustering.LDA` (`k`, `docConcentration`,
-  `topicConcentration`, `learningOffset`, `learningDecay`, `subsamplingRate`), with
-  optional empirical-Bayes updates of \(\alpha\) (asymmetric) and \(\eta\).
-- **Scoring:** `transform` adds each document's topic proportions;
-  `describeTopics`, `topicsMatrix`, `logLikelihood` and `logPerplexity` as in MLlib.
+  and defaults follow `pyspark.ml.clustering.LDA`:
+  - `k`, `maxIter`, `seed`;
+  - `docConcentration` (\(\alpha\)), `topicConcentration` (\(\eta\));
+  - `learningOffset` (\(\tau_0\), default 1024), `learningDecay` (\(\kappa\), default
+    0.51), `subsamplingRate` (default 0.05);
+  - `optimizeDocConcentration`, `optimizeTopicConcentration`;
+  - the checkpoint Params (`saveInterval`, `saveDir`, `resumeFrom`).
+- **The model:** `spark_vi.models.topic.OnlineLDA(K, vocab_size, ...)`, over
+  `BOWDocument` rows, for `LocalRunner` or `VIRunner`.
+- **Outputs:**
+  - `describeTopics(n)`, `topicsMatrix()`;
+  - `transform` (adds `topicDistribution`);
+  - `trainedAlpha()`, `trainedTopicConcentration()`;
+  - `result` (the `VIResult`, with the ELBO trace).
 
-The [getting started](../getting-started.md) page fits it both ways. Design: the
-[LDA design note](../design/lda.md).
+  Unlike MLlib's model, `logLikelihood` and `logPerplexity` are not implemented. For a
+  held-out score, use coherence (`spark_vi.eval.topic.compute_npmi_coherence`), as in
+  the example below.
 
-!!! note "Guide in progress"
-    A worked example on a public text corpus is planned for this page.
+## Example: 20 Newsgroups
+
+`examples/lda_newsgroups.py` fits 20 topics to the 11,000 training posts of the 20
+Newsgroups corpus (downloaded on first use: `pip install "spark-vi[examples]"`), on
+local Spark:
+
+```python
+--8<-- "examples/lda_newsgroups.py:fit"
+```
+
+and scores each topic's coherence on the held-out test posts:
+
+```python
+--8<-- "examples/lda_newsgroups.py:heldout"
+```
+
+The helpers `load_newsgroups` and `to_dataframe` are in `examples/data_newsgroups.py`.
+`python examples/lda_newsgroups.py --small` runs a four-newsgroup version in about a
+minute.
