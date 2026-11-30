@@ -64,6 +64,6 @@ same `local_update` serves full-batch and minibatch fits, and both engines.
   should seed them from the row's content, so the result does not depend on how rows
   are grouped.
 
-A guide to writing a model of your own, with a worked example, is planned for these
-docs. Until then, `spark_vi.models.topic.CountingModel` is the smallest complete model
-(a coin-flip posterior), and `OnlineLDA` the reference topic model.
+[Writing your own model](../writing-a-model.md) builds a complete model on this
+contract, a mixture of unigrams, and the checks to run on it. `OnlineLDA` is the
+reference topic model.

@@ -30,6 +30,7 @@ nav:
       - The training loop: concepts/training.md
       - Saving, checkpoints and resume: concepts/persistence.md
       - Performance: concepts/performance.md
+  - Writing your own model: writing-a-model.md
   - Models:
       - LDA: models/lda.md
       - HDP: models/hdp.md

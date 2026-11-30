@@ -64,6 +64,7 @@ from pyspark import StorageLevel
 from spark_vi.core import VIRunner
 
 rdd = spark.sparkContext.parallelize(docs, 8).persist(StorageLevel.MEMORY_AND_DISK)
+rdd.count()                      # VIRunner requires the input cached and materialized
 result = VIRunner(OnlineLDA(K=5, vocab_size=50, random_seed=0), config).fit(rdd)
 ```
 

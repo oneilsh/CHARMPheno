@@ -17,9 +17,10 @@ Each iteration:
    `treeReduce(combine_stats)`, so the driver receives one merged dict;
 4. hands the statistics to the loop, which rescales them and calls `update_global`.
 
-The input RDD must be cached (`persist`) before `fit`: SVI passes over it every
-iteration, and an uncached RDD would recompute its whole lineage each time. `fit`
-refuses an uncached RDD. Actions are retried if executors are lost, and each
+The input RDD must be cached and materialized before `fit` (`persist()`, then an
+action such as `count()`): SVI passes over it every iteration, and an uncached RDD
+would recompute its whole lineage each time. `fit` refuses an RDD that is not in
+Spark's storage. Actions are retried if executors are lost, and each
 iteration's broadcast is destroyed once its action has finished.
 
 ## LocalRunner: in memory
