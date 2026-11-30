@@ -35,11 +35,16 @@ if args.small:
     T, iters, rate = 20, 30, 0.25
 else:
     X, vocab, _, _ = load_newsgroups("train")
-    T, iters, rate = 50, 120, 0.05
+    T, iters, rate = 50, 200, 0.1
 train = to_dataframe(spark, X, num_partitions=8).cache()
 
-hdp = OnlineHDPEstimator(k=T, docTruncation=10, maxIter=iters, subsamplingRate=rate,
-                         seed=0)
+# Wang, Paisley and Blei's (2011) settings: fixed concentrations and a schedule that
+# learns quickly. Learning the corpus concentration from the start, with MLlib's slow
+# default schedule, let a few broad topics take all the weight.
+hdp = OnlineHDPEstimator(k=T, docTruncation=15, maxIter=iters, subsamplingRate=rate,
+                         learningOffset=64.0, learningDecay=0.6,
+                         optimizeDocConcentration=False,
+                         optimizeCorpusConcentration=False, seed=0)
 t0 = time.time()
 model = hdp.fit(train)
 print(f"fitted the HDP (truncation {T}) to {X.shape[0]} posts in {time.time() - t0:.0f} s")
