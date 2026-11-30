@@ -34,11 +34,13 @@ if args.small:
     K, iters, rate = 4, 30, 0.25
 else:
     X, vocab, _, _ = load_newsgroups("train")
-    K, iters, rate = 20, 120, 0.05
+    K, iters, rate = 20, 200, 0.1
 train = to_dataframe(spark, X, num_partitions=8).cache()
 
+# MLlib's schedule defaults (learningOffset 1024, learningDecay 0.51) take small steps
+# from the start; tau0 = 64, kappa = 0.7 learns faster on a corpus this size.
 lda = OnlineLDAEstimator(k=K, maxIter=iters, subsamplingRate=rate, seed=0,
-                         optimizeDocConcentration=True)
+                         learningOffset=64.0, learningDecay=0.7)
 t0 = time.time()
 model = lda.fit(train)
 print(f"fitted {K} topics to {X.shape[0]} posts, {len(vocab)} words, "
