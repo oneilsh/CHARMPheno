@@ -21,7 +21,7 @@ check pass: the first public commit must not carry CHARMPheno references.
 | 8 | **Writing your own model** guide, with its worked models as tested code. | R6.3 | |
 | 9 | **Examples and model guides**: LDA/HDP corpus loader + guide; STM corpus + guide; PubMed + MeSH loader, the generic simulator, the DAG-gated guide; CI-sized variants executed in CI. | R6.4, R7, D5-D7 | |
 | 10 | **MLlib LDA parity test** moved into spark-vi. | R9 | done: `spark-vi/tests/test_lda_mllib_parity.py`, self-contained (own JS divergence), removed from `charmpheno/tests/test_lda_compare.py`. Passes at the recorded baseline (~0.21 nats, threshold 0.22) only with the original's data construction: repartitioning the input moved it to 0.23 and failed it, so the gate is sensitive to partitioning as well as to the math (recorded in its docstring). |
-| 11 | **Community files**: CONTRIBUTING, code of conduct, templates, `CITATION.cff`, Zenodo. | R8 | |
+| 11 | **Community files**: CONTRIBUTING, code of conduct, templates, `CITATION.cff`, Zenodo. | R8 | done except Zenodo: README rewritten for the public repository; CONTRIBUTING (setup, test tiers, docs, changes, how PRs are handled before the flip); code of conduct adopting the Contributor Covenant 2.1 by reference, reports to the maintainer via GitHub (no e-mail published); issue and PR templates; `CITATION.cff` (0.2.0). Zenodo needs the maintainer to enable the repository at zenodo.org, after which each GitHub release gets a DOI. |
 | 12 | **First public release**: squashed first commit through the script, tag, GitHub release, docs on Pages. | D2 | |
 | 13 | **At JOSS submission**: reverse the link (D1): public repository canonical, CHARMPheno's pull script and vendored copy. | D1 | |
 

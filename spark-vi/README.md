@@ -1,50 +1,74 @@
 # spark-vi
 
-Distributed variational inference for PySpark.
+[![tests](https://github.com/oneilsh/spark-vi/actions/workflows/tests.yml/badge.svg)](https://github.com/oneilsh/spark-vi/actions/workflows/tests.yml)
+[![docs](https://github.com/oneilsh/spark-vi/actions/workflows/docs.yml/badge.svg)](https://oneilsh.github.io/spark-vi/)
 
-`spark-vi` is a domain-agnostic PySpark framework. Model authors subclass
-`VIModel` and implement three methods; the framework handles Spark
-orchestration, the training loop, convergence monitoring, and model export.
+**Stochastic variational inference on Spark, with an in-memory engine under the same
+model contract.**
 
-The design notes in [docs/design/](docs/design/) record why the engines, models and
-persistence take the shape they do. The framework was extracted from a clinical
-phenotyping project.
+A model is written once, as a `VIModel` with an E-step (`local_update`) and an M-step
+(`update_global`). It then runs on a Spark cluster (`VIRunner`: the E-step on the
+executors, statistics tree-reduced to the driver) or in memory (`LocalRunner`: the same
+E-step, serially or in forked worker processes). Both engines drive the same loop:
+step-size schedule, minibatch sampling, checkpoints and resume, the ELBO trace.
 
-It ships the engines (`spark_vi.core`: `VIRunner` on Spark, `LocalRunner` in memory),
-topic models with MLlib shims (LDA, online HDP, STM, DAG-gated LDA), label-DAG node-set
-learning (`spark_vi.dag`) and topic evaluation (`spark_vi.eval.topic`). Supervised
-readouts over a fitted model belong to the consuming application
-([docs/design/two-engines.md](docs/design/two-engines.md)).
+It ships four topic models, each also as an MLlib `Estimator` / `Model` stage
+(DataFrames, Params, `save` / `load`, `Pipeline`):
 
-## License and versions
+- **LDA**, online variational Bayes (`OnlineLDAEstimator`);
+- the **HDP** topic model, online (`OnlineHDPEstimator`);
+- the **structural topic model**, with document covariates driving topic prevalence
+  (`OnlineSTMEstimator`);
+- **DAG-gated LDA**, with topics tied to the nodes of a label DAG such as an ontology
+  (`DagGatedLDAEstimator`).
 
-MIT ([LICENSE](LICENSE)). Versions follow semantic versioning; while at 0.x a minor
-release may change the API, and [CHANGELOG.md](CHANGELOG.md) lists every change.
-`probes/` holds development diagnostics referenced by the project's records; it is not
-part of the package (the wheel and sdist carry `spark_vi/` only).
+**Documentation:** <https://oneilsh.github.io/spark-vi/>: getting started, concepts,
+model pages, API reference and [design notes](docs/design/README.md).
 
 ## Install
 
 ```bash
-poetry install
+pip install spark-vi
+pip install "spark-vi[formula]"     # formula covariates for the STM
 ```
 
-## Test
+Python 3.10 or later, pyspark 3.5 or later (pyspark 4 on Python 3.13), and a Java
+runtime for Spark (Java 17 works with every supported pyspark).
+
+## Quick look
+
+```python
+from spark_vi.core import LocalRunner, VIConfig
+from spark_vi.models.topic import OnlineLDA
+
+model = OnlineLDA(K=20, vocab_size=V)
+result = LocalRunner(model, VIConfig(max_iterations=100, mini_batch_fraction=0.1)).fit(docs)
+topics = result.global_params["lambda"]          # (K, V)
+```
+
+or, on a DataFrame with a vector column of word counts:
+
+```python
+from spark_vi.mllib import OnlineLDAEstimator
+
+model = OnlineLDAEstimator(k=20, maxIter=100).fit(df)
+model.describeTopics(10).show()
+```
+
+Complete, runnable versions are in [examples/](examples/).
+
+## Development
 
 ```bash
-make test          # unit tests only (fast)
-make test-all      # unit + slow integration tests
+pip install -e ".[dev]"
+pytest tests                       # unit tier, seconds
+pytest tests -m "not cluster"      # + the Spark integration tier, about an hour
 ```
 
-## Build artifacts
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-```bash
-make build         # dist/*.whl + dist/*.tar.gz
-make zip           # dist/spark_vi.zip (flat, pure-Python; for --py-files)
-```
+## License, versions, citation
 
-Requires Java 17 for local Spark. The Makefile autodetects Homebrew
-(`/opt/homebrew/opt/openjdk@17`) and common Linux paths; override with
-`JAVA_HOME=... make test` if needed.
-
---------
+MIT ([LICENSE](LICENSE)). Versions follow semantic versioning: while at 0.x a minor
+release may change the API, and [CHANGELOG.md](CHANGELOG.md) lists every change. To
+cite spark-vi, see [CITATION.cff](CITATION.cff).

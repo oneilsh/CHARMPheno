@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use spark-vi, please cite it as below."
+title: "spark-vi: stochastic variational inference on Spark, with an in-memory engine under the same model contract"
+type: software
+authors:
+  - family-names: "O'Neil"
+    given-names: "Shawn T."
+version: "0.2.0"
+license: MIT
+repository-code: "https://github.com/oneilsh/spark-vi"
+url: "https://oneilsh.github.io/spark-vi/"
+keywords:
+  - variational inference
+  - stochastic variational inference
+  - Apache Spark
+  - topic models
+  - latent Dirichlet allocation
+  - structural topic model
