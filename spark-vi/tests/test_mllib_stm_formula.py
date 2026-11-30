@@ -147,6 +147,25 @@ class TestCovariateSpecState:
         assert a.tobytes() == b.tobytes()
         assert list(rebuilt.column_names) == names
 
+    def test_pandas_string_dtype_is_saved_as_object_and_round_trips(self):
+        """pandas 3 types text columns as "str" (pandas 2 as "object", or "string"
+        when asked): the saved spec stores "object", so it rebuilds identically
+        under either version."""
+        import json
+        from spark_vi.mllib.topic._formula import (
+            apply_model_spec, covariate_spec_state, fit_model_spec_on_schema_frame,
+            model_spec_from_state,
+        )
+        formula = "~ C(sex) + age"
+        schema = self._schema_frame().astype({"sex": "string"})
+        spec, names = fit_model_spec_on_schema_frame(formula, schema, ["sex"])
+        state = json.loads(json.dumps(
+            covariate_spec_state(formula, schema, names, ["sex"])))
+        assert {c["name"]: c["dtype"] for c in state["schema_frame"]}["sex"] == "object"
+        rows = pd.DataFrame({"sex": ["M", "X"], "site": [1, 2], "age": [3.0, 4.0]})
+        assert (apply_model_spec(model_spec_from_state(state), rows).tobytes()
+                == apply_model_spec(spec, rows).tobytes())
+
     def test_rebuilt_spec_rejects_unseen_level(self):
         import json
         from spark_vi.mllib.topic._formula import (

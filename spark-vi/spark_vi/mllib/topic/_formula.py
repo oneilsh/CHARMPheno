@@ -277,6 +277,11 @@ def split_formula_variables(
 
 _JSON_DTYPES = {"object", "bool", "int8", "int16", "int32", "int64",
                 "float32", "float64"}
+# pandas' string dtypes (pandas 3 makes "str" the default for text columns). A
+# column of strings is saved as "object", so a spec saved under one pandas version
+# rebuilds the same under another.
+_STRING_DTYPES = {"str", "string", "string[python]", "string[pyarrow]",
+                  "string[pyarrow_numpy]"}
 
 
 def covariate_spec_state(
@@ -297,6 +302,8 @@ def covariate_spec_state(
     for col in schema_pdf.columns:
         dtype = str(schema_pdf[col].dtype)
         values = schema_pdf[col].tolist()
+        if dtype in _STRING_DTYPES and all(isinstance(v, str) for v in values):
+            dtype = "object"
         if dtype not in _JSON_DTYPES or (dtype == "object" and not all(
                 isinstance(v, str) for v in values)):
             raise ValueError(

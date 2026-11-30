@@ -1,27 +1,48 @@
-[tool.poetry]
+[project]
 name = "spark-vi"
-version = "0.1.0"
-description = "PySpark-native framework for distributed variational inference"
-authors = ["Shawn T. O'Neil"]
+version = "0.2.0"
+description = "Stochastic variational inference on Spark, with an in-memory engine under the same model contract"
+authors = [{name = "Shawn T. O'Neil"}]
 license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
+requires-python = ">=3.10"
+keywords = ["variational inference", "stochastic variational inference", "spark",
+            "pyspark", "topic models", "LDA", "HDP", "structural topic model"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+# Declared ranges are the tested ranges (CI: pyspark 3.5 and the latest release; on
+# Python 3.13 only pyspark 4, since pyspark 3.5 does not support 3.13).
+dependencies = [
+    "pyspark>=3.5",
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "threadpoolctl>=3.1",
+]
+
+[project.optional-dependencies]
+formula = ["formulaic>=1.0"]
+docs = ["mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
+dev = ["pytest>=7.0", "build>=1.0", "pandas>=2.0", "formulaic>=1.0"]
+
+[project.urls]
+Homepage = "https://github.com/oneilsh/spark-vi"
+Source = "https://github.com/oneilsh/spark-vi"
+Issues = "https://github.com/oneilsh/spark-vi/issues"
+Changelog = "https://github.com/oneilsh/spark-vi/blob/main/CHANGELOG.md"
+
+[tool.poetry]
 packages = [{include = "spark_vi"}]
-
-[tool.poetry.dependencies]
-python = ">=3.10,<3.13"
-pyspark = ">=3.5"
-numpy = ">=1.24"
-scipy = ">=1.10"
-threadpoolctl = ">=3.1"
-formulaic = {version = ">=1.0", optional = true}
-
-[tool.poetry.extras]
-formula = ["formulaic"]
-
-[tool.poetry.group.dev.dependencies]
-pytest = ">=7.0"
-build = ">=1.0"
-pandas = ">=2.0"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

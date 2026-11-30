@@ -81,6 +81,11 @@ change is listed here.
   and rename locally and on HDFS, a direct write on an object store). A crash
   mid-save leaves the previous checkpoint loadable; before, a local crash during
   the renames, or an HDFS crash during the manifest write, could leave it torn.
+- Packaging metadata is standard `[project]` (PEP 621): version 0.2.0, Python
+  `>=3.10` (3.13 with pyspark 4), extras `formula`, `docs`, `dev`.
+- A saved STM covariate spec stores a pandas string-typed column (pandas 3's default
+  `str`, or `string`) as `object`, so it rebuilds the same under pandas 2 and 3
+  (pandas 3 refused it before).
 - DAG node ids and term ids are strings; a non-string label raises `TypeError`.
 - `DagGatedLDA`: `topicConcentration` accepts one value per domain; a node block is
   flat only when every domain of every one of its topics is flat

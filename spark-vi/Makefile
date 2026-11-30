@@ -18,7 +18,7 @@ JAVA_PREFIX := $(if $(JAVA_HOME),JAVA_HOME=$(JAVA_HOME) ,)
 
 help:
 	@echo "spark-vi common targets:"
-	@echo "  install      - poetry install (runtime + dev deps)"
+	@echo "  install      - poetry install (runtime + all extras: formula, docs, dev)"
 	@echo "  dev          - alias for install"
 	@echo "  test         - unit tests only (fast)"
 	@echo "  test-all     - unit + @slow tests"
@@ -28,7 +28,7 @@ help:
 	@echo "  clean        - remove dist/, build/, caches"
 
 install:
-	poetry install --with dev
+	poetry install --all-extras
 
 dev: install
 
