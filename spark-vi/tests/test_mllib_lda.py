@@ -48,7 +48,7 @@ def test_optimize_topic_concentration_param_can_be_set():
 
 
 def test_optimize_doc_concentration_default_matches_mllib(spark):
-    """ADR 0010 flipped this default to match pyspark.ml.clustering.LDA."""
+    """docs/design/lda.md: this default flipped to match pyspark.ml.clustering.LDA."""
     from pyspark.ml.clustering import LDA as MLlibLDA
     from spark_vi.mllib.topic.lda import OnlineLDAEstimator
 
@@ -114,7 +114,7 @@ def test_param_translation_to_model_and_config():
 
 
 def test_param_translation_resolves_none_concentrations_to_one_over_k():
-    """Per ADR 0008: alpha = eta = 1/K when caller passes None (the default)."""
+    """Per docs/design/lda.md: alpha = eta = 1/K when caller passes None (the default)."""
     from spark_vi.mllib.topic.lda import OnlineLDAEstimator, _build_model_and_config
 
     e = OnlineLDAEstimator(k=4)
@@ -134,7 +134,7 @@ def test_unsupported_optimizer_em_raises():
 
 
 def test_optimize_doc_concentration_true_is_legal():
-    """v0 rejected this; ADR 0010 makes it the default behavior."""
+    """v0 rejected this; it is now the default behavior (docs/design/lda.md)."""
     from spark_vi.mllib.topic.lda import OnlineLDAEstimator, _validate_unsupported_params
 
     e = OnlineLDAEstimator(optimizeDocConcentration=True)
@@ -142,7 +142,7 @@ def test_optimize_doc_concentration_true_is_legal():
 
 
 def test_vector_doc_concentration_is_legal():
-    """v0 rejected this; ADR 0010 supports asymmetric α (length K)."""
+    """v0 rejected this; asymmetric α (length K) is now supported (docs/design/lda.md)."""
     from spark_vi.mllib.topic.lda import OnlineLDAEstimator, _validate_unsupported_params
 
     e = OnlineLDAEstimator(k=3, docConcentration=[0.1, 0.1, 0.1])

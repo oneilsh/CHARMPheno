@@ -1,13 +1,12 @@
-"""MLlib Estimator/Model shim for the DAG-gated LDA engine (ADR 0050; user API, spec
-2026-10-30 R1-R5, R7, R9, R11).
+"""MLlib Estimator/Model shim for the DAG-gated LDA engine (docs/design/dag-gated.md).
 
-Mirrors mllib/topic/lda.py (ADR 0009): a translation layer over
+Mirrors mllib/topic/lda.py (docs/design/mllib-stages.md): a translation layer over
 ``spark_vi.models.topic.dag_gated_lda.DagGatedOnlineLDA`` + ``VIRunner``. All SVI
 logic lives in the engine; this shim learns the node set, marshals DataFrame columns
 into ``GatedBOWDocument`` rows, builds the gate seeds, and wraps the trained
 ``VIResult`` as an MLlib-shaped Model.
 
-What the user supplies, in their OWN node ids, which are strings (ADR 0053; integer
+What the user supplies, in their OWN node ids, which are strings (integer
 ids are cast by the caller, ``str(id)``):
 
 - the DAG (``setDag``): a dict ``{child: parent | [parents]}``, a pandas or a Spark
@@ -117,7 +116,7 @@ def _row_to_gated_document(row, features_cols, domain_sizes, frontier_fn,
 # --------------------------------------------------------------------------------
 # JSON codecs for the structured Params. Every structure is a list of pairs (not an
 # object), sorted, so the stored JSON is deterministic. Node and term ids are
-# strings (ADR 0053).
+# strings.
 # --------------------------------------------------------------------------------
 
 def _to_float_list(v):
@@ -149,7 +148,7 @@ def _decode_dag(raw: str):
 
 def _coerce_term(x, *, what="term"):
     """A term id: a `str` (a numpy `str_` is unwrapped to a plain `str`). Anything
-    else is refused: term ids are strings, like node ids (ADR 0053 addendum), so an
+    else is refused: term ids are strings, like node ids, so an
     integer term id must be cast by the caller (`str(id)`); vectorizer vocabularies
     hold strings already."""
     if isinstance(x, str):
@@ -180,7 +179,7 @@ def _sort_refs(refs):
 
 def check_labels_column(dataset, labels_col):
     """Up front, before any Spark job: `labelsCol` exists and is an
-    `array<string>` column (node ids are strings, ADR 0053). Public so a readout built on
+    `array<string>` column (node ids are strings). Public so a readout built on
     this model's node set can apply the same check."""
     from pyspark.sql.types import ArrayType, StringType
     if labels_col not in dataset.columns:
@@ -629,7 +628,8 @@ _DAG_GATED_LDA_DEFAULTS = dict(
 # - gateWarm 4 with the balanced open-time seed and leaf seeds: blocks open leaves
 #   first, each starting from the term counts of the documents it admits, so a
 #   deep block does not start flat against sharp ancestor topics (4 rather than 2:
-#   a little less starvation, exps 0169-0173).
+#   a little less starvation; measured on a clinical corpus with ~2,800 node
+#   blocks: 168 vs 205 blocks starved after 150 iterations).
 # Blocks the data cannot sustain still starve (decay to the flat prior):
 # nodeStatistics() reports them and dropUnsupportedNodes() removes them.
 # Not in the preset: minDocsPerNode (scale it to the corpus: a block needs enough
@@ -675,7 +675,7 @@ class _TermIndex:
     counted by the caller); a pair naming a column that is not a feature column
     raises.
 
-    Terms are strings and matched exactly (ADR 0053 addendum)."""
+    Terms are strings and matched exactly."""
 
     def __init__(self, fcols, vocabs, sizes):
         self.fcols = list(fcols)
@@ -735,7 +735,7 @@ class DagGatedLDAEstimator(_DagGatedLDAParams, Estimator, DriverParamsWritable):
     when it opens. Set ``minDocsPerNode`` for the corpus alongside it (a block needs
     enough documents to estimate a topic; ~100 on large corpora). Blocks the data
     cannot sustain still starve: ``nodeStatistics()`` reports them and
-    ``dropUnsupportedNodes()`` removes them (exps 0169-0173).
+    ``dropUnsupportedNodes()`` removes them.
 
     ``resumeFrom`` continues a checkpoint only when the node set learned from the
     given DataFrame is the checkpoint's (same kept nodes, kept DAG and layout);
@@ -1183,7 +1183,7 @@ class DagGatedLDAEstimator(_DagGatedLDAParams, Estimator, DriverParamsWritable):
         # VIConfig; resume_path is a Path or None (continues the RM counter).
         config, resume_path = apply_persistence_params(self, config)
 
-        # The labels -> engine frontier map rides a BROADCAST (ADR 0047: no
+        # The labels -> engine frontier map rides a BROADCAST (docs/design/broadcasts.md: no
         # structure in the task closure; the closure holds only the handle).
         sc = dataset.sparkSession.sparkContext
         frontier_bc = sc.broadcast(ns.frontier)
@@ -1593,7 +1593,7 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
 
     def trainedAlpha(self) -> np.ndarray:
         """Trained α vector (length K). Method, not @property, to avoid colliding
-        with the ``docConcentration`` Param descriptor (ADR 0012)."""
+        with the ``docConcentration`` Param descriptor (docs/design/mllib-stages.md)."""
         return self._result.global_params["alpha"]
 
     def _top_terms(self, maxTermsPerTopic):

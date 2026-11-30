@@ -1,7 +1,7 @@
 """VIModel: the base class model authors subclass.
 
-See docs/architecture/SPARK_VI_FRAMEWORK.md#the-vimodel-base-class for the
-contract's design rationale. The three required methods correspond to the
+See docs/design/two-engines.md for the contract's design rationale (one
+contract, two engines). The three required methods correspond to the
 three slots in the standard distributed VI iteration:
 
     lambda_{t+1} = (1 - rho_t) * lambda_t  +  rho_t * lambda_hat(sum_p s_p)

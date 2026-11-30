@@ -125,8 +125,8 @@ def test_aggregate_topic_coherence_missing_pair_is_skipped_not_floored():
     is *skipped* (contributes nothing to the mean), not floored at -1.
 
     Previously, the Roder convention would have floored a missing pair
-    at NPMI = -1 and dragged the topic mean down — see
-    docs/insights/0007-npmi-zero-pair-floor-penalizes-rare-phenotypes.md.
+    at NPMI = -1 and dragged the topic mean down, penalizing topics whose top
+    terms are rare.
     """
     from spark_vi.eval.topic.coherence import _aggregate_topic_coherence
 

@@ -1,4 +1,4 @@
-"""Gated NPMI (spark_vi.eval.topic.gated_npmi, exp 0159): the gate, the counts, the
+"""Gated NPMI (spark_vi.eval.topic.gated_npmi): the gate, the counts, the
 floor, the own-code exclusions."""
 import numpy as np
 import pytest

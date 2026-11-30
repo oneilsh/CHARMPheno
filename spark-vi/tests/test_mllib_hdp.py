@@ -12,7 +12,7 @@ import pytest
 def test_shared_param_defaults_match_mllib_lda(spark):
     """Each shared Param defaults to the same value pyspark.ml.clustering.LDA uses,
     *except* `k` (HDP uses k=T which is a much bigger upper-bound than LDA's k)
-    and the optimize* flags (HDP defers γ/α optimization per ADR 0011).
+    and the optimize* flags (HDP defers γ/α optimization; docs/design/hdp.md).
     """
     from pyspark.ml.clustering import LDA as MLlibLDA
     from spark_vi.mllib.topic.hdp import OnlineHDPEstimator
@@ -42,7 +42,7 @@ def test_hdp_specific_defaults():
 
 
 def test_optimize_flags_exposed_with_adr_0013_defaults():
-    """ADR 0013: γ/α/η are now first-class Params. γ and α default True
+    """γ/α/η are first-class Params (docs/design/hdp.md). γ and α default True
     (closed-form is cheap and the headline appeal); η defaults False
     (matches LDA — least stable in SVI)."""
     from spark_vi.mllib.topic.hdp import OnlineHDPEstimator
@@ -127,7 +127,7 @@ def test_unsupported_optimizer_em_raises():
 
 
 def test_vector_doc_concentration_raises():
-    """HDP α is scalar in v1 (ADR 0011 defers α optimization)."""
+    """HDP α is scalar in v1 (docs/design/hdp.md defers α optimization)."""
     from spark_vi.mllib.topic.hdp import OnlineHDPEstimator, _validate_unsupported_params
 
     e = OnlineHDPEstimator(docConcentration=[0.1, 0.1, 0.1])

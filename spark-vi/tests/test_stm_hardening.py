@@ -25,7 +25,7 @@ def test_gated_corpus_shapes_and_groups():
 @pytest.mark.slow
 def test_unit_diagonal_bounds_sigma_regardless_of_init():
     """Unit-diagonal M-step structurally removes the sigma_init Sigma-blowup the
-    old xfail documented (insight 0033): the diagonal is pinned to 1 every
+    old xfail documented: the diagonal is pinned to 1 every
     M-step regardless of sigma_init, so max Sigma entry <= 1 and min entry is a
     valid correlation (>= -1). This is an estimator invariant (holds after any
     M-step, not a convergence property), so a short fit suffices — the long
@@ -64,6 +64,5 @@ def test_spectral_init_makes_fit_init_independent():
 
 # test_sigma_prior_reduces_blowup removed: the inverse-Wishart Σ prior
 # (sigma_prior_scale / sigma_prior_count) was removed from OnlineSTM. The Σ M-step
-# is now block-wise unit-diagonal (ADR 0034): pinning Σ_ii=1 removes the variance
+# is now block-wise unit-diagonal (docs/design/stm.md): pinning Σ_ii=1 removes the variance
 # degree of freedom entirely, so there is no blowup for an IW anchor to reduce.
-# Spec: docs/superpowers/specs/2026-07-01-stm-blockwise-unit-diagonal-correlation-design.md

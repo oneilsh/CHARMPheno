@@ -1,12 +1,13 @@
 """End-to-end conditioning proof for the gated full-Sigma PD completion.
 
-Two layers (see docs/insights/0032 Resolution; design spec
-docs/superpowers/specs/2026-06-30-stm-gated-sigma-pd-completion-design.md):
+Two layers (design: docs/design/stm.md; the fix is covariance selection, pinning the
+unobserved cross-pairs' PRECISION to zero rather than their covariance):
 
   Layer 1 — deterministic block-arrow A/B: the naive zero-COVARIANCE pin on the
   free cross-pair is near-singular; pd_complete (zero free PRECISION) is
   well-conditioned, preserves observed entries, and zeroes free-pair precision.
-  This is the on-disk stand-in for exp 0025's headline cond drop (no cluster).
+  This is the on-disk stand-in for the cond drop seen on a real gated fit, where
+  the naive pin assembled a Σ with condition number ~3e7 (no cluster).
 
   Layer 2 — the same structure end-to-end through the M-step on a TERM-SHARING
   gated corpus (foreground topics share vocabulary, calibrated to the real HF
@@ -59,7 +60,7 @@ def test_blockarrow_naive_pin_illconditioned_pd_complete_fixes(r, naive_regime):
     B; the A<->B pair is free (no joint support). The naive zero-COVARIANCE pin
     drives a vanishing eigenvalue along (0, 1, -1) -> near-singular (or indefinite)
     assembly. pd_complete zeroes the free PRECISION instead and is well-conditioned
-    by construction. This is the on-disk analog of exp 0025's cond drop.
+    by construction. This is the on-disk analog of that real-fit cond drop.
 
     Eigenvalues of [[1,r,r],[r,1,0],[r,0,1]] are {1, 1+r*sqrt(2), 1-r*sqrt(2)};
     the min collapses as r -> 1/sqrt(2)."""
@@ -91,14 +92,14 @@ def test_blockarrow_naive_pin_illconditioned_pd_complete_fixes(r, naive_regime):
 
 
 def test_gated_shape_naive_indefinite_pd_complete_well_conditioned():
-    """Faithful gated assembly (the exp 0021 shape): 4 background topics, a cancer
-    foreground block {4,5} and a dementia block {6,7}. Background couples to BOTH
+    """Faithful gated assembly (the shape of a real two-group gated fit): 4
+    background topics, a cancer foreground block {4,5} and a dementia block {6,7}. Background couples to BOTH
     blocks (cancer and dementia patients share comorbidity background), the two
     foreground blocks are internally correlated but DISTINCT (not collinear), and
     EVERY cancer<->dementia cross-pair is free (no comorbid docs). The naive
     zero-covariance pin on those cross-pairs is genuinely INDEFINITE; pd_complete
     fills them with the zero-precision (conditional-independence) values and is
-    well-conditioned, exactly as exp 0025 predicts on the cluster.
+    well-conditioned, as predicted for the real fit.
 
     Note: this holds while the observed bg<->fg coupling admits a PD completion.
     Pushed past the feasibility boundary (coupling ~0.49 here) even the max-det

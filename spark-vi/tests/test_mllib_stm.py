@@ -425,7 +425,7 @@ class TestEstimatorHardeningThreading:
 
     def test_spectral_method_default_is_auto(self):
         """A default-constructed estimator holds spectralMethod == 'auto'
-        (ADR 0037: auto-route dense/scalable by vocab size)."""
+        (auto-route dense/scalable by vocab size; docs/design/spectral-init.md)."""
         from spark_vi.mllib.topic.stm import OnlineSTMEstimator
         est = OnlineSTMEstimator(
             k=4, featuresCol="features", covariatesCol="covariates",
@@ -433,13 +433,13 @@ class TestEstimatorHardeningThreading:
         assert est.getOrDefault("spectralMethod") == "auto"
 
     def test_resolve_spectral_method_auto_below_threshold_is_dense(self):
-        """'auto' resolves to dense below the vocab threshold (ADR 0037)."""
+        """'auto' resolves to dense below the vocab threshold."""
         from spark_vi.mllib.topic.stm import (
             resolve_spectral_method, SPECTRAL_AUTO_VOCAB_THRESHOLD)
         assert resolve_spectral_method("auto", SPECTRAL_AUTO_VOCAB_THRESHOLD - 1) == "dense"
 
     def test_resolve_spectral_method_auto_at_threshold_is_scalable(self):
-        """'auto' resolves to scalable at/above the vocab threshold (ADR 0037)."""
+        """'auto' resolves to scalable at/above the vocab threshold."""
         from spark_vi.mllib.topic.stm import (
             resolve_spectral_method, SPECTRAL_AUTO_VOCAB_THRESHOLD)
         assert resolve_spectral_method("auto", SPECTRAL_AUTO_VOCAB_THRESHOLD) == "scalable"

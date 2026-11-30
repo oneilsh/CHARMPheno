@@ -1,5 +1,5 @@
-"""DagGatedLDAEstimator / DagGatedLDAModel (ADR 0050; user API, spec 2026-10-30
-R2-R5, R7, R9): the one MLlib shim over the DAG-gated LDA engine.
+"""DagGatedLDAEstimator / DagGatedLDAModel (docs/design/dag-gated.md): the one
+MLlib shim over the DAG-gated LDA engine.
 
 The user gives a DAG and a labels column in their own ids; the node set (prune,
 land, reduce, splice) is learned at fit and the model answers in user ids. Also:
@@ -113,7 +113,7 @@ def _str_est(**kw):
 def test_defaults_and_removed_params():
     from spark_vi.mllib.topic.dag_gated_lda import DagGatedLDAEstimator
     est = DagGatedLDAEstimator()
-    assert est.getOrDefault("gateSeedMode") == "balanced"      # ADR 0050 default
+    assert est.getOrDefault("gateSeedMode") == "balanced"      # the default
     assert est.getOrDefault("gateWarm") == 0
     assert est.getOrDefault("gateOpenSeed") is True
     assert est.getOrDefault("optimizeDocConcentration") is False     # not MLlib's True: deep blocks
@@ -141,7 +141,7 @@ def test_dag_param_round_trips_and_validates():
     assert est.copy().getDag() == got
     with pytest.raises(ValueError, match="cycle"):
         DagGatedLDAEstimator().setDag({"1": "2", "2": "1"})
-    with pytest.raises(TypeError, match="cast integer ids"):     # ADR 0053
+    with pytest.raises(TypeError, match="cast integer ids"):
         DagGatedLDAEstimator().setDag({1: None})
 
 
@@ -174,7 +174,7 @@ def test_seed_extras_params_round_trip():
 
 
 def test_term_ids_are_strings():
-    """ADR 0053 addendum: term ids are strings; ints (bare or qualified), bools and
+    """Term ids are strings; ints (bare or qualified), bools and
     numpy ints are refused with the cast hint, numpy str_ is accepted."""
     from spark_vi.mllib.topic.dag_gated_lda import DagGatedLDAEstimator
     for bad in (dict(vocabularies=[["a", 1]]), dict(nodeTerms={"a": [101]}),
@@ -300,7 +300,7 @@ def test_requires_the_dag_and_the_labels_column(spark):
 
 
 def test_labels_column_must_be_array_of_strings(spark):
-    """Node ids are strings (ADR 0053): an array<int> labels column is refused before
+    """Node ids are strings: an array<int> labels column is refused before
     any Spark job, naming the cast."""
     from pyspark.sql import functions as F
     df = _df(spark, n=6)
@@ -381,7 +381,7 @@ def test_multidomain_widths_vocabularies_and_seed_extras(spark, capsys):
 
 
 def test_dropping_nodes_keeps_a_per_domain_eta(spark, tmp_path):
-    """Exp 0175 failed here: dropUnsupportedNodes refused the per-domain eta (shape
+    """A real fit failed here: dropUnsupportedNodes refused the per-domain eta (shape
     (M,)), which is neither a per-topic array nor a scalar. It is kept as fitted."""
     df = _str_dag_df(spark)
     model = _str_est(maxIter=2, topicConcentration=[0.2, 0.05]).fit(df)

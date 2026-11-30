@@ -43,8 +43,8 @@ def _uri(tmp_path, name):
 # --------------------------------------------------------------------------- #
 
 def test_estimator_round_trip_keeps_structured_params(spark, tmp_path):
-    """The structured Params survive save / load (node and term ids are strings,
-    ADR 0053)."""
+    """The structured Params survive save / load (node and term ids are
+    strings)."""
     from spark_vi.mllib.topic.dag_gated_lda import DagGatedLDAEstimator
     est = DagGatedLDAEstimator.recommended(
         dag=TWIN, minDocsPerNode=7, seed=3, featuresCols=["f0", "f1"],

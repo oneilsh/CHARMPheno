@@ -27,7 +27,7 @@ def test_nodes_only_as_parents_are_nodes_and_hang_from_root():
 
 
 def test_non_str_ids_refused_with_cast_hint():
-    """Node ids are strings (ADR 0053): int, bool, numpy int and float ids are
+    """Node ids are strings: int, bool, numpy int and float ids are
     refused, naming the fix."""
     import numpy as np
     for bad in ({1: None}, {"a": 1}, {True: None}, {np.int64(2): "a"}, {1.5: None},
@@ -118,7 +118,7 @@ def test_unknown_labels_error_names_them():
 
 @pytest.mark.parametrize("policy", ["error", "ignore"])
 def test_non_str_label_is_a_type_error_under_either_policy(policy):
-    """ADR 0053: a mistyped label is not an unknown node, so 'ignore' must not
+    """A mistyped label is not an unknown node, so 'ignore' must not
     silently drop it (the document would become background)."""
     with pytest.raises(TypeError, match=r"cast"):
         count_support([[1]], {"1": None}, unknown_labels=policy)

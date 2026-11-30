@@ -2,7 +2,7 @@
 distributed STM evaluation helpers (corpus prevalence, concentration, Sigma scale).
 
 ``OnlineSTMEstimator`` / ``OnlineSTMModel`` are MLlib stages like the LDA, HDP and
-DAG-gated shims (ADR 0056): Params, ``transform``, MLlib persistence. Covariates are
+DAG-gated shims (docs/design/stm-covariates.md): Params, ``transform``, MLlib persistence. Covariates are
 columns of the input DataFrame, given either as a pre-built covariate vector column
 with its term names (no extra dependency) or as an R-style formula over the
 DataFrame's columns (the ``formula`` extra: pip install spark-vi[formula]; see
@@ -36,8 +36,7 @@ from spark_vi.mllib._common import (
 # path. The dense matrix is V×V float64 = 8·V² bytes ≈ 0.8 GB at V=10,000; the
 # threshold sits near a ~1 GB single-matrix driver footprint (peak is a small
 # multiple with per-group matrices). Heuristic memory guard, not a correctness
-# boundary — both paths are correct (ADR 0037, superseding ADR 0032's
-# explicit-knob-only clause). Tunable.
+# boundary — both paths are correct (docs/design/spectral-init.md). Tunable.
 SPECTRAL_AUTO_VOCAB_THRESHOLD = 10_000
 
 
@@ -48,7 +47,7 @@ def resolve_spectral_method(
     """Resolve spectral_method='auto' to 'dense'/'scalable' by vocabulary size.
 
     'auto' picks dense below `threshold` (exact, validated) and scalable at or
-    above it (random-projection, bounded driver memory; ADR 0037). Explicit
+    above it (random-projection, bounded driver memory; docs/design/spectral-init.md). Explicit
     'dense'/'scalable' pass through unchanged — the threshold never overrides an
     explicit choice. Pure and side-effect-free so the routing is unit-testable
     without a Spark fit.
@@ -245,7 +244,7 @@ def corpus_eta_variance_gated(
 
     This is the between-document η spread — how much real documents actually
     spread out in η-space — used downstream to rescale the unit-diagonal
-    correlation matrix Σ (ADR 0034) into a generative covariance: the fitted
+    correlation matrix Σ (docs/design/stm.md) into a generative covariance: the fitted
     correlation captures topic co-movement direction, but its unit-diagonal
     convention discards scale, so generated documents need this empirical
     per-topic variance to be realistically (rather than maximally) concentrated.
@@ -318,7 +317,7 @@ def corpus_eta_variance_gated_rdd(
     default-arg closure convention (see ``corpus_mean_topic_proportions_gated_rdd``).
 
     This is the between-document η spread used to rescale the unit-diagonal
-    fitted correlation Σ (ADR 0034) into a generative covariance downstream: the
+    fitted correlation Σ into a generative covariance downstream: the
     fitted correlation is unit-diagonal by construction (variance pinned to 1
     for fitting stability), so a consumer that wants to *generate* documents
     with realistic concentration needs this empirical per-topic variance to
@@ -543,7 +542,7 @@ def corpus_theta_gated_rdd(
 
     Inference is under the E-step prior eta ~ N(mu, Sigma_prior) with
     ``Sigma_prior = scale * Sigma_fitted`` (``Sigma_fitted =
-    global_params["Sigma"]``, the unit-diagonal correlation R of ADR 0034).
+    global_params["Sigma"]``, the unit-diagonal correlation R; docs/design/stm.md).
     ``scale`` is the GENERATION-SCALE multiplier on the fitted Sigma: at
     ``scale=1.0`` (the default) the prior is the raw fit and this is inference
     under the fitted model (c == 1) -- byte-identical to the pre-``scale``
@@ -692,7 +691,7 @@ def corpus_eta_scale_gated(
     the STM generative covariance Sigma_gen = c*R, with beta and R FROZEN.
 
     R = ``global_params["Sigma"]`` is the fit's unit-diagonal block-wise
-    correlation (ADR 0034). Its unit diagonal discards the generative concentration
+    correlation (docs/design/stm.md). Its unit diagonal discards the generative concentration
     scale, so a faithful generative simulator needs a single variance level c such
     that Sigma_gen = c*R produces documents that spread in eta-space like the real
     corpus. This estimates that ONE scalar by an iterated pooled EM: each round runs
@@ -919,7 +918,7 @@ def corpus_heldout_scale_sweep_gated(
     (``spark_vi.eval.topic.heldout``): held-out within-document
     token prediction, swept over a concentration knob, recovers the true
     generative concentration. Here the knob is the scalar scale c in
-    Sigma_gen = c*R (R the fit's diagonal-normalized correlation, ADR 0034/0036
+    Sigma_gen = c*R (R the fit's diagonal-normalized correlation, docs/design/stm.md
     -- see ``corpus_eta_scale_gated``), and inference/scoring use the GATED
     machinery: eta_d ~ N(Gamma^T x_d, Sigma) restricted to the doc's allowed
     (background ∪ own group) topic set.
@@ -1371,7 +1370,7 @@ class _OnlineSTMParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams):
       row) with its term names (``covariateNames``, length P);
     - an R-style formula over the DataFrame's columns (``covariateFormula``, the
       optional ``formula`` extra), whose categorical levels are discovered with
-      Spark (ADR 0024) and whose design matrix is built per partition.
+      Spark (docs/design/stm-covariates.md) and whose design matrix is built per partition.
 
     Persistence Params (saveInterval, saveDir, resumeFrom) come from
     ``_PersistenceParams``."""
@@ -1401,13 +1400,13 @@ class _OnlineSTMParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams):
         "R-style prevalence formula over the DataFrame's columns (e.g. "
         "'~ C(sex) + age'); empty (default) = use covariatesCol + covariateNames. "
         "Needs the 'formula' extra; stateful transforms (splines, scale) are "
-        "rejected (ADR 0022). Rows with a null in any formula column are dropped "
+        "rejected (docs/design/stm.md). Rows with a null in any formula column are dropped "
         "at fit and get a null topicDistribution at transform",
         typeConverter=TypeConverters.toString)
     categoricalCols = Param(
         Params._dummy(), "categoricalCols",
         "formula columns to treat as categorical; unset (default) = the first "
-        "argument of every C(...) plus every string or boolean column (ADR 0024)",
+        "argument of every C(...) plus every string or boolean column",
         typeConverter=TypeConverters.toListString)
     maxLevels = Param(
         Params._dummy(), "maxLevels",
@@ -1449,15 +1448,15 @@ class _OnlineSTMParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams):
         typeConverter=TypeConverters.toFloat)
     referenceTopic = Param(
         Params._dummy(), "referenceTopic",
-        "pin topic 0's eta at 0 (removes softmax's translation degeneracy; ADR 0031)",
+        "pin topic 0's eta at 0 (removes softmax's translation degeneracy; docs/design/stm.md)",
         typeConverter=TypeConverters.toBoolean)
     estimateSigmaDiagonal = Param(
         Params._dummy(), "estimateSigmaDiagonal",
-        "estimate Sigma's diagonal instead of pinning it (ADR 0034)",
+        "estimate Sigma's diagonal instead of pinning it (docs/design/stm.md)",
         typeConverter=TypeConverters.toBoolean)
     estimateGlobalScale = Param(
         Params._dummy(), "estimateGlobalScale",
-        "estimate one global scale c of Sigma = c * R (ADR 0036)",
+        "estimate one global scale c of Sigma = c * R (docs/design/stm.md)",
         typeConverter=TypeConverters.toBoolean)
     globalScaleStepCap = Param(
         Params._dummy(), "globalScaleStepCap",
@@ -1476,7 +1475,7 @@ class _OnlineSTMParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams):
         Params._dummy(), "spectralMethod",
         "'auto' (dense below a vocabulary of 10,000 terms, scalable at or above it), "
         "'dense' (exact V x V co-occurrence on the driver) or 'scalable' (random "
-        "projection; ADR 0037)",
+        "projection; docs/design/spectral-init.md)",
         typeConverter=_spectral_method_converter)
     spectralD = Param(
         Params._dummy(), "spectralD",
@@ -1606,7 +1605,7 @@ class OnlineSTMEstimator(_OnlineSTMParams, Estimator):
     The input DataFrame holds a bag-of-words vector column (``featuresCol``) and the
     covariates (see ``_OnlineSTMParams``); with ``topicBlocks``, also a gating group
     column (``docGroupCol``). ``fit`` returns an ``OnlineSTMModel``. The Estimator
-    itself is not persisted (as the LDA / HDP Estimators; ADR 0055)."""
+    itself is not persisted (as the LDA / HDP Estimators)."""
 
     @keyword_only
     def __init__(
@@ -1675,8 +1674,9 @@ class OnlineSTMEstimator(_OnlineSTMParams, Estimator):
 
     def _resolve_formula(self, dataset):
         """Discover the formula's categorical levels with Spark and fit its ModelSpec
-        on the schema-frame (ADR 0024). Returns ``(spec, names, variables, state)``,
-        ``state`` the JSON-able spec that the fitted model persists (ADR 0056)."""
+        on the schema-frame (docs/design/stm-covariates.md). Returns ``(spec, names,
+        variables, state)``, ``state`` the JSON-able spec that the fitted model
+        persists."""
         from spark_vi.mllib.topic._formula import (
             build_schema_frame, covariate_spec_state, fit_model_spec_on_schema_frame,
             formula_variables, split_formula_variables, validate_formula,
@@ -1802,7 +1802,7 @@ class OnlineSTMEstimator(_OnlineSTMParams, Estimator):
         # data_summary={"spectral_beta": KxV}: initialize_global seeds lambda from it
         # instead of random gamma, curing the sigmaInit-dependent collapse /
         # blow-up. Skipped when resuming (the runner restores lambda and never calls
-        # initialize_global). "auto" resolves by vocabulary size (ADR 0037),
+        # initialize_global). "auto" resolves by vocabulary size,
         # unconditionally, so the metadata records what would run even when
         # spectralInit is off.
         requested_method = g("spectralMethod")
@@ -1851,8 +1851,8 @@ class OnlineSTMEstimator(_OnlineSTMParams, Estimator):
         metadata = dict(result.metadata)
         if partition is not None:
             metadata.setdefault("topic_block_spec", partition.to_dict())
-        # Provenance: the hardening knobs that produced this fit (ADR 0031, 0034,
-        # 0036, 0037); spectral_method is what ran, spectral_method_requested what
+        # Provenance: the hardening knobs that produced this fit (docs/design/stm.md,
+        # docs/design/spectral-init.md); spectral_method is what ran, spectral_method_requested what
         # was asked for.
         metadata.setdefault("stm_hardening", {
             "reference_topic": bool(g("referenceTopic")),
@@ -1883,7 +1883,7 @@ class OnlineSTMModel(_OnlineSTMParams, _ResultStagePersistence, Model):
     uses, cold-started, at the fitted Sigma.
 
     Persistence is MLlib's (``save`` / ``write().overwrite().save`` / ``load``, and
-    inside a ``PipelineModel``; ADR 0055, 0056)::
+    inside a ``PipelineModel``; docs/design/mllib-stages.md)::
 
         <path>/metadata/        Params (MLlib's layout)
         <path>/result/          the VIResult (spark_vi.io.export format)
@@ -1943,8 +1943,8 @@ class OnlineSTMModel(_OnlineSTMParams, _ResultStagePersistence, Model):
 
     def topicBlockPartition(self):
         """The gated topic layout as a TopicBlockPartition, or None. (Not named
-        ``topicBlocks``: that is the Param, ADR 0012 on accessor / Param name
-        collisions.)"""
+        ``topicBlocks``: that is the Param; docs/design/mllib-stages.md on accessor /
+        Param name collisions.)"""
         return self._topic_block_partition()
 
     def vocabSize(self) -> int:

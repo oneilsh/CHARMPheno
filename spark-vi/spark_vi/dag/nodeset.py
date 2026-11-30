@@ -22,14 +22,15 @@ the estimator so it is testable without Spark and reusable by the heads:
    sustain (spec R14.2): the same landing and re-reduction as pruning, without
    assuming the kept set stays closed upward; recorded in `NodeSet.unsupported`.
 
-Node ids are strings (ADR 0053): anything else is refused with a hint to cast it
+Node ids are strings: anything else is refused with a hint to cast it
 (`str(id)`). Nothing here knows what a node means.
 
 Engine-side structures (`DagLayout`, `frontier_from_coded`) stay private to the
 engine (decision 5); this module produces the `{engine child: [engine parents]}` map
 `DagLayout` takes.
 
-Executor-side use (ADR 0047): the per-document work is `doc_support(labels, index)` and
+Executor-side use (docs/design/broadcasts.md): the per-document work is
+`doc_support(labels, index)` and
 `FrontierFn.__call__(labels)`; both read only small dicts of tuples carried by a
 picklable object meant to be BROADCAST (`count_support_spark` does this), never a
 numpy array captured in a task closure.
@@ -78,7 +79,7 @@ ROOT = _Root()
 
 def _coerce_id(x, *, what="node id"):
     """A user node id: a `str` (a numpy `str_` is unwrapped to a plain `str`, same
-    value and hash). Anything else is refused: node ids are strings (ADR 0053), so an
+    value and hash). Anything else is refused: node ids are strings, so an
     integer id must be cast by the caller (`str(id)`)."""
     if isinstance(x, str):
         return x if type(x) is str else str(x)
@@ -248,7 +249,7 @@ def parse_dag(dag) -> ParsedDag:
     Accepts a `dict` `{child: parent | [parents] | None}`, a pandas DataFrame or a
     Spark DataFrame with columns `(child, parent)` (one row per edge; a missing
     parent marks a parentless node; the Spark frame is collected once on the
-    driver), or an already-parsed `ParsedDag`. Ids are strings (ADR 0053); any other
+    driver), or an already-parsed `ParsedDag`. Ids are strings; any other
     type is refused with a hint to cast it. Self-loops and duplicate edges are dropped and
     counted; a node that appears only as a parent is a node; every parentless node
     hangs from `ROOT`. A cycle is refused with a `ValueError` naming its nodes."""
@@ -417,7 +418,7 @@ def count_support_spark(df, labels_col, dag, *, unknown_labels="error"):
 
     Same result as `count_support`. One job: each partition folds its rows into a
     `SupportCounts` (reading the `LabelIndex` from a BROADCAST, so no structure rides
-    the task closure, ADR 0047) and the per-partition counts merge with `treeReduce`.
+    the task closure) and the per-partition counts merge with `treeReduce`.
     Every partition yields exactly one (possibly empty) `SupportCounts`, so the
     reduce has no zero value to get wrong."""
     from spark_vi.core.broadcast import destroy_broadcast
@@ -650,7 +651,7 @@ def learn_node_set(dag, support, *, n_docs, min_docs_per_node=1,
     `count_support` / `count_support_spark` (a missing node counts 0); `n_docs` the
     number of documents that pass counted (required: it is the root's support).
 
-    Labels must be strings (ADR 0053): a non-str label raises `TypeError` under
+    Labels must be strings: a non-str label raises `TypeError` under
     either `unknown_labels` policy, which applies only to strings that are not DAG
     nodes (so "ignore" never silently drops a mistyped label).
 

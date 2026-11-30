@@ -365,8 +365,8 @@ def test_multidomain_em_refines_seeded_per_domain_betas():
     REQUIRED because random init alone is seed-fragile here: a node's block topic
     can suffer topic-death (its signal absorbed by the background block) on some
     seeds (worst-node recovery across seeds 0-4: 0.13/0.51/0.13/0.50/0.50) — a
-    known LDA local optimum that the SP1 spectral seed addresses in production
-    (see insight 0066). This test isolates E/M correctness from that init
+    known LDA local optimum that the SP1 spectral seed addresses in production.
+    This test isolates E/M correctness from that init
     fragility; the random-init/spectral-seed path is validated separately.
     """
     import numpy as np
@@ -600,7 +600,8 @@ def test_vi_runner_full_batch_matches_local_variational_em(spark):
     SVI-vs-Gibbs gate in this file is written against.
 
     Why this exists. A real defect lived in the production full-batch path for its
-    whole life (fix 3f71de55, ported with ADR 0051): VIRunner applied the decaying Robbins-Monro step
+    whole life (fix 3f71de55, ported when the engines were unified): VIRunner applied
+    the decaying Robbins-Monro step
     rho_t = (tau0 + t + 1)^-kappa UNCONDITIONALLY, so full batches were damped toward
     a DETERMINISTIC target -- the parameters froze short of the fixed point and the
     early stop fired on the vanishing step. Every equivalence gate here validated

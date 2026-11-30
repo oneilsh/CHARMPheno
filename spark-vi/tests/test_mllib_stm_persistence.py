@@ -1,5 +1,5 @@
 """Save / load round trips of the fitted OnlineSTMModel (MLlib stage persistence,
-ADR 0055 / 0056): ``<path>/metadata/`` + ``<path>/result/`` (+ the formula's
+docs/design/mllib-stages.md): ``<path>/metadata/`` + ``<path>/result/`` (+ the formula's
 ``covariate_spec.json``)."""
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ class TestOnlineSTMModelPersistence:
 
     def test_bare_result_directory_does_not_load(self, spark, tmp_path):
         """A saveDir checkpoint / save_result output is not a saved stage (no
-        backward compatibility, ADR 0055); wrap it with load_result instead."""
+        backward compatibility); wrap it with load_result instead."""
         from spark_vi.io.export import load_result, save_result
         from spark_vi.mllib.topic.stm import OnlineSTMModel
         save_result(_result(_gp()), tmp_path / "bare")

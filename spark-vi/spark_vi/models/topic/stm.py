@@ -14,7 +14,7 @@ Variational family:
     q(η_d)  = N(μ_d, ν_d) with full (K,K) ν_d              # Laplace approximation
     q(z_dn) = collapsed via Lee/Seung trick                # unchanged from LDA
 
-Per-doc inference is two-step Laplace (ADR 0023):
+Per-doc inference is two-step Laplace (docs/design/stm.md):
     Step (a): L-BFGS finds the MAP point η̂_d.
     Step (b): Analytic Hessian of the negative log joint at η̂_d gives ν_d = H⁻¹.
 
@@ -26,8 +26,7 @@ M-step:
 References:
     Roberts, Stewart, Airoldi 2016. "A Model of Text for Experimentation in the
         Social Sciences." JASA.
-    docs/superpowers/specs/2026-05-29-stm-prevalence-design.md
-    docs/decisions/0023-stm-inference-two-step-laplace-stochastic-em.md
+    docs/design/stm.md
 """
 from __future__ import annotations
 
@@ -452,7 +451,7 @@ def _stm_doc_newton_polish(
 class OnlineSTM(VIModel):
     """Online STM (prevalence-only) fittable by VIRunner.
 
-    Per-doc inference is two-step Laplace (ADR 0023): L-BFGS to find η̂_d,
+    Per-doc inference is two-step Laplace: L-BFGS to find η̂_d,
     analytic Hessian at η̂_d for ν_d. β stays Dirichlet-conjugate; Γ and Σ
     are hyperparameters of the prior on η, learned by closed-form M-step
     ρ-blended in mini-batch (stochastic-EM).
@@ -527,10 +526,10 @@ class OnlineSTM(VIModel):
         self.estimate_global_scale = bool(estimate_global_scale)
         self.global_scale_step_cap = float(global_scale_step_cap)
         # Pin Sigma_ii to this constant generative scale c (Sigma = c*R, R the
-        # block-wise correlation of ADR 0034); default 1.0 = the standard
+        # block-wise correlation, docs/design/stm.md); default 1.0 = the standard
         # unit-diagonal pin (byte-identical behavior). Set to a calibrated c* to
         # refit at that scale (the generative variance the unit pin discards;
-        # ADR 0036). Off-diagonal standardization and clipping are unchanged --
+        # docs/design/stm.md). Off-diagonal standardization and clipping are unchanged --
         # only the diagonal target changes.
         self.sigma_diagonal_pin = float(sigma_diagonal_pin)
         if self.sigma_diagonal_pin <= 0:
@@ -758,7 +757,7 @@ class OnlineSTM(VIModel):
         target_stats: dict[str, np.ndarray],
         learning_rate: float,
     ) -> dict[str, np.ndarray]:
-        """SVI on λ; ρ-blended closed-form M-step on Γ, Σ (ADR 0023).
+        """SVI on λ; ρ-blended closed-form M-step on Γ, Σ (docs/design/stm.md).
 
         λ:  λ_new = (1-ρ)·λ + ρ·(η + lambda_stats)        # natural-gradient SVI
         Γ:  Γ̂ = (XᵀX + ridge·I)⁻¹ XᵀMu                    # ridge OLS on aggregated stats
@@ -787,9 +786,9 @@ class OnlineSTM(VIModel):
         supported) reduces to the ρ-blended standardized sample correlation with
         no lazy-kept entries.
 
-        Spec: docs/superpowers/specs/2026-07-01-stm-blockwise-unit-diagonal-correlation-design.md
+        Design: docs/design/stm.md
 
-        Lazy block updates (ADR 0027): any block (background or a group's
+        Lazy block updates: any block (background or a group's
         foreground) with zero documents in this minibatch is left unchanged —
         its Γ columns and Σ entries skip the ρ-blend. This keeps a rare group's
         parameters from decaying toward (Γ=0, Σ=floor) in minibatches that miss
@@ -814,7 +813,7 @@ class OnlineSTM(VIModel):
         n_docs_per_topic = target_stats["n_docs_per_topic"]
         ridge_eye = self.sigma_ridge * np.eye(self.P)
 
-        # Lazy block updates (ADR 0027): a block whose group has NO documents in
+        # Lazy block updates: a block whose group has NO documents in
         # this minibatch carries zero information about its Γ/Σ, so it is left
         # untouched. Defaulting each block's target to the *current* value makes
         # the ρ-blend a no-op for absent blocks (and skips a would-be-singular
@@ -843,7 +842,7 @@ class OnlineSTM(VIModel):
         # inverted whole. Pinning Σ_ii = 1 removes the variance degree of freedom that
         # drives the softmax-saturation runaway. min_pair_support is the
         # observed/lazy threshold; unsupported pairs (incl. cross-group, N=0) are
-        # lazy-kept (ADR 0027), so an absent group's entries do not decay.
+        # lazy-kept, so an absent group's entries do not decay.
         S = target_stats["residual_outer_stat"]
         N = target_stats["n_pairs_stat"]
         supported = N >= self.min_pair_support
@@ -869,7 +868,7 @@ class OnlineSTM(VIModel):
             # clipped correlation, rescaled by the per-topic std, so the estimator
             # is a valid covariance by construction (|Σ_ij| = |R_ij|·std_i·std_j ≤
             # std_i·std_j). Recovers the natural η-scale that the
-            # unit-diagonal pin (ADR 0034) discards — needed for faithful generation.
+            # unit-diagonal pin discards — needed for faithful generation.
             # Reference topic (η≡0) has zero residual → diag_var≈0 → std=1 (guarded),
             # so its diagonal blends toward 1, harmless (it is excluded from the
             # correlation export and its η is pinned).
@@ -905,8 +904,8 @@ class OnlineSTM(VIModel):
             new_Sigma = (1.0 - learning_rate) * Sigma + learning_rate * Sigma_target
         elif self.sigma_diagonal_pin != 1.0:
             # Constant generative-scale pin: Σ = c·R, c = self.sigma_diagonal_pin.
-            # Same block-wise clipped correlation R as the unit pin (ADR 0034), but
-            # the diagonal target is the calibrated scale c instead of 1 (ADR 0036) --
+            # Same block-wise clipped correlation R as the unit pin, but
+            # the diagonal target is the calibrated scale c instead of 1 --
             # so β re-sharpens under a prior at the faithful concentration. Mirrors the
             # estimate_global_scale (A1) branch, but c is GIVEN (no estimation, no
             # damping), so there is no feedback loop and nothing to run away: the scale

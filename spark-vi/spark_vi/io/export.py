@@ -18,10 +18,8 @@ Rationale: JSON + .npy is the simplest format that is inspectable from the
 command line, survives long-term storage without opaque binary blobs, and
 doesn't require any non-standard library to read. The same format serves
 both "final fit outcome" exports and "interim checkpoint" auto-saves
-written during a fit; see ADR 0006 for the unification rationale.
-
-See docs/architecture/SPARK_VI_FRAMEWORK.md#viresult-and-model-export and
-docs/decisions/0006-unified-persistence-format.md.
+written during a fit; see docs/design/persistence.md for the unification
+rationale.
 """
 from __future__ import annotations
 

@@ -4,8 +4,7 @@ Implements normalized pointwise mutual information per Roder et al. 2015,
 with whole-document co-occurrence (no sliding window). The metric is the
 unweighted mean over all unordered pairs of a topic's top-N terms.
 
-See docs/decisions/0017-topic-coherence-evaluation.md and the spec at
-docs/superpowers/specs/2026-05-11-topic-coherence-evaluation-design.md.
+See docs/design/coherence.md.
 """
 from __future__ import annotations
 
@@ -195,7 +194,7 @@ def compute_npmi_coherence(
             reference. Counts are ignored; only the set of indices per
             doc is used (binary co-occurrence). The driver chooses whether
             this is the holdout split alone or the full corpus
-            (train ∪ holdout); see ADR 0017 revisions.
+            (train ∪ holdout); see docs/design/coherence.md.
 
             Callers should pass an already-cached RDD (or one derived from a
             cached DataFrame). The orchestrator runs three actions over this
@@ -215,7 +214,7 @@ def compute_npmi_coherence(
             {0, 1, 2} contribute nothing to their topic mean (vs the
             pre-2026-05-12 behavior of flooring missing-pair NPMI at -1,
             which biased rare-signature topics toward maximally
-            incoherent scores; see docs/insights/0007).
+            incoherent scores).
 
     Returns:
         CoherenceReport with per-topic NPMI, per-topic coverage counts,

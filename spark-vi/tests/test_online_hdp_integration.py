@@ -102,7 +102,8 @@ def test_online_hdp_gamma_alpha_optimization_moves_values(spark):
 
     Soft assertion ("moves") rather than "lands closer to true K" because
     at D=200 / synthetic-K=5 the topic-collapse phenomenon documented in
-    ADR 0010 makes recovery-toward-truth flaky on small corpora. The
+    Concentration optimization (docs/design/lda.md) makes recovery-toward-truth
+    flaky on small corpora. The
     cloud-driver smoke check is the harder claim's gate.
     """
     from spark_vi.core import VIConfig, VIRunner

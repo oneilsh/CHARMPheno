@@ -1,6 +1,6 @@
 """The preferred-set two-stage anchor search in the flat anchor-word init
 (`find_anchors` / `find_anchors_projected`; spec 2026-10-05). Its threading
-through the DAG spectral init was removed with that init (ADR 0050).
+through the DAG spectral init was removed with that init.
 
 The contract under test, in order of what would hurt most if broken:
   1. IDENTITY: `preferred=None` / empty reproduces the unguided search exactly —

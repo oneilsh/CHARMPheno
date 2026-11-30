@@ -4,7 +4,8 @@ corpus_heldout_scale_sweep_gated{,_rdd} sweep the STM generative covariance
 scale c (Sigma_gen = c*R, R the fit's diagonal-normalized correlation) and
 score held-out per-token predictive log-likelihood, recovering the faithful
 generative scale via argmax_c. This is the GATED analog of the LOCAL,
-non-gated diagnostic validated by insight 0038
+non-gated diagnostic, which a synthetic plant-and-recover study validated (held-out
+likelihood recovers the true per-document concentration under both prior families)
 (spark_vi/eval/topic/concentration_recovery.py): inference here runs the
 gated E-step (Gamma^T x prior mean, per-doc allowed topic sets restricted by
 a TopicBlockPartition) while the held-out split/scoring machinery

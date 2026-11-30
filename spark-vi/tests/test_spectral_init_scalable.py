@@ -2,7 +2,7 @@
 
 Pins the per-doc rank-1 projected co-occurrence against the dense oracle
 (spectral_init.word_cooccurrence) and the distributed accumulation pass
-against a single-process numpy reference. See ADR 0032.
+against a single-process numpy reference. See docs/design/spectral-init.md.
 """
 from __future__ import annotations
 
@@ -306,7 +306,7 @@ class TestProjectedCooccurrenceRDD:
 
 
 # ---------------------------------------------------------------------------
-# Projected anchor-finding + beta recovery (ADR 0032). Inputs are built WITHOUT
+# Projected anchor-finding + beta recovery. Inputs are built WITHOUT
 # Spark by projecting the dense oracle (see _projected_inputs); QR and p_w are on
 # the same summed scale so the p_w row-normalization is exact.
 # ---------------------------------------------------------------------------

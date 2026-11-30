@@ -3,7 +3,7 @@
 Persistence Params, the apply_persistence_params splice and the MLlib persistence
 every shim stage uses (_StagePersistence: Params metadata + our data files, spec R13
 Level 2; _ResultStagePersistence for the topic models, whose data is one VIResult;
-our own reader and writer of MLlib's metadata JSON, ADR 0055) live here because they apply to any shim (topic-model or otherwise). Topic-specific helpers like the
+our own reader and writer of MLlib's metadata JSON, docs/design/mllib-stages.md) live here because they apply to any shim (topic-model or otherwise). Topic-specific helpers like the
 SparseVector → BOWDocument converter live under
 spark_vi.mllib.topic._common so this module stays free of topic content.
 """
@@ -158,7 +158,7 @@ def params_metadata_json(instance, spark_version: str, extra_metadata=None,
     The same document, keys in the same order, that MLlib's
     ``DefaultParamsWriter.saveMetadata`` writes, so MLlib's readers (and ours) load
     it. Built here from the public ``Params`` API rather than through pyspark's
-    private ``DefaultParamsWriter._get_metadata_to_save`` (ADR 0055): private API can
+    private ``DefaultParamsWriter._get_metadata_to_save``: private API can
     change in any pyspark release, and spark-vi declares no pyspark upper bound.
 
     ``Params`` exposes a set value (``isSet`` / ``getOrDefault``) but no getter for
@@ -364,10 +364,11 @@ class _ResultStagePersistence(_StagePersistence):
     argument; ``load`` refuses a result of another model class.
 
     A bare VIResult directory (a fit checkpoint, ``saveDir``; ``save_result`` output;
-    the layout ``OnlineLDAModel`` / ``OnlineHDPModel.save`` wrote before ADR 0055) is
+    the layout ``OnlineLDAModel`` / ``OnlineHDPModel.save`` wrote before MLlib persistence) is
     not a saved stage and ``load`` refuses it (no ``metadata/``); wrap one with
     ``Model(load_result(dir))`` (Params at their defaults). No backward compatibility
-    for the old model layout, by the maintainer's decision (ADR 0055)."""
+    for the old model layout, by the maintainer's decision
+    (docs/design/mllib-stages.md)."""
 
     _expected_model_class: str = ""
 

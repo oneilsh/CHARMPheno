@@ -1,4 +1,4 @@
-"""The SVI iteration loop shared by both engines (ADR 0051 §2).
+"""The SVI iteration loop shared by both engines (docs/design/two-engines.md).
 
 `VIRunner` (Spark) and `LocalRunner` (in-memory) differ only in how one
 iteration's E-step is computed: which rows form the minibatch and where

@@ -3,14 +3,14 @@
 Uses `formulaic` to parse R-style formula strings and produce a ModelSpec
 that maps doc covariates to design matrix rows. Rejects "stateful transforms"
 (splines, standardization) that v1 explicitly does not support
-(see ADR 0022, ADR 0024).
+(see docs/design/stm.md, docs/design/stm-covariates.md).
 
-Categorical level discovery uses the schema-frame trick (ADR 0024):
+Categorical level discovery uses the schema-frame trick (docs/design/stm-covariates.md):
 Spark-native distinct + cardinality bound, build a tiny pandas
 schema-frame, hand to formulaic for level capture. The fitted ModelSpec
 is data-independent at application time.
 
-Persistence (ADR 0056): a ModelSpec is never pickled into a saved model. The spec
+Persistence: a ModelSpec is never pickled into a saved model. The spec
 is fitted on the schema-frame alone (every categorical level, placeholders for the
 continuous columns), so the formula plus that frame IS its whole learned state:
 ``covariate_spec_state`` writes both as JSON and ``model_spec_from_state`` refits
@@ -67,7 +67,7 @@ def validate_formula(formula_str: str) -> None:
     """Parse the formula and reject any stateful transform we don't support in v1.
 
     Raises ValueError with a clear remediation message if a rejected
-    transform appears. See ADR 0022 v1 scope decision.
+    transform appears. See docs/design/stm.md for the v1 scope.
     """
     formulaic = _formulaic()
     formula = formulaic.Formula(formula_str)
@@ -88,7 +88,7 @@ def validate_formula(formula_str: str) -> None:
             f"STM v1 does not support stateful formula transforms: {rejected}. "
             f"Workarounds: bin continuous covariates categorically (e.g. "
             f"`age_decile`), or pre-compute the basis columns yourself and "
-            f"pass them as raw continuous covariates. See ADR 0022."
+            f"pass them as raw continuous covariates. See docs/design/stm.md."
         )
 
 
@@ -188,7 +188,7 @@ def fit_model_spec_from_spark(
 ) -> tuple[Any, list[str]]:
     """Schema-frame discovery: build ModelSpec without materializing the full data.
 
-    Process (ADR 0024):
+    Process:
       1. Discover categorical levels via Spark distinct() with cardinality bound.
       2. Build a tiny pandas schema-frame containing each level at least once
          (plus zero-valued placeholders for continuous columns).
@@ -208,7 +208,7 @@ def build_schema_frame(
     continuous_cols: list[str],
     max_levels: int = 10_000,
 ) -> pd.DataFrame:
-    """The schema-frame (ADR 0024): a tiny pandas frame holding every level of each
+    """The schema-frame: a tiny pandas frame holding every level of each
     categorical column at least once (levels discovered by Spark distinct() under the
     cardinality bound) and a 0.0 placeholder for each continuous column. Fitting a
     formula on it captures the level sets without materializing the data."""
@@ -243,7 +243,7 @@ def fit_model_spec_on_schema_frame(
 
 
 # --------------------------------------------------------------------------- #
-# Which formula variables are categorical, and the spec as JSON (ADR 0056).   #
+# Which formula variables are categorical, and the spec as JSON.              #
 # --------------------------------------------------------------------------- #
 # The first argument of a C(...) call: `C(sex)`, `C(site, contr.treatment(...))`
 # and `C(age > 50)` each name a variable whose raw values the schema-frame must hold.
@@ -259,7 +259,7 @@ def formula_variables(formula: str) -> list[str]:
 def split_formula_variables(
     formula: str, spark_types: dict[str, str],
 ) -> tuple[list[str], list[str]]:
-    """``(categorical, continuous)`` formula variables (ADR 0024 step 1): a variable
+    """``(categorical, continuous)`` formula variables (schema-frame step 1): a variable
     is categorical when it is the first argument of a ``C(...)`` in the formula or
     its Spark type is string or boolean; every other variable is continuous.
     ``spark_types`` maps a column name to its Spark ``simpleString`` type."""

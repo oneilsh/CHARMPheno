@@ -348,7 +348,7 @@ class OnlineLDA(VIModel):
             Δα   = alpha_newton_step(α, target_stats["e_log_theta_sum"], D=n_docs_scaled)
             α_new = clip(α + rho * Δα, min=1e-3)
 
-        target_stats[*] is already corpus-scaled by the runner per ADR 0005,
+        target_stats[*] is already corpus-scaled by the runner (docs/design/minibatch-sampling.md),
         so target_stats["e_log_theta_sum"] is the corpus-equivalent
         Σ_d E[log θ_dk] and target_stats["n_docs"] is the corpus-equivalent D.
 

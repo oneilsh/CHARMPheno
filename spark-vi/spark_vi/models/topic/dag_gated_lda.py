@@ -44,7 +44,7 @@ oracle `_gibbs_oracle.fit_gated`): placement (node AUC by depth, MRR, top-2) mat
 every depth. The gate supplies the identifiability a spectral init provides in ungated
 LDA, so lambda starts from the random draw (plus the optional gate seeds). References:
 Hoffman, Blei, Bach (2010) Online LDA; Griffiths & Steyvers (2004);
-docs/superpowers/specs/2026-07-15-gated-svi-placement-engine-design.md.
+docs/design/dag-gated.md.
 """
 from __future__ import annotations
 
@@ -180,7 +180,9 @@ class DagGatedOnlineLDA(OnlineLDA):
         A CLOSED block's lambda is frozen (its zero sufficient statistics would pull
         it to the flat prior every step). A block opened late onto already-sharp
         competitors starts flat, wins no responsibility and decays — dead on arrival
-        (docs/reports/2026-10-19-leaves-first-gate-sim) — so `open_seed`, a (K, V) array
+        (seen in a planted-tree simulation: unseeded, every interior block opened after
+        its leaves died; seeded at opening, they kept their own words) — so
+        `open_seed`, a (K, V) array
         over the concatenated vocabulary, gives each block a start the moment it
         opens: its row is the word counts of the documents whose gate admits the
         block (`gated_init.gate_open_seed_counts`), normalized and scaled to a typical
@@ -344,10 +346,10 @@ class DagGatedOnlineLDA(OnlineLDA):
         }
 
     def __getstate__(self):
-        """Pickle WITHOUT the driver-only gate seeds (ADR 0047's closure clause).
+        """Pickle WITHOUT the driver-only gate seeds (docs/design/broadcasts.md).
 
         The model object rides every task closure (VIRunner's ``_model=model``
-        default-arg capture), and ADR 0047 forbids array-shaped payloads in task
+        default-arg capture), and array-shaped payloads are forbidden in task
         closures. The (K, V) open-time and init seeds are read only by the driver's
         own instance (`initialize_global`, `_gate_step`), so every pickled copy
         carries them as None."""

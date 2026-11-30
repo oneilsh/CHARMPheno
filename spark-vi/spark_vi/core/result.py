@@ -6,8 +6,7 @@ converged=True indicates a finished, converged run; converged=False covers
 both runs that exhausted max_iterations without converging and interim
 checkpoints written by VIRunner's auto-checkpoint mechanism.
 
-See docs/architecture/SPARK_VI_FRAMEWORK.md#viresult-and-model-export and
-docs/decisions/0006-unified-persistence-format.md.
+See docs/design/persistence.md.
 """
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Broadcast cleanup shared by every Spark seam in spark_vi (ADR 0047), and shipping
+"""Broadcast cleanup shared by every Spark seam in spark_vi (docs/design/broadcasts.md), and shipping
 large read-only arrays to executors as memory-mapped files.
 
 One definition of `destroy_broadcast`, imported by the runner, the gate seeds, the

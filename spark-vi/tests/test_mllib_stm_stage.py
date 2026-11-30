@@ -1,4 +1,4 @@
-"""OnlineSTMModel.transform and the covariate-formula path end to end (ADR 0056).
+"""OnlineSTMModel.transform and the covariate-formula path end to end (docs/design/stm-covariates.md).
 
 transform must give, per document, exactly the gated mode theta of the per-document
 Laplace E-step (``_stm_doc_inference`` -> ``_gated_mode_theta``) that the corpus

@@ -2,9 +2,9 @@
 
 `fit_gated` / `profile` (Griffiths & Steyvers 2004, with the DAG gate) are the
 reference the variational engine (`DagGatedOnlineLDA`) is validated against: same
-gate, same model, a different inference scheme. Test-only since ADR 0050 removed the
-`dag_placement` model class; moved here from `spark_vi/models/topic/dag_placement.py`
-with ADR 0051 (its `DagLayout` went to `spark_vi.dag`).
+gate, same model, a different inference scheme. Test-only since the `dag_placement` model
+class was removed; moved here from `spark_vi/models/topic/dag_placement.py` when the
+engines were unified (its `DagLayout` went to `spark_vi.dag`).
 """
 from types import SimpleNamespace
 
