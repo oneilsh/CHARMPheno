@@ -43,3 +43,45 @@ def test_quickstart_spark_recovers_the_planted_topics():
     out = _run("quickstart_spark.py")
     assert _recovered_blocks(out) == set(range(5))
     assert "topicDistribution" in out
+
+
+def _poliblog_available() -> bool:
+    """poliblog5k is already in the example cache, or CRAN is reachable to fetch it."""
+    import urllib.error
+    import urllib.request
+    sys.path.insert(0, str(EXAMPLES))
+    try:
+        import data_poliblog
+        from _data import cache_dir
+    finally:
+        sys.path.remove(str(EXAMPLES))
+    if (cache_dir("poliblog") / f"stm_{data_poliblog.STM_VERSION}.tar.gz").exists():
+        return True
+    try:
+        urllib.request.urlopen(data_poliblog.STM_URLS[0], timeout=15).close()
+        return True
+    except urllib.error.HTTPError:   # CRAN answered (the loader also tries Archive/)
+        return True
+    except OSError:
+        return False
+
+
+@pytest.mark.slow
+def test_stm_poliblog_small_runs():
+    """The STM example end to end on 400 poliblog5k posts: topics with words, a
+    rating effect, and scored documents."""
+    pytest.importorskip("rdata", reason="needs the 'examples' extra (rdata)")
+    pytest.importorskip("pandas", reason="needs the 'examples' extra (pandas)")
+    if not _poliblog_available():
+        pytest.skip("poliblog5k is not cached and CRAN (cran.r-project.org) is "
+                    "unreachable")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    r = subprocess.run([sys.executable, str(EXAMPLES / "stm_poliblog.py"), "--small"],
+                       env=env, capture_output=True, text=True, timeout=900)
+    assert r.returncode == 0, r.stderr[-3000:]
+    out = r.stdout
+    assert "fit: 400 documents, K=20" in out
+    assert sum(line.startswith("topic ") and ":" in line
+               for line in out.splitlines()) >= 20
+    assert "rating effect (Liberal - Conservative)" in out
+    assert "mean proportion" in out
