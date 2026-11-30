@@ -68,7 +68,7 @@ def spark():
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
-    """Every test that starts local Spark is `slow` (AGENTS.md, Testing).
+    """Every test that starts local Spark is `slow` (CONTRIBUTING.md, Tests).
 
     The session's JVM alone costs seconds and each Spark action ~1 s, so a Spark
     test cannot live in the unit suite's ~10 s budget. Marking by fixture keeps the

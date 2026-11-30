@@ -222,7 +222,7 @@ class VIRunner:
                     # copies, while the driver's block-manager copy and its
                     # pickled temp file on local disk survive until destroy(). At
                     # ~355 MB of λ per iteration that fills the master's disk over
-                    # a long fit. See RISKS_AND_MITIGATIONS.md §Broadcast lifecycle.
+                    # a long fit (docs/design/broadcasts.md).
                     _destroy_broadcast(bcast)
 
             # Each Spark action is retried across preemption waves (a fresh job
