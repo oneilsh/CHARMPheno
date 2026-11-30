@@ -43,3 +43,50 @@ def test_quickstart_spark_recovers_the_planted_topics():
     out = _run("quickstart_spark.py")
     assert _recovered_blocks(out) == set(range(5))
     assert "topicDistribution" in out
+
+
+# ---- DAG-gated LDA ------------------------------------------------------------------
+
+def _run_args(script: str, *args: str, timeout: int = 900) -> str:
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    r = subprocess.run([sys.executable, str(EXAMPLES / script), *args], env=env,
+                       capture_output=True, text=True, timeout=timeout)
+    assert r.returncode == 0, r.stderr[-3000:]
+    return r.stdout
+
+
+@pytest.mark.slow
+def test_dag_gated_synthetic_recovers_the_planted_node_words():
+    """Each node block's top five words against its node's five planted words."""
+    out = _run_args("dag_gated_synthetic.py")
+    hits = [int(line.rsplit(" ", 1)[1].split("/")[0])
+            for line in out.splitlines() if line.startswith("node ")]
+    assert len(hits) == 7, out
+    assert min(hits) >= 4, out
+    assert sum(h == 5 for h in hits) >= 6, out
+
+
+def _ncbi_reachable() -> bool:
+    import urllib.request
+    try:
+        for url in ("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/einfo.fcgi"
+                    "?tool=spark-vi-examples",
+                    "https://nlmpubs.nlm.nih.gov/projects/mesh/"):
+            urllib.request.urlopen(url, timeout=15).close()
+        return True
+    except Exception:
+        return False
+
+
+@pytest.mark.slow
+def test_dag_gated_pubmed_small_runs():
+    """The PubMed / MeSH example on 400 abstracts: the node set, node words and
+    statistics print. Downloads the MeSH tree file and the abstracts on first use."""
+    if not _ncbi_reachable():
+        pytest.skip("NCBI E-utilities or the NLM MeSH server is unreachable: the "
+                    "PubMed example downloads its data on first use")
+    out = _run_args("dag_gated_pubmed.py", "--small")
+    assert "descriptors kept" in out
+    assert "Heart Failure (under Heart Diseases):" in out
+    assert "median gated NPMI" in out
+    assert "topicDistribution" in out
