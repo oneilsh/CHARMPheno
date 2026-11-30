@@ -14,11 +14,22 @@ engine ids (root 0) out as topic blocks and owns the gate (`allowed_set`); it an
 only when handed such inputs); knows nothing of any ontology or of what the documents
 are.
 """
+from spark_vi.dag.layout import DagLayout
+from spark_vi.dag.nodeset import (NodeSet, ParsedDag, count_support, count_support_spark,
+                                  drop_nodes, fit_node_set, learn_node_set, parse_dag)
 from spark_vi.dag.ops import (ancestor_closure, children_and_min_depth, closure_matrix,
                               descendants, nearest_kept_ancestors, nearest_kept_parents,
                               parent_adjacency, parents_over_range,
                               transitive_reduction_parents)
 
-__all__ = ["ancestor_closure", "children_and_min_depth", "closure_matrix",
-           "descendants", "nearest_kept_ancestors", "nearest_kept_parents",
-           "parent_adjacency", "parents_over_range", "transitive_reduction_parents"]
+__all__ = [
+    # node-set learning from a user's DAG and labelled documents
+    "NodeSet", "ParsedDag", "count_support", "count_support_spark", "drop_nodes",
+    "fit_node_set", "learn_node_set", "parse_dag",
+    # the topic-block layout a DagGatedOnlineLDA is built on
+    "DagLayout",
+    # graph operations over {child: [parents]} maps
+    "ancestor_closure", "children_and_min_depth", "closure_matrix", "descendants",
+    "nearest_kept_ancestors", "nearest_kept_parents", "parent_adjacency",
+    "parents_over_range", "transitive_reduction_parents",
+]

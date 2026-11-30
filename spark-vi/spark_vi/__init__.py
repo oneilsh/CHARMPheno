@@ -9,4 +9,6 @@ Two engines run one model contract: VIRunner on Spark, LocalRunner in memory
 DAG-gated LDA) with MLlib shims in spark_vi.mllib. Supervised readouts over a fitted
 model's output (heads, classification metrics) are left to the consuming application.
 """
-__version__ = "0.1.0"
+__version__ = "0.2.0"
+
+__all__ = ["__version__"]

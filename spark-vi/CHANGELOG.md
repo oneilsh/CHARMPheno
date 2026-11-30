@@ -51,6 +51,15 @@ change is listed here.
   `describeTopics`, `topicCorrelation`, `topicBlockPartition`, `encodeCovariates`.
 - A formula model saves its covariate spec as JSON (the formula and the schema-frame
   it was fitted on) and rebuilds it on load; no pickle in any saved model.
+- The public API is what the public packages export in `__all__`
+  (`spark_vi.core`, `.models`, `.models.topic`, `.mllib`, `.dag`, `.eval.topic`,
+  `.io`, `.diagnostics`), pinned by a test. Newly exported: `OnlineSTM`,
+  `TopicBlockPartition`, `leaves_first_seeds`, `gate_open_seed_counts` (from
+  `spark_vi.models.topic`); `DagLayout`, `parse_dag`, `fit_node_set`,
+  `learn_node_set`, `count_support`, `count_support_spark`, `drop_nodes`, `NodeSet`,
+  `ParsedDag` (from `spark_vi.dag`); `heldout_split`, `support_fraction`,
+  `support_fraction_by_domain`, `doc_concentration` (from `spark_vi.eval.topic`).
+  Other submodules are internal.
 - `VIConfig.blas_threads` (default 1): the BLAS thread limit per E-step worker in both
   engines, applied with `threadpoolctl` (a new dependency) and restored afterwards
   (ADR 0057). Without it, workers sharing a machine can run several times slower.
