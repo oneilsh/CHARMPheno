@@ -1,0 +1,107 @@
+name: tests
+
+# Every push and pull request: the unit tier on the supported Python x pyspark range,
+# the package build, and a smoke set of the Spark integration tests (engine agreement,
+# persistence of every model, the BLAS limit, a Spark-free fit). The full integration
+# tier runs nightly (nightly.yml).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: unit (py${{ matrix.python }}, pyspark ${{ matrix.pyspark }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the declared range's ends; pyspark 3.5 does not support Python 3.13
+          - {python: "3.10", pyspark: "3.5.*"}
+          - {python: "3.12", pyspark: "3.5.*"}
+          - {python: "3.12", pyspark: "latest"}
+          - {python: "3.13", pyspark: "latest"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: install
+        run: |
+          python -m pip install --upgrade pip
+          if [ "${{ matrix.pyspark }}" = "latest" ]; then SPEC="pyspark"; else SPEC="pyspark==${{ matrix.pyspark }}"; fi
+          pip install -e ".[dev]" "$SPEC"
+          python -c "import pyspark, numpy, pandas; print('pyspark', pyspark.__version__, 'numpy', numpy.__version__, 'pandas', pandas.__version__)"
+      - name: unit tier
+        run: pytest tests -q
+
+  smoke:
+    name: Spark smoke set (py3.12, pyspark ${{ matrix.pyspark }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pyspark: ["3.5.*", "latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: install
+        run: |
+          python -m pip install --upgrade pip
+          if [ "${{ matrix.pyspark }}" = "latest" ]; then SPEC="pyspark"; else SPEC="pyspark==${{ matrix.pyspark }}"; fi
+          pip install -e ".[dev]" "$SPEC"
+      - name: smoke set
+        run: |
+          pytest -q -m "not cluster" \
+            tests/test_local_runner_agreement.py \
+            tests/test_blas_threads.py \
+            tests/test_dag_gated_without_spark.py \
+            tests/test_gate_schedule.py \
+            tests/test_io_fs.py \
+            tests/test_mllib_dag_persistence.py \
+            tests/test_mllib_hdp_persistence.py \
+            tests/test_mllib_lda_persistence.py \
+            tests/test_mllib_stm_persistence.py \
+            tests/test_mllib_stm_stage.py \
+            tests/test_mllib_topic_stage_persistence.py
+          pytest -q -m "not cluster" tests/test_gated_lda.py -k full_batch_matches
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: --py-files archive
+        run: make zip          # runs `clean` first, so before the wheel build
+      - name: wheel and sdist
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+          ls -l dist
+      - name: the wheel installs and imports without the source tree
+        run: |
+          cd /tmp
+          python -m venv v && v/bin/pip install "$GITHUB_WORKSPACE"/dist/*.whl
+          v/bin/python -c "import spark_vi, spark_vi.core, spark_vi.models, spark_vi.mllib; print(spark_vi.__version__)"

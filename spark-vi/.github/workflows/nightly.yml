@@ -1,0 +1,38 @@
+name: nightly
+
+# The full integration tier (`-m "not cluster"`: simulator recoveries, Spark vs local
+# agreement, every model's fits; about an hour), at both ends of the pyspark range.
+# Also on demand from the Actions tab.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+jobs:
+  full:
+    name: full tier (py${{ matrix.python }}, pyspark ${{ matrix.pyspark }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: "3.12", pyspark: "3.5.*"}
+          - {python: "3.13", pyspark: "latest"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: install
+        run: |
+          python -m pip install --upgrade pip
+          if [ "${{ matrix.pyspark }}" = "latest" ]; then SPEC="pyspark"; else SPEC="pyspark==${{ matrix.pyspark }}"; fi
+          pip install -e ".[dev]" "$SPEC"
+      - name: full tier
+        run: pytest tests -q -m "not cluster" --durations=20
