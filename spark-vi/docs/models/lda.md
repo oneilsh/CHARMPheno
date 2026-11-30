@@ -59,6 +59,25 @@ and scores each topic's coherence on the held-out test posts:
 --8<-- "examples/lda_newsgroups.py:heldout"
 ```
 
+On a 4-core machine the fit takes about 12 minutes. A selection of the 20 topics:
+
+```text
+topic  2: space university nasa research center information data april
+topic 11: game team year games season hockey players play
+topic 12: god jesus people does believe say christian bible
+topic 13: drive scsi card disk dos bit hard drives
+topic 14: people said armenian turkish armenians know didn did
+topic 16: medical health disease patients soon cancer aids blood
+topic 19: price new car sale offer good sell condition
+held-out NPMI on 7279 test posts: mean 0.294, median 0.268 over 19 topics
+```
+
+A few topics collect fragments of encoded binary posts or e-mail headers. The schedule
+matters: with MLlib's defaults (\(\tau_0 = 1024\), \(\kappa = 0.51\), 120 iterations
+of 5%) the steps stay small, and about half the topics were dumping grounds for rare
+words. Held-out NPMI was higher there (0.34), because NPMI rewards rare words that
+always occur together. Read the top words, not only the score.
+
 The helpers `load_newsgroups` and `to_dataframe` are in `examples/data_newsgroups.py`.
 `python examples/lda_newsgroups.py --small` runs a four-newsgroup version in about a
 minute.
