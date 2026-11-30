@@ -1,0 +1,30 @@
+# Plan: spark-vi as a public package
+
+**Date:** 2026-11-30
+**Spec:** [2026-11-30-spark-vi-public-release.md](../specs/2026-11-30-spark-vi-public-release.md)
+(D1-D8, R1-R9).
+**Branch:** `claude/dismech-ribbon` (the monorepo); public repository `oneilsh/spark-vi`.
+
+Each package is one or a few commits with tests; the spark-vi unit tier runs on every
+commit. Nothing is pushed to the public repository before P5 (the scrub) and the leak
+check pass: the first public commit must not carry CHARMPheno references.
+
+| P | what | spec | disposition |
+|---|---|---|---|
+| 1 | This spec and plan. | all | done |
+| 2 | **Publish script**, dry-run first: allowlist copy into a checkout of `oneilsh/spark-vi`, refusal on outside commits or a dirty tree, the leak check (reporting only, until P5 makes it pass), wheel build and unit tier on the staged copy, snapshot commit and tag, push as a separate step. Tested against a scratch clone. | R1 | |
+| 3 | **Packaging**: PEP 621 `[project]` metadata, extras (`formula`, `docs`, `dev`), tested Python and pyspark ranges; `make build` / `make zip` unchanged. | R2 | |
+| 4 | **Public API**: `__all__` everywhere public; internal modules underscored or marked; a test that the documented surface imports and nothing else is exported. | R3 | |
+| 5 | **Reference scrub and design notes**: port the framework ADRs (the VIModel contract, the two engines, persistence, private-API removal, BLAS cap, crash-safe saves, ...) as `docs/design/NNNN-*.md`; rewrite source citations; state experiment findings inline; leak check passes. | R4, D4 | |
+| 6 | **CI**: GitHub Actions workflows under `spark-vi/.github/` (copied by the script): unit matrix, build, docs strict build; slow set; nightly full tier. Validated with `act` or on the first push. | R5 | |
+| 7 | **Docs skeleton**: `mkdocs.yml`, getting started, concepts, API reference; ported derivations. | R6.1-2, 5-6 | |
+| 8 | **Writing your own model** guide, with its worked models as tested code. | R6.3 | |
+| 9 | **Examples and model guides**: LDA/HDP corpus loader + guide; STM corpus + guide; PubMed + MeSH loader, the generic simulator, the DAG-gated guide; CI-sized variants executed in CI. | R6.4, R7, D5-D7 | |
+| 10 | **MLlib LDA parity test** moved into spark-vi. | R9 | |
+| 11 | **Community files**: CONTRIBUTING, code of conduct, templates, `CITATION.cff`, Zenodo. | R8 | |
+| 12 | **First public release**: squashed first commit through the script, tag, GitHub release, docs on Pages. | D2 | |
+| 13 | **At JOSS submission**: reverse the link (D1): public repository canonical, CHARMPheno's pull script and vendored copy. | D1 | |
+
+Order: 2 then 3-5 (what the first public commit needs), 6-7, then 8-11 in any order,
+12, and 13 at submission. P12 can come before P8-9 if an early public snapshot is
+useful (docs then grow release by release).
