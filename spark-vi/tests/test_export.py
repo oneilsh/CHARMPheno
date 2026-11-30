@@ -603,7 +603,7 @@ def test_a_save_that_fails_midway_leaves_the_previous_checkpoint(tmp_path):
     np.testing.assert_array_equal(back.global_params["a"], np.zeros(3))
 
 
-# ---- fresh params directory per save (code review B1; WP4: local and remote) ---- #
+# ---- a fresh params directory per save, local and remote ------------------------ #
 def _res(n, fill, trace=False):
     from spark_vi.core.result import VIResult
     return VIResult(global_params={"a": np.full(3, fill), "lam": {0: np.full((2, 2), fill),

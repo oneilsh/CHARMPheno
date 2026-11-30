@@ -74,6 +74,9 @@ LEAK_PATTERNS = {
     "Dataproc / workspace": re.compile(r"dataproc|/home/dataproc|workspace/", re.IGNORECASE),
     "CDR name": re.compile(r"\bC20\d\dQ\dR\d\b|\bR20\d\dQ\d(R\d)?\b"),
     "e-mail address": re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"),
+    "spec / plan label": re.compile(
+        r"\bspec ?(R\d|20\d\d-|decision)|\bdecision \d\b|\bWP ?\d+\b"
+        r"|[Cc]ode review [A-Z]\d|\bR1?\d(\.\d+)?:|scoping report"),
 }
 
 

@@ -1,4 +1,4 @@
-"""DagGatedLDAModel.nodeStatistics (spec R14.1) and dropUnsupportedNodes (R14.2).
+"""DagGatedLDAModel.nodeStatistics and dropUnsupportedNodes.
 
 A small, well-separated fit (each leaf's documents use their own few terms, so every
 fitted block is sharp), then a node's block is forced flat by writing the prior into
@@ -94,7 +94,7 @@ def _flatten(model, *nodes):
 
 
 # --------------------------------------------------------------------------- #
-# nodeStatistics (R14.1)                                                       #
+# nodeStatistics                                                              #
 # --------------------------------------------------------------------------- #
 
 def test_node_statistics_columns_types_and_values(fitted):
@@ -172,7 +172,7 @@ def test_node_statistics_tpn_minimum(spark):
 
 
 # --------------------------------------------------------------------------- #
-# dropUnsupportedNodes (R14.2)                                                 #
+# dropUnsupportedNodes                                                        #
 # --------------------------------------------------------------------------- #
 
 def test_drop_subsets_every_fitted_array_in_the_new_engine_order(fitted):

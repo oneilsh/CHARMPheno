@@ -1,7 +1,7 @@
 """Shared generic helpers for the MLlib shims.
 
 Persistence Params, the apply_persistence_params splice and the MLlib persistence
-every shim stage uses (_StagePersistence: Params metadata + our data files, spec R13
+every shim stage uses (_StagePersistence: Params metadata + our data files
 Level 2; _ResultStagePersistence for the topic models, whose data is one VIResult;
 our own reader and writer of MLlib's metadata JSON, docs/design/mllib-stages.md) live here because they apply to any shim (topic-model or otherwise). Topic-specific helpers like the
 SparseVector → BOWDocument converter live under
@@ -147,7 +147,7 @@ def apply_persistence_params(estimator, base_config):
 
 
 # --------------------------------------------------------------------------- #
-# MLlib persistence (spec R13 Level 2): Params metadata + our own data files.  #
+# MLlib persistence: Params metadata + our own data files.  #
 # --------------------------------------------------------------------------- #
 def params_metadata_json(instance, spark_version: str, extra_metadata=None,
                          timestamp_ms=None) -> str:

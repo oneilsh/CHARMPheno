@@ -30,12 +30,12 @@ the E-step restricts the document to the gate ``allowed_set(frontier)``. K is de
 all K topics (labels are unknown at scoring time) and appends
 ``topicDistributionCol``.
 
-The fitted model answers in user ids (R5): ``dag()``, ``prunedNodes()``,
+The fitted model answers in user ids: ``dag()``, ``prunedNodes()``,
 ``splicedNodes()``, ``nodeSupport()``, ``nodeTopics(node)``, ``backgroundTopics()``,
 ``describeNodes()`` (with the term ids when ``vocabularies`` are set), and
-``nodeStatistics()``, how well the data sustains each node's block (R14.1). Dropping
+``nodeStatistics()``, how well the data sustains each node's block. Dropping
 the flat blocks is explicit: ``dropUnsupportedNodes()`` returns a new model without
-them (R14.2), reported in ``unsupportedNodes()``. The node set
+them, reported in ``unsupportedNodes()``. The node set
 rides the VIResult's metadata (``dag_node_set``), so ``save`` / ``load`` (MLlib
 persistence: Params metadata + the VIResult, ``Pipeline`` too) keep it, and
 ``resumeFrom`` refuses a checkpoint whose node set differs from the one learned from
@@ -127,7 +127,7 @@ def _to_float_list(v):
 
 
 def _encode_dag(dag) -> str:
-    """Any accepted DAG input (R1) -> validated -> a JSON edge list
+    """Any accepted DAG input -> validated -> a JSON edge list
     `[[child, parent], ...]`, `[child, null]` for a parentless node."""
     parsed = parse_dag(dag)
     edges = []
@@ -204,7 +204,7 @@ class _DagGatedLDAParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams
     ``_PersistenceParams``.
 
     The DAG Param is ``dagEdges``, not ``dag``: the fitted model's ``dag()`` method
-    (the KEPT DAG, R5) owns that name. The constructor / ``setParams`` keyword is
+    (the KEPT DAG) owns that name. The constructor / ``setParams`` keyword is
     ``dag`` (routed through ``setDag``).
 
     Every plain Param has MLlib's ``setX`` / ``getX`` pair (``setLabelsCol``,
@@ -213,7 +213,7 @@ class _DagGatedLDAParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams
     Each Param's help text states its default."""
 
     # The shared Params (featuresCol, maxIter, seed) are re-declared so their help
-    # text states this shim's defaults (R11); the names and semantics are MLlib's.
+    # text states this shim's defaults; the names and semantics are MLlib's.
     featuresCol = Param(
         Params._dummy(), "featuresCol",
         "the one vector column of term counts, used when featuresCols is empty. "
@@ -594,7 +594,7 @@ def _add_plain_accessors(cls, names):
 _add_plain_accessors(_DagGatedLDAParams, _PLAIN_PARAMS)
 
 
-# MLlib-like defaults (spec decision 1): every Param with an analogue on
+# MLlib-like defaults: every Param with an analogue on
 # pyspark.ml.clustering.LDA takes LDA's default (maxIter 20, learningOffset 1024,
 # learningDecay 0.51, subsamplingRate 0.05, docConcentration / topicConcentration
 # unset = 1/K) except optimizeDocConcentration, False here (True in MLlib: learned
@@ -616,7 +616,7 @@ _DAG_GATED_LDA_DEFAULTS = dict(
     # 1/K, nondeterministic).
 )
 
-# The working preset (spec R10, decision 1): the configuration that trains every
+# The working preset: the configuration that trains every
 # block of a deep DAG on a large corpus. Departures from the defaults, and why:
 # - gateNBg 200: a wide shared background soaks up the words common to all
 #   documents, so node blocks learn what distinguishes their documents;
@@ -1140,7 +1140,7 @@ class DagGatedLDAEstimator(_DagGatedLDAParams, Estimator, DriverParamsWritable):
         vocab_size = int(sum(sizes))
         bounds = np.concatenate([[0], np.cumsum(sizes)]).astype(int).tolist()
 
-        # R3: support over the fit DataFrame, then prune / land / reduce / splice.
+        # Support over the fit DataFrame, then prune / land / reduce / splice.
         support, n_docs = count_support_spark(dataset, labels_col, parsed,
                                               unknown_labels=policy)
         if n_docs == 0:
@@ -1252,9 +1252,9 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
     ``unsupportedNodes``, ``nodeSupport``, ``nodeTopics``, ``backgroundTopics``,
     ``describeNodes``, ``nodeStatistics``) answer in the user's node ids; engine ids
     stay internal. ``dropUnsupportedNodes`` returns a new model without the nodes
-    whose blocks are flat (spec R14).
+    whose blocks are flat.
 
-    Persistence (MLlib's, spec R13): ``save`` / ``write().overwrite().save`` /
+    Persistence (MLlib's): ``save`` / ``write().overwrite().save`` /
     ``load`` and inside a ``PipelineModel``. The stage alone saves / loads on any
     Hadoop-filesystem URI or local path (its metadata goes through the driver); a
     ``Pipeline`` / ``PipelineModel`` save uses MLlib's executor-side metadata I/O and
@@ -1287,7 +1287,7 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
         """The trained VIResult (global_params, elbo_trace, n_iterations, ...)."""
         return self._result
 
-    # ---- node-keyed outputs (R5), user ids throughout ---------------------------
+    # ---- node-keyed outputs, user ids throughout ---------------------------
 
     def _ns(self) -> NodeSet:
         if self._node_set is None:
@@ -1390,7 +1390,7 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
         ])
         return SparkSession.builder.getOrCreate().createDataFrame(rows, schema=schema)
 
-    # ---- node statistics and dropping unsupported nodes (R14) -------------------
+    # ---- node statistics and dropping unsupported nodes -------------------
 
     def _node_stat_rows(self, flatThreshold) -> list:
         """One tuple per kept node, in engine order: ``(node, depth, support,
@@ -1422,7 +1422,7 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
         return rows
 
     def nodeStatistics(self, flatThreshold: float = 0.5):
-        """DataFrame, one row per kept node in engine order (spec R14.1): how well the
+        """DataFrame, one row per kept node in engine order: how well the
         data sustains each node's topic block. Reporting only: the model is
         unchanged (``dropUnsupportedNodes`` acts on it).
 
@@ -1467,8 +1467,7 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
 
     def dropUnsupportedNodes(self, maxSupportFraction: float = 0.5) -> "DagGatedLDAModel":
         """A NEW model without the nodes whose block is flat (``nodeStatistics(
-        flatThreshold=maxSupportFraction)``'s ``flat``); this model is unchanged
-        (spec R14.2).
+        flatThreshold=maxSupportFraction)``'s ``flat``); this model is unchanged.
 
         The node set loses them as pruning would have removed them
         (``spark_vi.dag.nodeset.drop_nodes``): their labels land on their nearest kept

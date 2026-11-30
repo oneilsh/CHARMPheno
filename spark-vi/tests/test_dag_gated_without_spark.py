@@ -1,4 +1,4 @@
-"""A DAG-gated leaves-first fit with no Spark at all (scoping report WP6).
+"""A DAG-gated leaves-first fit with no Spark at all.
 
 The pieces a user needs, all pure Python: `fit_node_set` learns the node set from the
 DAG and the documents' labels, `NodeSet.frontier` maps a document's labels to its

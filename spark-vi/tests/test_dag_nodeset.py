@@ -1,6 +1,6 @@
 """spark_vi.dag.nodeset: DAG parsing, label validation, support, prune / land /
-reduce / splice and engine ids (spec 2026-10-30, R1/R3/R4); dropping kept nodes after
-a fit (`drop_nodes`, R14.2)."""
+reduce / splice and engine ids; dropping kept nodes after
+a fit (`drop_nodes`)."""
 import pickle
 import random
 
@@ -13,7 +13,7 @@ from spark_vi.dag.nodeset import (ROOT, FrontierFn, LabelIndex, ParsedDag,
                                   parse_dag)
 
 
-# ---------------------------------------------------------------- R1 parsing
+# ------------------------------------------------------------------------ parsing
 
 def test_dict_scalar_list_and_none_parents():
     d = parse_dag({"b": "a", "c": ["a", "b"], "a": None, "z": []})
@@ -97,7 +97,7 @@ def test_node_sort_key_is_string_order_root_first():
     assert sorted(xs, key=node_sort_key) == [ROOT, "10", "9", "a", "b"]
 
 
-# ---------------------------------------------------------------- R3.1-2 labels, support
+# --------------------------------------------------------------- labels, support
 
 # a -> b -> d ; a -> c -> d (diamond) ; e top-level
 DIAMOND = {"b": "a", "c": "a", "d": ["b", "c"], "e": None}
@@ -157,7 +157,7 @@ def test_doc_support_and_reducer_merge():
     assert pickle.loads(pickle.dumps(idx)) == idx
 
 
-# ---------------------------------------------------------------- R3.3-6 prune, land, reduce, splice
+# ------------------------------------------------- prune, land, reduce, splice
 
 def test_prune_lands_on_multiple_parents():
     # x has two incomparable parents p, q; x is rare -> pruned; lands on both
@@ -276,7 +276,7 @@ def test_learn_node_set_takes_precomputed_support():
         learn_node_set(DIAMOND, sup, min_docs_per_node=1)   # n_docs is required
 
 
-# ---------------------------------------------------------------- R4 engine ids, frontier
+# ------------------------------------------------------- engine ids, frontier
 
 def test_engine_ids_topological_and_deterministic():
     dag = {"z": None, "3": "z", "a": "3", "1": None, "2": ["1", "z"]}
@@ -366,7 +366,7 @@ def test_frontier_gate_equals_closure_of_raw_labels(seed):
             assert ns.support[n] > ns.support[cs[0]]
 
 
-# ---------------------------------------------------------------- R14.2 drop_nodes
+# ---------------------------------------------------------------------- drop_nodes
 
 # r is top-level; x, y under r; m under x only; z under x AND y; w under m.
 # Labels make every node kept and none a splice candidate (each has its own docs).
@@ -503,7 +503,7 @@ def test_node_set_json_round_trip_keeps_unsupported():
     # frontier drops the redundant A, so the gate is the same)
     assert back.unsupported == {"p": ("A",), "s": ("A", "q")}
     assert back.frontier(["s"]) == {back.engine_id["q"]}
-    # a node set saved before R14 has no key: never cleaned
+    # a node set saved before node dropping existed has no key: never cleaned
     d = ns.to_dict()
     del d["unsupported"]
     assert NodeSet.from_dict(d).unsupported == {}
@@ -581,7 +581,7 @@ def test_spark_dag_and_support_match_python(spark):
 
 
 def test_spark_support_destroys_its_broadcast(spark, monkeypatch):
-    """Code review B6: the label-index broadcast is destroyed, not only unpersisted,
+    """The label-index broadcast is destroyed, not only unpersisted,
     on success and on error."""
     import spark_vi.core.broadcast as B
     from pyspark.sql.types import ArrayType, StringType, StructField, StructType

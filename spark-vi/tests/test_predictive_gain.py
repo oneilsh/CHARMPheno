@@ -863,7 +863,7 @@ class TestDowndateAudit:
 
 
 # ---------------------------------------------------------------------------
-# Task S1: background-smoothed predictive score (marginal back-off).
+# Background-smoothed predictive score (marginal back-off).
 #
 # The old scorer floored a held-out token's predicted mass at 1e-12, so
 # ablating the ONLY topic that explained an exclusive bursty token sent its

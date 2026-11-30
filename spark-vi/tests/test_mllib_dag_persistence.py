@@ -1,4 +1,4 @@
-"""MLlib persistence of the DAG-gated stages (spec 2026-10-30 R13 Level 2).
+"""MLlib persistence of the DAG-gated stages.
 
 DagGatedLDAEstimator / DagGatedLDAModel are
 ``MLWritable`` / ``MLReadable``: MLlib's Params metadata plus our data files (the
@@ -69,7 +69,7 @@ def test_estimator_round_trip_keeps_structured_params(spark, tmp_path):
 
 
 def test_estimator_save_refuses_an_existing_path_unless_overwrite(spark, tmp_path):
-    """Code review C1: the driver-side Params writer follows MLlib's rule."""
+    """The driver-side Params writer follows MLlib's rule."""
     from spark_vi.mllib.topic.dag_gated_lda import DagGatedLDAEstimator
     uri = _uri(tmp_path, "est")
     DagGatedLDAEstimator(dag=TWIN, minDocsPerNode=7).write().save(uri)

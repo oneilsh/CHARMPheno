@@ -107,7 +107,7 @@ def _str_est(**kw):
 
 
 # --------------------------------------------------------------------------- #
-# Params (no Spark)                                                            #
+# Params (no Spark)                                                           #
 # --------------------------------------------------------------------------- #
 
 def test_defaults_and_removed_params():
@@ -260,7 +260,7 @@ def test_profile_seed_replaces_only_the_domains_it_touches():
 
 
 # --------------------------------------------------------------------------- #
-# Fit on the new inputs                                                        #
+# Fit on the new inputs                                                       #
 # --------------------------------------------------------------------------- #
 
 def test_fit_transform_smoke_and_node_accessors(spark):
@@ -607,7 +607,7 @@ def test_minibatch_resume_with_a_gate_schedule_is_the_continuous_fit(tmp_path, s
 
 
 # --------------------------------------------------------------------------- #
-# Defaults, the recommended preset, help text (spec R10, R11, decision 1).     #
+# Defaults, the recommended preset, help text.                                #
 # --------------------------------------------------------------------------- #
 
 def test_mllib_like_defaults():
@@ -686,7 +686,7 @@ def test_recommended_preset_fits(spark):
 
 
 # --------------------------------------------------------------------------- #
-# resumeFrom checks the node set (WP5 follow-up).                              #
+# resumeFrom checks the node set.                                             #
 # --------------------------------------------------------------------------- #
 
 def test_resume_refuses_a_different_node_set(tmp_path, spark):
@@ -743,7 +743,7 @@ def test_resume_refuses_a_checkpoint_without_a_node_set(tmp_path, spark):
 
 
 # --------------------------------------------------------------------------- #
-# describeNodes names the terms (WP5 follow-up).                               #
+# describeNodes names the terms.                                              #
 # --------------------------------------------------------------------------- #
 
 def test_describe_nodes_terms_single_domain(spark):
@@ -769,7 +769,7 @@ def test_describe_nodes_terms_multi_domain(spark):
 
 
 def test_describe_nodes_checks_each_domains_vocabulary_width(spark):
-    """Code review C4: vocabularies of the right TOTAL size but swapped per-domain
+    """Vocabularies of the right TOTAL size but swapped per-domain
     widths (5 + 8 for domains of width 8 + 5) are refused, not misnamed."""
     model = _str_est(maxIter=1).fit(_str_dag_df(spark))
     model.setVocabularies([[f"a{i}" for i in range(5)], [f"b{i}" for i in range(8)]])
@@ -778,7 +778,7 @@ def test_describe_nodes_checks_each_domains_vocabulary_width(spark):
 
 
 # --------------------------------------------------------------------------- #
-# Code review C3, C6, C7 (no Spark)                                            #
+# Input validation and edge cases (no Spark)                                  #
 # --------------------------------------------------------------------------- #
 
 def test_bare_string_term_lists_are_refused():

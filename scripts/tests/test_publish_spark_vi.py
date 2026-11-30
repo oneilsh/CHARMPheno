@@ -128,11 +128,12 @@ def test_leak_patterns_catch_the_kinds_we_care_about():
     hits = {k for line in [
         "(ADR 0047)", "docs/insights/0106.md", "exp 0176", "Insight 0106",
         "charmpheno.readout", "All of Us", "OMOP concept", "MONDO:0000001",
-        "/home/dataproc/workspace/runs", "C2024Q3R5", "someone@example.org"]
+        "/home/dataproc/workspace/runs", "C2024Q3R5", "someone@example.org",
+        "(spec R14.2)"]
         for k, p in pub.LEAK_PATTERNS.items() if p.search(line)}
     assert hits == set(pub.LEAK_PATTERNS)
     clean = ["the ELBO", "expElogbeta", "Experiments show", "a DAG of 1000 nodes",
-             "insight into", "adr_ok = 1"]
+             "insight into", "adr_ok = 1", "the spec says", "R2 score", "wp = 3"]
     assert not [line for line in clean for p in pub.LEAK_PATTERNS.values()
                 if p.search(line)]
 

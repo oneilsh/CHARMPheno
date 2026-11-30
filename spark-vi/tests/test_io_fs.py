@@ -19,7 +19,7 @@ def test_scheme_dispatch_and_join():
 
 
 def test_single_slash_hadoop_uris_are_remote():
-    """Code review B5: `hdfs:/x` and `gs:/b/x` (Hadoop's single-slash forms) carry a
+    """`hdfs:/x` and `gs:/b/x` (Hadoop's single-slash forms) carry a
     scheme; a relative path with a colon, or a bare name, does not."""
     for uri in ("hdfs:/x", "gs:/b/x", "s3a://b/k", "HDFS://nn/x", "viewfs:/a"):
         assert not fs.is_local(uri), uri
@@ -29,7 +29,7 @@ def test_single_slash_hadoop_uris_are_remote():
 
 
 def test_file_uris_keep_hash_and_query_characters():
-    """Code review B5: `#` / `?` are path characters here, not a fragment / query."""
+    """`#` / `?` are path characters here, not a fragment / query."""
     assert fs.local_path("file:///tmp/a#1/b?c") == "/tmp/a#1/b?c"
     assert fs.local_path("file:/tmp/run#2") == "/tmp/run#2"
     assert fs.local_path("file://localhost/tmp/x") == "/tmp/x"
@@ -123,7 +123,7 @@ def test_save_and_load_result_through_the_hadoop_branch(spark, tmp_path, hadoop_
 
 
 def test_hadoop_branch_replace_bytes_renames_over_the_old_file(spark, tmp_path, hadoop_branch):
-    """HDFS-style replace (WP4): temp file, then FileContext.rename with OVERWRITE, so
+    """HDFS-style replace: temp file, then FileContext.rename with OVERWRITE, so
     the target always holds the old content or the new; no temp file is left."""
     uri = "file://" + str(tmp_path / "m" / "manifest.json")
     fs.replace_bytes(uri, b"one")

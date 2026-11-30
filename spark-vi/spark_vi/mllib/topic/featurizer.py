@@ -1,4 +1,4 @@
-"""DagGatedFeaturizer: the prep stage that builds a topic model's inputs (spec R12).
+"""DagGatedFeaturizer: the prep stage that builds a topic model's inputs.
 
 The role ``Tokenizer`` + ``CountVectorizer`` play before MLlib's ``LDA``, for
 documents whose terms come in several named DOMAINS and that carry LABELS (node ids
@@ -7,7 +7,7 @@ estimator reads:
 
 - per domain, one sparse count vector column (``featuresCols()``), its width the
   size of the vocabulary learned for that domain (``vocabularies()``);
-- one array column of node ids per document (``labelsCol()``, spec R2).
+- one array column of node ids per document (``labelsCol()``).
 
 Inputs, per domain, are either
 
@@ -343,7 +343,7 @@ def _table_to_arrays(table: DataFrame, spec: dict, doc_id: str, tmp: str) -> Dat
 
 
 class DagGatedFeaturizer(_DagGatedFeaturizerParams, Estimator, DriverParamsWritable):
-    """Learn per-domain vocabularies and build vector + label columns (spec R12).
+    """Learn per-domain vocabularies and build vector + label columns.
 
     See the module docstring for the input kinds and the example. ``fit(docs)``
     learns one vocabulary per domain with ``CountVectorizer`` semantics and returns a

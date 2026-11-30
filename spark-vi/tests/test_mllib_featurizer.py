@@ -1,4 +1,4 @@
-"""DagGatedFeaturizer (spec R12): per-domain vocabularies, vectors and labels."""
+"""DagGatedFeaturizer: per-domain vocabularies, vectors and labels."""
 import pytest
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.linalg import SparseVector
@@ -154,7 +154,7 @@ def test_labels_from_long_table(spark):
          .setLabelsTable(other, nodeCol="n", docIdCol="pid")).fit(docs)
     out = m.transform(docs)
     got = _by_doc(out, "labels")
-    assert got == {1: (["2", "2"],), 2: ([],), 3: ([],)}  # duplicates kept (R2)
+    assert got == {1: (["2", "2"],), 2: ([],), 3: ([],)}  # duplicates kept
 
 
 def test_transform_new_docs_unseen_terms_dropped(spark):
@@ -235,7 +235,7 @@ def test_save_load_round_trip(spark, tmp_path):
 
 
 def test_save_refuses_an_existing_path_unless_overwrite(spark, tmp_path):
-    """Code review C1: the driver-side writers follow MLlib's rule."""
+    """The driver-side writers follow MLlib's rule."""
     docs = _docs(spark)
     m = DagGatedFeaturizer(minTF=1.0).addArrayDomain("words", "words").fit(docs)
     est = DagGatedFeaturizer(vocabSize=7).addArrayDomain("words", "words")

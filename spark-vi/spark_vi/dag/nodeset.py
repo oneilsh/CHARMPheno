@@ -1,4 +1,4 @@
-"""Learning a label DAG's node set from labelled documents (spec 2026-10-30, R1/R3/R4).
+"""Learning a label DAG's node set from labelled documents.
 
 The DAG-gated estimator takes a DAG and documents labelled with DAG nodes, both in the
 USER's node ids, and learns at fit time which nodes get a topic block (as
@@ -19,14 +19,14 @@ the estimator so it is testable without Spark and reusable by the heads:
 4. `NodeSet.frontier`: a document's labels -> its engine-id frontier, the
    most-specific landed nodes (what the gate reads).
 5. `drop_nodes`: after a fit, remove kept nodes whose topic block the data did not
-   sustain (spec R14.2): the same landing and re-reduction as pruning, without
+   sustain: the same landing and re-reduction as pruning, without
    assuming the kept set stays closed upward; recorded in `NodeSet.unsupported`.
 
 Node ids are strings: anything else is refused with a hint to cast it
 (`str(id)`). Nothing here knows what a node means.
 
 Engine-side structures (`DagLayout`, `frontier_from_coded`) stay private to the
-engine (decision 5); this module produces the `{engine child: [engine parents]}` map
+engine; this module produces the `{engine child: [engine parents]}` map
 `DagLayout` takes.
 
 Executor-side use (docs/design/broadcasts.md): the per-document work is
@@ -99,7 +99,7 @@ def _sorted_ids(xs):
 
 
 # --------------------------------------------------------------------------------
-# R1: parsing and validating the DAG
+# Parsing and validating the DAG
 # --------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -184,7 +184,7 @@ def _edges_from_input(dag):
         return edges, isolated
     if _is_spark_df(dag):
         _require_columns(dag.columns)
-        # A label DAG is small: one collect on the driver (R1).
+        # A label DAG is small: one collect on the driver.
         rows = dag.select("child", "parent").collect()
         pairs = [(r[0], r[1]) for r in rows]
         conv = _coerce_id
@@ -244,7 +244,7 @@ def _find_cycle(parents):
 
 
 def parse_dag(dag) -> ParsedDag:
-    """The DAG as given (R1) -> a validated `ParsedDag`.
+    """The DAG as given -> a validated `ParsedDag`.
 
     Accepts a `dict` `{child: parent | [parents] | None}`, a pandas DataFrame or a
     Spark DataFrame with columns `(child, parent)` (one row per edge; a missing
@@ -277,7 +277,7 @@ def parse_dag(dag) -> ParsedDag:
 
 
 # --------------------------------------------------------------------------------
-# R3.1-2: label validation and support
+# Label validation and support
 # --------------------------------------------------------------------------------
 
 UNKNOWN_LABEL_POLICIES = ("error", "ignore")
@@ -441,7 +441,7 @@ def count_support_spark(df, labels_col, dag, *, unknown_labels="error"):
 
 
 # --------------------------------------------------------------------------------
-# R3.3-6 and R4: prune, land, reduce, splice, engine ids
+# Prune, land, reduce, splice, engine ids
 # --------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -478,7 +478,7 @@ class FrontierFn:
 
 @dataclass(frozen=True)
 class NodeSet:
-    """The node set learned from (DAG, labelled documents) (R3, R4).
+    """The node set learned from (DAG, labelled documents).
 
     In user ids:
       `parents`  — the kept DAG `{node: tuple of kept parents}`, transitively reduced;
@@ -490,8 +490,8 @@ class NodeSet:
       `support`  — `{kept node: documents reaching it}`; `n_docs` the documents seen.
       `unsupported` — `{dropped node: tuple of landing nodes}` for kept nodes removed
                    AFTER a fit because their topic block was flat (`drop_nodes`, spec
-                   R14.2); empty for a node set straight from `learn_node_set`.
-    Engine ids (internal to the engine, R4): kept nodes are numbered `1..N` in
+                   `drop_nodes`); empty for a node set straight from `learn_node_set`.
+    Engine ids (internal to the engine): kept nodes are numbered `1..N` in
     TOPOLOGICAL order (by longest path from the root, then `node_sort_key`), the
     root is 0.
       `engine_id` — `{user id: engine id}`; `user_ids` — tuple, `user_ids[e]` is the
@@ -573,7 +573,7 @@ class NodeSet:
                                 strict_anc=_strict_ancestors(engine_parents, len(nodes)),
                                 unknown_labels=d.get("unknown_labels", "error")),
             min_docs_per_node=int(d.get("min_docs_per_node", 1)),
-            # A node set saved before R14 was never cleaned: no key = nothing dropped.
+            # A node set saved before node dropping existed has no key: nothing dropped.
             unsupported={_coerce_id(n): tuple(_coerce_id(x) for x in ls)
                          for n, ls in d.get("unsupported", [])})
 
@@ -627,7 +627,7 @@ def _longest_depth(parents):
 
 
 def _number_engine_ids(parents):
-    """Engine ids for a kept DAG `{node: tuple of kept parents | (ROOT,)}` (R4): the
+    """Engine ids for a kept DAG `{node: tuple of kept parents | (ROOT,)}`: the
     kept nodes in TOPOLOGICAL order, by longest path from the root and then
     `node_sort_key`, numbered 1..N (root 0). Returns `(order, engine_id, user_ids,
     engine_parents)`. One rule for `learn_node_set` and `drop_nodes`, so a node set
@@ -645,7 +645,7 @@ def _number_engine_ids(parents):
 
 def learn_node_set(dag, support, *, n_docs, min_docs_per_node=1,
                    unknown_labels="error") -> NodeSet:
-    """Prune, land, reduce and splice (R3.3-6), then number the kept nodes (R4).
+    """Prune, land, reduce and splice, then number the kept nodes.
 
     `support` is `{node: documents whose labels' closure contains it}` from
     `count_support` / `count_support_spark` (a missing node counts 0); `n_docs` the
@@ -730,7 +730,7 @@ def learn_node_set(dag, support, *, n_docs, min_docs_per_node=1,
 
 def fit_node_set(dag, docs_labels, *, min_docs_per_node=1,
                  unknown_labels="error") -> NodeSet:
-    """The whole of R3 + R4 on in-memory data: parse, one support pass, learn.
+    """All of node-set learning on in-memory data: parse, one support pass, learn.
     `docs_labels` is an iterable of per-document label arrays (iterated once)."""
     dag = parse_dag(dag)
     support, n_docs = count_support(docs_labels, dag, unknown_labels=unknown_labels)
@@ -740,11 +740,11 @@ def fit_node_set(dag, docs_labels, *, min_docs_per_node=1,
 
 
 # --------------------------------------------------------------------------------
-# R14.2: dropping kept nodes after a fit
+# Dropping kept nodes after a fit
 # --------------------------------------------------------------------------------
 
 def drop_nodes(ns: NodeSet, nodes) -> NodeSet:
-    """A NEW node set without the kept nodes `nodes` (spec R14.2), recorded in
+    """A NEW node set without the kept nodes `nodes`, recorded in
     `unsupported`; `ns` is unchanged.
 
     The same operations as pruning in `learn_node_set`, applied to the kept DAG:

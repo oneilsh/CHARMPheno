@@ -1,4 +1,4 @@
-"""spark_vi.eval.topic.sharpness: the support fraction exp(H(β)) / V (spec R14.1)."""
+"""spark_vi.eval.topic.sharpness: the support fraction exp(H(β)) / V."""
 import numpy as np
 
 from spark_vi.eval.topic.sharpness import (lambda_domains, support_fraction,

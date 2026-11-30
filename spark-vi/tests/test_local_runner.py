@@ -229,7 +229,7 @@ def test_forked_workers_do_not_share_the_global_rng():
 
 
 def test_unseeded_model_with_processes_is_reproducible_given_the_global_rng():
-    """Code review B2: with random_seed=None the workers' np.random seeds come from
+    """With random_seed=None the workers' np.random seeds come from
     the parent's np.random (one per chunk), so two fits after np.random.seed(0) are
     identical; a different global seed gives a different fit."""
     from spark_vi.models.topic.dag_gated_lda import DagGatedOnlineLDA
@@ -261,7 +261,7 @@ def test_explicit_worker_seeds_fix_the_chunk_draws():
 
 
 def test_forks_only_on_linux(monkeypatch):
-    """Code review B3: macOS lists 'fork' but the E-step runs serially there."""
+    """macOS lists 'fork', but the E-step runs serially there."""
     import spark_vi.core.local_runner as lr
     from spark_vi.models.topic.dag_gated_lda import DagGatedOnlineLDA
     monkeypatch.setattr(lr.sys, "platform", "darwin")
@@ -279,7 +279,7 @@ def test_forks_only_on_linux(monkeypatch):
 
 
 def test_two_threads_forking_do_not_mix_their_state():
-    """Code review B4: _FORK_STATE is set, forked and cleared under one lock, so two
+    """_FORK_STATE is set, forked and cleared under one lock, so two
     runners in two threads each get their own model's statistics."""
     import threading
     from spark_vi.models.topic.dag_gated_lda import DagGatedOnlineLDA

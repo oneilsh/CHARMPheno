@@ -197,7 +197,7 @@ def save_result(result: VIResult, out_dir: Path | str) -> None:
     and overwriting a file in place can tear it (HDFS truncates on create). The
     manifest is replaced with `fs.replace_bytes`: temp file then atomic rename,
     locally and on HDFS; a plain overwrite on an object store, where one object is
-    all-or-nothing anyway (scoping report WP4).
+    all-or-nothing anyway.
     """
     out = str(out_dir)
     params_name = f"params_{int(result.n_iterations)}_{secrets.token_hex(4)}"
