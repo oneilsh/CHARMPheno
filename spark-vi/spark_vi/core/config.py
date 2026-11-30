@@ -56,6 +56,12 @@ class VIConfig:
             If None, sampling is non-reproducible across runs. Even when set,
             Spark partition ordering may introduce small floating-point
             variation; reproducibility is best-effort, not bit-exact.
+        blas_threads: BLAS threads per E-step worker (a Spark task, a LocalRunner
+            process) while it runs `local_update`; None leaves the BLAS as it is.
+            Default 1: the per-document operations are too small to gain from
+            threads, and workers sharing a machine only contend (measured ~4x
+            slower with all cores per worker; `spark_vi.core.threads`). The
+            driver's M-step keeps the BLAS's own setting.
 
     Why these defaults: tau0=1.0, kappa=0.7 is Hoffman et al. 2013's common
     choice for stochastic VI on text corpora; it biases toward faster initial
@@ -71,8 +77,15 @@ class VIConfig:
     mini_batch_fraction: float | None = None
     sample_with_replacement: bool = True
     random_seed: int | None = None
+    blas_threads: int | None = 1
 
     def __post_init__(self) -> None:
+        if self.blas_threads is not None and (
+            not isinstance(self.blas_threads, int) or self.blas_threads < 1
+        ):
+            raise ValueError(
+                f"blas_threads must be None or an int >= 1, got {self.blas_threads!r}"
+            )
         if self.max_iterations < 1:
             raise ValueError(f"max_iterations must be >= 1, got {self.max_iterations}")
         if self.learning_rate_tau0 <= 0.0:

@@ -45,6 +45,13 @@ change is listed here.
   `describeTopics`, `topicCorrelation`, `topicBlockPartition`, `encodeCovariates`.
 - A formula model saves its covariate spec as JSON (the formula and the schema-frame
   it was fitted on) and rebuilds it on load; no pickle in any saved model.
+- `VIConfig.blas_threads` (default 1): the BLAS thread limit per E-step worker in both
+  engines, applied with `threadpoolctl` (a new dependency) and restored afterwards
+  (ADR 0057). Without it, workers sharing a machine can run several times slower.
+- `gate_open_seed_counts` accepts an in-memory list of documents as well as an RDD,
+  and `leaves_first_seeds` returns the `(open_seed, init_seed)` pair
+  `DagGatedOnlineLDA.set_gate_schedule` takes: a leaves-first DAG-gated fit can run
+  with `LocalRunner` and no Spark.
 
 ### Changed
 - `OnlineLDAModel` and `OnlineHDPModel` use MLlib persistence (ADR 0055): `save(path)`
@@ -60,6 +67,9 @@ change is listed here.
   memory-mapped `.npy` (`spark_vi.core.broadcast.ship_array`) instead of a broadcast:
   one copy per executor rather than one per Python worker, and no pickled object near
   the 2 GB cap. Scores are bit-identical.
+- `DagGatedLDAEstimator(engine="local")` computes the leaves-first seeds and the
+  empirical-Bayes α histogram from the documents it collected, not with further Spark
+  passes. Same results.
 - DAG node ids and term ids are strings; a non-string label raises `TypeError`.
 - `DagGatedLDA`: `topicConcentration` accepts one value per domain; a node block is
   flat only when every domain of every one of its topics is flat

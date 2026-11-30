@@ -207,3 +207,37 @@ def test_infer_local_is_a_pure_function_of_the_row_and_params():
         np.random.seed(1)
         b = m.infer_local(doc, gp)["theta"]
         np.testing.assert_array_equal(a, b)
+
+
+def test_gate_open_seed_counts_in_memory_without_spark():
+    """The seed pass over a plain list of documents (a fit without Spark)."""
+    from spark_vi.models.topic.gated_init import gate_open_seed_counts
+    lay = DagLayout(PARENT, n_bg=1, tpn=1)
+    docs = [GatedBOWDocument(np.array([0, 5], np.int32), np.array([2.0, 1.0]), 3,
+                             frontier=frozenset({3})),
+            GatedBOWDocument(np.array([1], np.int32), np.array([4.0]), 4,
+                             frontier=frozenset({4})),
+            GatedBOWDocument(np.array([2], np.int32), np.array([7.0]), 7,
+                             frontier=frozenset())]
+    out = gate_open_seed_counts(docs, lay, 8)
+    k1, k2 = lay.block[1][0], lay.block[2][0]
+    assert out[k1].tolist() == [2.0, 4.0, 0, 0, 0, 1.0, 0, 0]
+    assert out[k2].tolist() == [2.0, 0, 0, 0, 0, 1.0, 0, 0]
+    empty = gate_open_seed_counts([], lay, 8, mode="balanced", leaves=True)
+    assert not empty.any()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("mode", ["subtree", "balanced"])
+@pytest.mark.parametrize("leaves", [False, True])
+def test_in_memory_seed_equals_the_rdd_seed(spark, mode, leaves):
+    """Same accumulation code, integer counts: the list and RDD paths agree exactly."""
+    from spark_vi.models.topic.gated_init import gate_open_seed_counts
+    lay = DagLayout(PARENT, n_bg=1, tpn=1)
+    docs = _docs(V=12, n=80, seed=3)
+    own = {3: [0, 1], 4: [2]}
+    a = gate_open_seed_counts(docs, lay, 12, mode=mode, own_idx=own, leaves=leaves)
+    b = gate_open_seed_counts(spark.sparkContext.parallelize(docs, 3), lay, 12,
+                              mode=mode, own_idx=own, leaves=leaves)
+    assert a.any()
+    np.testing.assert_array_equal(a, b)

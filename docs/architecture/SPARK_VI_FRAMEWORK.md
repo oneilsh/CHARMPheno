@@ -476,7 +476,15 @@ class VIConfig:
     mini_batch_fraction: float | None = None     # None → full-batch
     sample_with_replacement: bool = True
     random_seed: int | None = None
+    blas_threads: int | None = 1                 # None → leave the BLAS alone
 ```
+
+**`blas_threads`** caps the BLAS thread pools to this many threads per E-step
+worker (a Spark task, a LocalRunner process) while it runs `local_update`
+(`spark_vi.core.threads`, via `threadpoolctl`), and restores them afterwards, so
+the driver's M-step keeps the BLAS's own setting. The per-document operations are
+too small to gain from threads, and workers sharing a machine only contend: about
+4x slower with all cores per worker on 4-vCPU Dataproc workers (ADR 0057).
 
 **Auto-checkpoint fields** (`checkpoint_interval`, `checkpoint_dir`) trigger
 `VIRunner.fit` to save a `VIResult` to `checkpoint_dir` every

@@ -30,6 +30,7 @@ from spark_vi.core.config import VIConfig
 from spark_vi.core.loop import run_svi_loop
 from spark_vi.core.model import VIModel
 from spark_vi.core.result import VIResult
+from spark_vi.core.threads import blas_threads
 
 
 def sample_rows(n: int, fraction: float, with_replacement: bool,
@@ -105,10 +106,18 @@ class LocalRunner:
         spans = self._chunks(len(rows))
         n_workers = min(self.processes, len(spans))
         if n_workers > 1 and _can_fork():
-            parts = _forked_local_updates(model, params, rows, spans, n_workers)
+            parts = _forked_local_updates(model, params, rows, spans, n_workers,
+                                          blas_limit=self.config.blas_threads)
         else:
             # iter(): local_update sees an iterator, as under mapPartitions.
-            parts = (model.local_update(iter(rows[lo:hi]), params) for lo, hi in spans)
+            # Merged as produced (one chunk's statistics alive at a time), inside
+            # the BLAS limit.
+            agg = None
+            with blas_threads(self.config.blas_threads):
+                for lo, hi in spans:
+                    stats = model.local_update(iter(rows[lo:hi]), params)
+                    agg = stats if agg is None else model.combine_stats(agg, stats)
+            return agg
         agg = None
         for stats in parts:                    # chunk order: deterministic merge
             agg = stats if agg is None else model.combine_stats(agg, stats)
@@ -154,7 +163,8 @@ class LocalRunner:
 
     def transform(self, data: Sequence, global_params: dict[str, Any]) -> list:
         """Per-row posteriors via model.infer_local (eager, unlike VIRunner's lazy RDD)."""
-        return [self.model.infer_local(row, global_params) for row in data]
+        with blas_threads(self.config.blas_threads):
+            return [self.model.infer_local(row, global_params) for row in data]
 
 
 # --------------------------------------------------------------------------- #
@@ -181,22 +191,25 @@ def _fork_local_update(task):
     # is reproducible given the parent's state.
     (lo, hi), seed = task
     np.random.seed(seed)
-    model, params, rows = _FORK_STATE
-    return model.local_update(iter(rows[lo:hi]), params)
+    model, params, rows, limit = _FORK_STATE
+    with blas_threads(limit):
+        return model.local_update(iter(rows[lo:hi]), params)
 
 
-def _forked_local_updates(model, params, rows, spans, n_workers, seeds=None) -> list:
+def _forked_local_updates(model, params, rows, spans, n_workers, seeds=None,
+                          blas_limit=None) -> list:
     """`local_update` over each span in `n_workers` forked processes, results in span
     order. The pool lives for one E-step: forking after this iteration's
     `broadcast_params` is what lets the workers see it without a copy. `seeds`: one
-    `np.random` seed per span; by default drawn here from the parent's `np.random`."""
+    `np.random` seed per span; by default drawn here from the parent's `np.random`.
+    `blas_limit`: BLAS threads per worker (`VIConfig.blas_threads`), set in each child."""
     import warnings
     global _FORK_STATE
     if seeds is None:
         seeds = np.random.randint(0, 2**32 - 1, size=len(spans), dtype=np.uint64)
     tasks = [(span, int(sd)) for span, sd in zip(spans, seeds)]
     with _FORK_LOCK:
-        _FORK_STATE = (model, params, rows)
+        _FORK_STATE = (model, params, rows, blas_limit)
         try:
             ctx = multiprocessing.get_context("fork")
             with warnings.catch_warnings():

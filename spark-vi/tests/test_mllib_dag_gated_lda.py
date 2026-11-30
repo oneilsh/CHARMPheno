@@ -818,13 +818,18 @@ def test_seed_help_says_unset_is_nondeterministic_and_getseed_is_ignored():
     assert not est.isSet("seed") and isinstance(est.getSeed(), int)
 
 
-@pytest.mark.parametrize("gate_warm", [0, 1])
-def test_local_engine_matches_the_spark_engine_in_full_batch(spark, gate_warm):
+@pytest.mark.parametrize("gate_warm,seed_mode,opt_alpha",
+                         [(0, "subtree", False), (1, "subtree", False),
+                          (1, "balanced", True)])
+def test_local_engine_matches_the_spark_engine_in_full_batch(spark, gate_warm,
+                                                             seed_mode, opt_alpha):
     """engine='local' runs the same model, schedule and seeds in the driver's memory
-    (LocalRunner over forked workers); in full batch the fit equals the Spark fit up
-    to summation order, and the model and its node set are the same."""
+    (LocalRunner over forked workers; the seed pass and the alpha histogram read the
+    collected documents); in full batch the fit equals the Spark fit up to summation
+    order, and the model and its node set are the same."""
     df = _df(spark)
-    kw = dict(maxIter=4, gateWarm=gate_warm, gateSeedLeaves=bool(gate_warm))
+    kw = dict(maxIter=4, gateWarm=gate_warm, gateSeedLeaves=bool(gate_warm),
+              gateSeedMode=seed_mode, optimizeDocConcentration=opt_alpha)
     a = _est(**kw).fit(df)
     b = _est(engine="local", localProcesses=2, **kw).fit(df)
     la, lb = a.result.global_params["lambda"], b.result.global_params["lambda"]

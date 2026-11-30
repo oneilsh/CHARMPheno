@@ -340,10 +340,12 @@ class _DagGatedLDAParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams
         Params._dummy(), "engine",
         "where the fit's E-step runs: 'spark' (the executors: VIRunner) or 'local' "
         "(the training documents are collected to the driver once and the fit runs "
-        "in memory: LocalRunner, over localProcesses forked processes). The node set, "
-        "the seed passes and transform stay on Spark either way. 'local' pays off "
-        "when the corpus fits the driver's memory and a Spark iteration is mostly "
-        "overhead (shipping the topic matrix, scheduling, merging). Default 'spark'.",
+        "in memory: LocalRunner, over localProcesses forked processes; the seed pass "
+        "reads the collected documents too). The node set and transform stay on "
+        "Spark. 'local' pays off when the corpus fits the driver's memory and a Spark "
+        "iteration is mostly overhead (shipping the topic matrix, scheduling, "
+        "merging); with many executor cores the E-step's compute usually wins on "
+        "Spark. Default 'spark'.",
         typeConverter=TypeConverters.toString,
     )
     localProcesses = Param(
@@ -938,33 +940,26 @@ class DagGatedLDAEstimator(_DagGatedLDAParams, Estimator, DriverParamsWritable):
                             lambda tw: tw.items()) if prof else {}
         return own, pro, "; ".join(parts)
 
-    def _gate_seeds(self, rdd, lay, vocab_size, bounds, own, prof):
+    def _gate_seeds(self, docs, lay, vocab_size, bounds, own, prof):
         """(open_seed, init_seed, summary) for the leaves-first schedule.
 
-        The open-time seed is one pass over the cached document RDD
-        (`gated_init.gate_open_seed_counts`), with the balanced mode reading `own`
-        (`{engine id: [concat idx]}`); with gateSeedLeaves the leaf rows move to the
-        iteration-0 seed. A profile (`{engine id: {concat idx: weight}}`) replaces a
+        The open-time seed is one pass over the documents, the cached RDD or (engine
+        'local') the collected list (`gated_init.leaves_first_seeds`), with the
+        balanced mode reading `own` (`{engine id: [concat idx]}`); with
+        gateSeedLeaves the leaf rows move to the iteration-0 seed. A profile (`{engine id: {concat idx: weight}}`) replaces a
         profiled node's seed in each domain (`bounds` slice) its terms touch: leaves
         at iteration 0, later blocks when they open; other domains keep the count
         seed / init."""
         seed = None
         mode = str(self.getOrDefault("gateSeedMode"))
         leaves = bool(self.getOrDefault("gateSeedLeaves"))
-        if bool(self.getOrDefault("gateOpenSeed")):
-            from spark_vi.models.topic.gated_init import gate_open_seed_counts
-            seed = gate_open_seed_counts(rdd, lay, vocab_size, mode=mode,
-                                         own_idx=(own if mode == "balanced" else None),
-                                         leaves=leaves)
         init = None
-        if seed is not None and leaves:
-            # Leaf rows go in at iteration 0; the open-time seed keeps the rest.
-            init = np.zeros_like(seed)
-            for u in lay.nodes:
-                if lay.height(u) == 0:
-                    for k in lay.block[u]:
-                        init[k] = seed[k]
-                        seed[k] = 0.0
+        if bool(self.getOrDefault("gateOpenSeed")):
+            # Leaf rows go in at iteration 0 (init); the open-time seed keeps the rest.
+            from spark_vi.models.topic.gated_init import leaves_first_seeds
+            seed, init = leaves_first_seeds(
+                docs, lay, vocab_size, mode=mode,
+                own_idx=(own if mode == "balanced" else None), leaves=leaves)
         n_leaf = n_late = 0
         if prof:
             if init is None:
@@ -1099,23 +1094,30 @@ class DagGatedLDAEstimator(_DagGatedLDAParams, Estimator, DriverParamsWritable):
 
     # ---- fit --------------------------------------------------------------------
 
-    def _fit_local(self, engine, config, rdd, resume_path):
-        """The SVI loop in the driver's memory (engine 'local'): the documents are
-        collected once (``toLocalIterator``: a partition at a time, so
-        ``spark.driver.maxResultSize`` does not apply) and fitted by ``LocalRunner``
-        over ``localProcesses`` forked workers. The same model, schedule, seeds and
-        loop as the Spark engine; the mini-batches are drawn by NumPy instead of
-        ``RDD.sample``, so the fit agrees in distribution, not bit for bit."""
+    @staticmethod
+    def _collect_local(rdd):
+        """The documents in the driver's memory for engine 'local', collected once
+        (``toLocalIterator``: a partition at a time, so ``spark.driver.maxResultSize``
+        does not apply). The seed pass and the alpha histogram then read this list,
+        so a local fit makes no further pass over Spark."""
         import time
-
-        from spark_vi.core.local_runner import LocalRunner
         t0 = time.perf_counter()
         rows = list(rdd.toLocalIterator())
+        print(f"{_LOG} local engine: {len(rows)} documents collected to the driver in "
+              f"{time.perf_counter() - t0:.1f}s", flush=True)
+        return rows
+
+    def _fit_local(self, engine, config, rows, resume_path):
+        """The SVI loop in the driver's memory (engine 'local'): ``LocalRunner`` over
+        ``localProcesses`` forked workers on the collected documents. The same model,
+        schedule, seeds and loop as the Spark engine; the mini-batches are drawn by
+        NumPy instead of ``RDD.sample``, so the fit agrees in distribution, not bit
+        for bit."""
+        from spark_vi.core.local_runner import LocalRunner
         runner = LocalRunner(engine, config=config,
                              processes=int(self.getOrDefault("localProcesses")))
-        print(f"{_LOG} local engine: {len(rows)} documents collected to the driver in "
-              f"{time.perf_counter() - t0:.1f}s; E-step over {runner.processes} "
-              f"process(es)", flush=True)
+        print(f"{_LOG} local engine: E-step over {runner.processes} process(es)",
+              flush=True)
         return runner.fit(rows, resume_from=resume_path,
                           on_iteration=self._on_iteration)
 
@@ -1194,6 +1196,9 @@ class DagGatedLDAEstimator(_DagGatedLDAParams, Estimator, DriverParamsWritable):
                .persist(StorageLevel.MEMORY_AND_DISK))
         try:
             rdd.count()  # materialize for VIRunner's strict cache precondition
+            # Engine 'local': the documents the seed pass, the alpha histogram and
+            # the fit read, in driver memory; engine 'spark': the cached RDD.
+            docs = self._collect_local(rdd) if fit_engine == "local" else rdd
             for msg in self._ignored_seed_extras():
                 print(f"{_LOG} WARNING: {msg}", flush=True)
             # Leaves-first gate schedule.
@@ -1203,7 +1208,7 @@ class DagGatedLDAEstimator(_DagGatedLDAParams, Estimator, DriverParamsWritable):
                 if extras:
                     print(f"{_LOG} seed extras: {extras}", flush=True)
                 open_seed, init_seed, summary = self._gate_seeds(
-                    rdd, lay, vocab_size, bounds, own, prof)
+                    docs, lay, vocab_size, bounds, own, prof)
                 engine.set_gate_schedule(gw, open_seed=open_seed, init_seed=init_seed)
                 print(f"{_LOG} leaves-first gate: {gw} iters/level over "
                       f"heights 0..{engine._gate_H} (full gate from iter "
@@ -1211,13 +1216,17 @@ class DagGatedLDAEstimator(_DagGatedLDAParams, Estimator, DriverParamsWritable):
             # Per-node tied empirical-Bayes alpha: needs the static
             # frontier histogram, which only exists once the document RDD does.
             if bool(self.getOrDefault("optimizeDocConcentration")):
-                hist = {fr: int(n) for fr, n in
-                        rdd.map(lambda d: d.frontier).countByValue().items()}
+                if fit_engine == "local":
+                    from collections import Counter
+                    hist = dict(Counter(d.frontier for d in docs))
+                else:
+                    hist = {fr: int(n) for fr, n in
+                            rdd.map(lambda d: d.frontier).countByValue().items()}
                 engine.set_alpha_policy(hist, optimize=True)
                 print(f"{_LOG} empirical-Bayes alpha on ({len(hist)} "
                       f"frontier groups)", flush=True)
             if fit_engine == "local":
-                result = self._fit_local(engine, config, rdd, resume_path)
+                result = self._fit_local(engine, config, docs, resume_path)
             else:
                 result = VIRunner(engine, config=config).fit(
                     rdd, resume_from=resume_path, on_iteration=self._on_iteration)

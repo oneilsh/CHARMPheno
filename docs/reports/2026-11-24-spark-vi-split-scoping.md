@@ -118,7 +118,13 @@ Ordered so the package is usable at every step.
    scalable, but a redesign; parked for DAGs that outgrow this), top-terms truncation
    (rejected: changes results). The readout's dense `closure_matrix` left with the
    readout.
-6. **Forked workers.** Cap BLAS threads in LocalRunner's workers (`threadpoolctl`, a
+6. **Forked workers.** *Done 2026-11-30 (ADR 0057):* `VIConfig.blas_threads` (default 1)
+   caps the BLAS pools around the E-step in both engines with `threadpoolctl` (now a
+   dependency); the seed pass takes an in-memory list (`leaves_first_seeds`), the
+   estimator's local engine seeds from the collected documents, and a plain-Python
+   leaves-first fit is tested with no SparkContext started. Exp 0170 (the local
+   engine on the master) is not rerun: the local tests now cover the engine.
+   Original scope: Cap BLAS threads in LocalRunner's workers (`threadpoolctl`, a
    small optional dependency) to avoid oversubscription; give the open-time seed pass
    an in-memory path so a leaves-first DAG-gated fit can run without Spark.
    *Measured 2026-11-25:* oversubscription is not only a forked-worker problem. One

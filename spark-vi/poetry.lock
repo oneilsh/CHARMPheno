@@ -545,6 +545,18 @@ files = [
 markers = {main = "extra == \"formula\""}
 
 [[package]]
+name = "threadpoolctl"
+version = "3.8.0"
+description = "threadpoolctl"
+optional = false
+python-versions = ">=3.10"
+groups = ["main"]
+files = [
+    {file = "threadpoolctl-3.8.0-py3-none-any.whl", hash = "sha256:f1b49c82704d50f13ffae019c727b0fa4f6791a58f48f06a09c45face1be66da"},
+    {file = "threadpoolctl-3.8.0.tar.gz", hash = "sha256:01080674ad7ac6182429c918a79de92da789bb448acc02fc0b620b1abd6b6137"},
+]
+
+[[package]]
 name = "tomli"
 version = "2.4.1"
 description = "A lil' TOML parser"
@@ -759,4 +771,4 @@ formula = ["formulaic"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.13"
-content-hash = "d4a34ad8d1101ad6fdbe266d60c4301cbbe95a8a510b5a33400bb2d44479edd2"
+content-hash = "f162874ef9e9abc303925ab402f8033b0b739beecbab82fbc83c688b7b08dd16"

@@ -43,6 +43,7 @@ from spark_vi.core.config import VIConfig
 from spark_vi.core.loop import run_svi_loop
 from spark_vi.core.model import VIModel
 from spark_vi.core.result import VIResult
+from spark_vi.core.threads import blas_threads
 from spark_vi.core.retry import retry_spark_action
 from spark_vi.diagnostics.persist import assert_persisted
 
@@ -196,8 +197,13 @@ class VIRunner:
 
                 # Default-arg capture binds bcast and model by value at definition
                 # time (stored in __defaults__), the Spark-safe closure idiom.
-                def _local(rows, _bcast=bcast, _model=model):
-                    return [_model.local_update(rows, _bcast.value)]
+                # The BLAS limit is set inside the task (cfg.blas_threads): a
+                # worker's pools are its own, and Spark's OMP_NUM_THREADS is not
+                # set on every deployment (spark_vi.core.threads).
+                def _local(rows, _bcast=bcast, _model=model,
+                           _limit=cfg.blas_threads):
+                    with blas_threads(_limit):
+                        return [_model.local_update(rows, _bcast.value)]
 
                 # 3 & 4. Distributed E-step + tree-shaped aggregate: the driver
                 # holds one merged stats dict, not the per-partition list.

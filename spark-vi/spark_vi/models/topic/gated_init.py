@@ -4,7 +4,9 @@ The engine's lambda starts from its random Gamma draw; under the leaves-first ga
 schedule (`set_gate_schedule`) each node block is additionally seeded from the
 documents its gate admits, the moment it opens (and, with `leaves=True`, the leaf
 blocks at iteration 0). This module builds those seed rows in one distributed pass
-over the cached document RDD (ADR 0047 closure discipline). The DAG spectral
+over the cached document RDD (ADR 0047 closure discipline), or over an in-memory
+sequence of documents for a fit without Spark (LocalRunner): the same accumulation
+code runs either way. The DAG spectral
 (anchor-word) init that used to live here was removed by ADR 0050; the flat
 anchor-word init for the STM stays in `spectral_init.py`.
 """
@@ -25,7 +27,7 @@ def _seed_reduce_depth(n_rows: int, V: int) -> int:
     return 4 if n_rows * V * 4 > 50_000_000 else 2
 
 
-def gate_open_seed_counts(rdd, lay, V: int, *, mode: str = "subtree",
+def gate_open_seed_counts(docs, lay, V: int, *, mode: str = "subtree",
                           own_idx: dict | None = None, leaves: bool = False):
     """The leaves-first schedule's open-time seed: a (K, V) array whose rows for each
     LATE-OPENING block (node height >= 1) hold the summed word counts of the
@@ -39,7 +41,9 @@ def gate_open_seed_counts(rdd, lay, V: int, *, mode: str = "subtree",
     E-step's own sparse scatter without CAVI. ADR 0047: the layout rides a broadcast,
     per-partition accumulators are allocated executor-side, the reduction identity is
     a None sentinel, and the broadcast is destroyed after the pass.
-    `rdd` items carry `.indices`, `.counts`, `.frontier` (GatedBOWDocument).
+    `docs` is an RDD of documents or an in-memory iterable of them (a fit without
+    Spark); either way the items carry `.indices`, `.counts`, `.frontier`
+    (GatedBOWDocument), and the two give the same seed.
 
     `mode="balanced"`: a parent with one dominant child would otherwise
     open looking like that child (taking that child's words). The row is instead the EQUAL-weight mean of each child's normalized
@@ -62,56 +66,130 @@ def gate_open_seed_counts(rdd, lay, V: int, *, mode: str = "subtree",
     if mode not in ("subtree", "balanced"):
         raise ValueError(f"unknown seed mode {mode!r}")
     if mode == "balanced":
-        return _balanced_seed(rdd, lay, V, own_idx or {}, leaves=leaves)
+        return _balanced_seed(docs, lay, V, own_idx or {}, leaves=leaves)
     late = [u for u in lay.nodes if lay.height(u) >= 1 or leaves]
     row_of = {u: i for i, u in enumerate(late)}
     out = np.zeros((lay.K, V), dtype=np.float64)
     if not late:
         return out
-    lay_b = rdd.context.broadcast(lay)
-    rows_b = rdd.context.broadcast(row_of)
-
-    def _part(docs, _lay=lay_b, _rows=rows_b):
-        L, R = _lay.value, _rows.value
-        acc = None
-        for d in docs:
-            if not d.frontier:
-                continue
-            us = {u for f in d.frontier for u in L.closure(f) if u in R}
-            if not us:
-                continue
-            if acc is None:
-                acc = np.zeros((len(R), V), dtype=np.float32)
-            idx = np.asarray(d.indices, dtype=np.int64)
-            cnt = np.asarray(d.counts, dtype=np.float32)
-            for u in us:
-                acc[R[u], idx] += cnt
-        yield acc
-
-    def _comb(a, b):
-        if a is None:
-            return b
-        if b is None:
-            return a
-        a += b
-        return a
-
-    try:
-        tot = rdd.mapPartitions(_part).treeReduce(
-            _comb, depth=_seed_reduce_depth(len(late), V))
-    finally:
-        _destroy_broadcast(lay_b)
-        _destroy_broadcast(rows_b)
+    tot = _accumulate(docs, _subtree_part, _sum_or_none, lay, row_of, V,
+                      depth=_seed_reduce_depth(len(late), V))
     if tot is not None:
         for u, i in row_of.items():
             out[lay.block[u]] = tot[i]
     return out
 
 
-def _balanced_seed(rdd, lay, V: int, own_idx: dict, *, leaves: bool = False):
+def leaves_first_seeds(docs, lay, V: int, *, mode: str = "subtree",
+                       own_idx: dict | None = None, leaves: bool = False):
+    """`(open_seed, init_seed)` for `DagGatedOnlineLDA.set_gate_schedule`: the seed
+    pass (`gate_open_seed_counts`) split the way the schedule applies it. With
+    `leaves`, the leaf rows (height 0) move to `init_seed`, applied at iteration 0,
+    and `open_seed` keeps the rows applied as later blocks open; without it
+    `init_seed` is None. `docs`: an RDD or an in-memory iterable, as in
+    `gate_open_seed_counts`."""
+    seed = gate_open_seed_counts(docs, lay, V, mode=mode, own_idx=own_idx,
+                                 leaves=leaves)
+    if not leaves:
+        return seed, None
+    init = np.zeros_like(seed)
+    for u in lay.nodes:
+        if lay.height(u) == 0:
+            for k in lay.block[u]:
+                init[k] = seed[k]
+                seed[k] = 0.0
+    return seed, init
+
+
+def _is_rdd(docs) -> bool:
+    """A Spark RDD (duck-typed, so this module never imports pyspark)."""
+    return hasattr(docs, "mapPartitions") and hasattr(docs, "context")
+
+
+def _accumulate(docs, part, comb, lay, rows, V, *, depth):
+    """Run `part(docs_iter, lay, rows, V)` (a generator yielding one accumulator or
+    None) over `docs` and merge with `comb`.
+
+    An RDD: per partition, with `lay` and `rows` on broadcasts (ADR 0047: no
+    structure in the task closure) destroyed after the pass, and a treeReduce of
+    `depth`. Anything else is an in-memory iterable of documents: one accumulator
+    over all of them. Same float32 accumulation either way; word counts are integers,
+    so the sums are exact below 2^24 per cell and the two paths agree exactly."""
+    if not _is_rdd(docs):
+        return next(part(iter(docs), lay, rows, V))
+    lay_b = docs.context.broadcast(lay)
+    rows_b = docs.context.broadcast(rows)
+
+    def _part(it, _lay=lay_b, _rows=rows_b, _V=V, _f=part):
+        return _f(it, _lay.value, _rows.value, _V)
+
+    try:
+        return docs.mapPartitions(_part).treeReduce(comb, depth=depth)
+    finally:
+        _destroy_broadcast(lay_b)
+        _destroy_broadcast(rows_b)
+
+
+def _subtree_part(docs, L, R, V):
+    """Per-partition accumulator of the subtree seed: for each document, its counts
+    added to every late row its gate admits."""
+    acc = None
+    for d in docs:
+        if not d.frontier:
+            continue
+        us = {u for f in d.frontier for u in L.closure(f) if u in R}
+        if not us:
+            continue
+        if acc is None:
+            acc = np.zeros((len(R), V), dtype=np.float32)
+        idx = np.asarray(d.indices, dtype=np.int64)
+        cnt = np.asarray(d.counts, dtype=np.float32)
+        for u in us:
+            acc[R[u], idx] += cnt
+    yield acc
+
+
+def _sum_or_none(a, b):
+    """treeReduce combine with the None identity (ADR 0047), for one array or a
+    tuple of arrays."""
+    if a is None:
+        return b
+    if b is None:
+        return a
+    if isinstance(a, tuple):
+        for x, y in zip(a, b):
+            x += y
+        return a
+    a += b
+    return a
+
+
+def _balanced_part(docs, L, rows, V):
+    """Per-partition accumulators of the balanced seed: S (each node's subtree
+    documents' counts) and O (the counts of documents coded at the node itself)."""
+    R, Ro = rows
+    acc = None
+    for d in docs:
+        if not d.frontier:
+            continue
+        if acc is None:
+            acc = (np.zeros((len(R), V), dtype=np.float32),
+                   np.zeros((len(Ro), V), dtype=np.float32))
+        idx = np.asarray(d.indices, dtype=np.int64)
+        cnt = np.asarray(d.counts, dtype=np.float32)
+        for u in {u for f in d.frontier for u in L.closure(f) if u in R}:
+            acc[0][R[u], idx] += cnt
+        for f in d.frontier:
+            if f in Ro:
+                acc[1][Ro[f], idx] += cnt
+    yield acc
+
+
+def _balanced_seed(docs, lay, V: int, own_idx: dict, *, leaves: bool = False):
     """`gate_open_seed_counts(mode="balanced")`: one pass accumulating, per node, the
     word counts of its subtree's documents (S) and of the documents coded at the node
-    itself (O); the driver combines them child-balanced. Same ADR 0047 discipline."""
+    itself (O); the driver combines them child-balanced. Same ADR 0047 discipline;
+    `docs` as in `gate_open_seed_counts`."""
     nodes = list(lay.nodes)
     out = np.zeros((lay.K, V), dtype=np.float64)
     late = [u for u in nodes if lay.height(u) >= 1]
@@ -125,42 +203,8 @@ def _balanced_seed(rdd, lay, V: int, own_idx: dict, *, leaves: bool = False):
                   | set(leaf))
     row_of = {u: i for i, u in enumerate(kids)}           # S rows
     orow_of = {u: i for i, u in enumerate(late)}          # O rows
-    lay_b = rdd.context.broadcast(lay)
-    rows_b = rdd.context.broadcast((row_of, orow_of))
-
-    def _part(docs, _lay=lay_b, _rows=rows_b):
-        L, (R, Ro) = _lay.value, _rows.value
-        acc = None
-        for d in docs:
-            if not d.frontier:
-                continue
-            if acc is None:
-                acc = (np.zeros((len(R), V), dtype=np.float32),
-                       np.zeros((len(Ro), V), dtype=np.float32))
-            idx = np.asarray(d.indices, dtype=np.int64)
-            cnt = np.asarray(d.counts, dtype=np.float32)
-            for u in {u for f in d.frontier for u in L.closure(f) if u in R}:
-                acc[0][R[u], idx] += cnt
-            for f in d.frontier:
-                if f in Ro:
-                    acc[1][Ro[f], idx] += cnt
-        yield acc
-
-    def _comb(a, b):
-        if a is None:
-            return b
-        if b is None:
-            return a
-        a[0][:] += b[0]
-        a[1][:] += b[1]
-        return a
-
-    try:
-        tot = rdd.mapPartitions(_part).treeReduce(
-            _comb, depth=_seed_reduce_depth(len(kids) + len(late), V))
-    finally:
-        _destroy_broadcast(lay_b)
-        _destroy_broadcast(rows_b)
+    tot = _accumulate(docs, _balanced_part, _sum_or_none, lay, (row_of, orow_of), V,
+                      depth=_seed_reduce_depth(len(kids) + len(late), V))
     if tot is None:
         return out
     S, O = (t.astype(np.float64) for t in tot)
