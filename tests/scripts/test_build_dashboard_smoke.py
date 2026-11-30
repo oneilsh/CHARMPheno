@@ -41,8 +41,19 @@ def test_build_dashboard_smoke(tmp_path: Path):
     )
     ckpt = tmp_path / "ckpt"
     save_result(result, ckpt)
-    parquet = Path("data/simulated/omop_N10000_seed42.parquet")
-    assert parquet.exists(), "fixture parquet missing; run `make data`"
+    # A small OMOP-shaped corpus over the model's vocabulary, built here: the test
+    # used to read data/simulated/ (`make data`, gitignored), so it failed in every
+    # fresh checkout. 60 patients x 3 visits x 4 codes; every concept appears.
+    import pandas as pd
+    rng = np.random.RandomState(2)
+    rows = [(p, p * 10 + v, int(c), f"concept {c}")
+            for p in range(60) for v in range(3)
+            for c in rng.choice(vocab, size=4, replace=False)]
+    parquet = tmp_path / "omop.parquet"
+    pd.DataFrame(rows, columns=["person_id", "visit_occurrence_id", "concept_id",
+                                "concept_name"]).astype(
+        {"person_id": "int64", "visit_occurrence_id": "int64",
+         "concept_id": "int64"}).to_parquet(parquet, index=False)
     out = tmp_path / "data"
     subprocess.check_call([
         sys.executable, "analysis/local/build_dashboard.py",
