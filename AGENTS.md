@@ -16,6 +16,12 @@ variational inference, distributed on Spark/Dataproc. Three layers:
 
 - `spark-vi/` — the domain-agnostic VI framework (`VIModel`, `VIRunner`,
   `OnlineHDP`). Never imports `charmpheno`.
+  **Vendored since 2026-12-01:** spark-vi is developed in the open at
+  github.com/oneilsh/spark-vi (issues, pull requests, releases; JOSS counts that
+  public record). `spark-vi/` here is a copy pinned to one public commit
+  (`spark-vi/VENDORED_FROM`), refreshed with `scripts/pull_spark_vi.py`. **Do not edit
+  `spark-vi/` in place:** change it upstream on a `claude/...` branch with a pull
+  request, then pull. A pull that changes `spark_vi/dag/ops.py` is a cache drop.
 - `charmpheno/` — the clinical specialization (OMOP semantics, concept vocab,
   export, metrics). May depend on `spark-vi`; the reverse is forbidden.
 - `analysis/cloud/` — the runnable Dataproc drivers (fit, readout, diagnostics)

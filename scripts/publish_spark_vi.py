@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Publish `spark-vi/` from this monorepo to its public repository as a snapshot.
 
+SUPERSEDED 2026-12-01: spark-vi is now developed in its public repository and
+vendored here by `scripts/pull_spark_vi.py`. Kept for the record and its tests.
+
 spark-vi is developed here, at `CHARMPheno/spark-vi/`, and published to
 `oneilsh/spark-vi` as one commit per release (spec
 `docs/superpowers/specs/2026-11-30-spark-vi-public-release.md`, D1-D2, R1). The

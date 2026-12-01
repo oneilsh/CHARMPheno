@@ -20,7 +20,11 @@ will not exist in the public repository.
 
 ## Decisions (maintainer, 2026-11-30)
 
-- **D1. Development home.** Until the JOSS submission, spark-vi is developed in the
+- **D1. Development home.** *Flipped early, 2026-12-01 (maintainer):* JOSS's 2026
+  guidance wants six months of public development history (issues, pull requests,
+  releases) before submission, so `oneilsh/spark-vi` became the development home at
+  the first public snapshot; CHARMPheno vendors it (`scripts/pull_spark_vi.py`). The
+  original decision follows. Until the JOSS submission, spark-vi is developed in the
   monorepo at `CHARMPheno/spark-vi/`, and a publish script copies it to the public
   repository `oneilsh/spark-vi` as release snapshots. At submission the link is
   reversed: `oneilsh/spark-vi` becomes the only development home (normal issues and
