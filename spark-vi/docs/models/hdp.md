@@ -4,6 +4,13 @@ The HDP topic model (Teh, Jordan, Beal and Blei, 2006), fitted by online variati
 inference (Wang, Paisley and Blei, 2011). Unlike LDA it does not fix the number of
 topics: the data decide how many of up to \(T\) topics carry weight.
 
+!!! warning "Known issue: topic collapse"
+    On real corpora the current implementation can concentrate almost all documents
+    on two or three broad topics (seen on 20 Newsgroups with 50 topics available,
+    under both the default settings and the reference paper's). This is being
+    investigated against the reference implementation; until it is resolved, check
+    `activeTopicCount` and the topics' words before relying on a fit.
+
 ## The model
 
 A corpus-level stick-breaking process over topics, and a document-level one that

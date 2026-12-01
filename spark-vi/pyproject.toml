@@ -1,6 +1,6 @@
 [project]
 name = "spark-vi"
-version = "0.2.0"
+version = "0.2.0.dev0"
 description = "Stochastic variational inference on Spark, with an in-memory engine under the same model contract"
 authors = [{name = "Shawn T. O'Neil"}]
 license = "MIT"
@@ -10,7 +10,7 @@ requires-python = ">=3.10"
 keywords = ["variational inference", "stochastic variational inference", "spark",
             "pyspark", "topic models", "LDA", "HDP", "structural topic model"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",

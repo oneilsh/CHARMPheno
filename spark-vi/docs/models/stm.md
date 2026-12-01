@@ -6,6 +6,12 @@ logistic-normal prior whose mean is a regression on the document's covariates, s
 fit estimates how a covariate (a source, a date, a group) shifts what documents talk
 about, and uses that information while it finds the topics.
 
+!!! note "Being validated"
+    Compared with R's `stm` on the same corpus, the current default initialization
+    gives sharper topics and covariate effects about a third of R's size; the
+    difference traces to how the initialization is scaled, not to the inference (see
+    [comparison with R](#compared-with-rs-stm) below). A fix is being tested.
+
 - **Model:** `spark_vi.models.topic.OnlineSTM`: Laplace-approximated E-step and a
   stochastic-EM M-step for \(\Gamma\) and \(\Sigma\), with optional topic-block gating
   (`TopicBlockPartition`).

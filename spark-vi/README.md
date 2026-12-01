@@ -6,6 +6,11 @@
 **Stochastic variational inference on Spark, with an in-memory engine under the same
 model contract.**
 
+> **Under active development.** This is a pre-release (0.2.0.dev0): the API may change
+> before 0.2.0, and some models are still being validated against reference
+> implementations (see the model pages). It is not yet on PyPI; install from this
+> repository.
+
 A model is written once, as a `VIModel` with an E-step (`local_update`) and an M-step
 (`update_global`). It then runs on a Spark cluster (`VIRunner`: the E-step on the
 executors, statistics tree-reduced to the driver) or in memory (`LocalRunner`: the same
@@ -28,8 +33,8 @@ model pages, API reference and [design notes](docs/design/README.md).
 ## Install
 
 ```bash
-pip install spark-vi
-pip install "spark-vi[formula]"     # formula covariates for the STM
+pip install "git+https://github.com/oneilsh/spark-vi"
+pip install "spark-vi[formula] @ git+https://github.com/oneilsh/spark-vi"   # + STM formulas
 ```
 
 Python 3.10 or later, pyspark 3.5 or later (pyspark 4 on Python 3.13), and a Java

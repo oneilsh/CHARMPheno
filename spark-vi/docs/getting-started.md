@@ -3,9 +3,11 @@
 ## Install
 
 ```bash
-pip install spark-vi                 # the framework and models
-pip install "spark-vi[formula]"      # + formula covariates for the STM (formulaic)
+pip install "git+https://github.com/oneilsh/spark-vi"        # the framework and models
+pip install "spark-vi[formula] @ git+https://github.com/oneilsh/spark-vi"   # + STM formulas
 ```
+
+spark-vi is not yet on PyPI; until the first release, install it from GitHub.
 
 spark-vi needs Python 3.10 or later and pyspark 3.5 or later; pyspark needs a Java
 runtime (Java 17 works for every supported pyspark). On Python 3.13, pyspark 4 is
