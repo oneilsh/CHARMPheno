@@ -2,6 +2,7 @@
 
 [![tests](https://github.com/oneilsh/spark-vi/actions/workflows/tests.yml/badge.svg)](https://github.com/oneilsh/spark-vi/actions/workflows/tests.yml)
 [![docs](https://github.com/oneilsh/spark-vi/actions/workflows/docs.yml/badge.svg)](https://oneilsh.github.io/spark-vi/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24720788.svg)](https://doi.org/10.5281/zenodo.24720788)
 
 **Stochastic variational inference on Spark, with an in-memory engine under the same
 model contract.**
