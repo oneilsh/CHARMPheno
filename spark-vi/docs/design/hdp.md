@@ -71,8 +71,9 @@ comparison with the reference (`benchmarks/hdp_reference_comparison/`) found:
   reproduces the reference's spread.
 - The paper's objective does not prefer the reference's fits. Scored by the same
   full-CAVI ELBO, spark-vi's collapsed fits, the reference's fits and the
-  warm-up-exit fits fall within 0.15 nats per token of each other, in no consistent
-  order; on planted LDA data the collapsed fit scores above a fit started at the
+  warm-up-exit fits fall within 0.15 nats per token of each other on 2,000 posts, in
+  no consistent order, and on the full training split the collapsed fit scores 0.8
+  nats per token above the reference's; on planted LDA data the collapsed fit scores above a fit started at the
   planted topics. With the paper's E-step, each document's words gather in one atom,
   and the objective is content with a few broad topics.
 

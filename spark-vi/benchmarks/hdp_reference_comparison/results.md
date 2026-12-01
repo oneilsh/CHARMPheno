@@ -26,9 +26,10 @@ full document CAVI); "top" is the two largest of those proportions.
    the usage on one broad topic and 0.2-0.3 on a second, with 6-11 topics for 95%.
 5. **The paper's objective does not prefer the reference's spread.** Scored by one
    full-CAVI ELBO, the collapsed fits, the reference's and the warm-up-exit fits lie
-   within 0.15 nats per token, in no consistent order (table 4). On planted LDA data
-   the collapsed fit scores higher than a fit started at the planted topics
-   (table 5). The collapse is the paper's algorithm and objective at work, not a
+   within 0.15 nats per token on 2,000 posts, in no consistent order (table 4); on the
+   full training split the collapsed fit scores 0.8 nats per token above the
+   reference's (table 6). On planted LDA data the collapsed fit scores higher than a
+   fit started at the planted topics (table 5). The collapse is the paper's algorithm and objective at work, not a
    porting error.
 6. **One real defect, fixed:** spark-vi counted η twice (its λ update adds η, and its
    E-step added η again). Small effect on usage; large on the ELBO of unused topics.
@@ -140,9 +141,24 @@ Even started at the truth, the paper's CAVI gathers each document's words in one
 higher. `cavi_warmup_exit=True` recovers the planted topics but spreads usage over
 nearly all T: without the stick terms in the E-step, nothing prunes.
 
-## 6. Full training split
+## 6. Full training split (`objective_check.py all 0`, after the η fix)
 
-Not yet run.
+10,965 posts, 742,271 tokens, same settings (150 steps of 10% minibatches, about 1.4
+passes); ELBO scored on the first 3,000 posts; seed 0:
+
+| fit | n95 (stick) | top two | ELBO / token |
+|---|---|---|---|
+| spark-vi, default CAVI | 2 (3) | .68 .27 | −8.075 |
+| spark-vi, `cavi_warmup_exit=True` | 23 (31) | .09 .08 | −9.596 |
+| gensim reference | 15 (19) | .16 .11 | −8.919 |
+
+Default topics: "like use just don edu know new time" (0.68), "max people god don
+think just like know" (0.27), "people space armenian said turkish armenians" (0.05).
+The reference and `cavi_warmup_exit=True` keep many topics, several of them variants
+of the same general vocabulary ("people don like just think know"), alongside
+religion, Israel, hardware and car topics. On the full split the paper's objective
+prefers the collapsed fit by 0.8 nats per token over the reference's and 1.5 over the
+warm-up-exit fit.
 
 ## What was changed
 
