@@ -32,10 +32,10 @@ class VIModel(ABC):
     def initialize_global(self, data_summary: Any | None) -> dict[str, np.ndarray]:
         """Return starting values of the global variational parameters.
 
-        data_summary: optional model-defined summary (e.g., vocabulary size)
-            that the caller passes to the runner's `fit(data_summary=...)`;
-            the runners forward it unchanged. Models that need nothing can
-            ignore this argument.
+        Args:
+            data_summary: optional model-defined summary (e.g. the vocabulary size)
+                that the caller passes to the runner's `fit(data_summary=...)`; the
+                runners forward it unchanged. Models that need nothing can ignore it.
         """
 
     @abstractmethod
@@ -46,9 +46,13 @@ class VIModel(ABC):
     ) -> dict[str, np.ndarray]:
         """E-step on one data partition.
 
-        rows: iterable over the partition's local rows.
-        global_params: current global variational parameters.
-        returns: dict of additive sufficient statistics (or gradient contributions).
+        Args:
+            rows: iterable over the partition's local rows.
+            global_params: what `broadcast_params` returned for the current global
+                variational parameters (by default, the parameters themselves).
+
+        Returns:
+            A dict of additive sufficient statistics (or gradient contributions).
         """
 
     @abstractmethod

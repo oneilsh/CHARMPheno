@@ -95,6 +95,10 @@ plugins:
             merge_init_into_class: true
             filters: ["!^_"]
             heading_level: 2
+            separate_signature: true        # signature in a code block, not the heading
+            line_length: 88
+            show_bases: false               # the bases are private mixins
+            show_symbol_type_heading: true
 
 validation:
   omitted_files: warn

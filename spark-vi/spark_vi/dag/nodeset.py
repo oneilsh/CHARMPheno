@@ -481,24 +481,27 @@ class NodeSet:
     """The node set learned from (DAG, labelled documents).
 
     In user ids:
-      `parents`  — the kept DAG `{node: tuple of kept parents}`, transitively reduced;
-                   a top-level node's parents are `(ROOT,)`.
-      `pruned`   — `{dropped node: tuple of landing nodes}` for nodes with support <
-                   `min_docs_per_node` (an empty tuple: its documents lose that label,
-                   background when it was their only one).
-      `spliced`  — the kept-by-support nodes removed as single-child chain links.
-      `support`  — `{kept node: documents reaching it}`; `n_docs` the documents seen.
-      `unsupported` — `{dropped node: tuple of landing nodes}` for kept nodes removed
-                   AFTER a fit because their topic block was flat (`drop_nodes`, spec
-                   `drop_nodes`); empty for a node set straight from `learn_node_set`.
-    Engine ids (internal to the engine): kept nodes are numbered `1..N` in
-    TOPOLOGICAL order (by longest path from the root, then `node_sort_key`), the
-    root is 0.
-      `engine_id` — `{user id: engine id}`; `user_ids` — tuple, `user_ids[e]` is the
-                   user id of engine id `e` (`user_ids[0] is ROOT`).
-      `engine_parents` — `{engine child: [engine parents]}`, root omitted as a key
-                   and given as 0: the map `DagLayout` takes.
-      `frontier` — a `FrontierFn`: doc labels -> engine-id frontier.
+
+    - `parents`: the kept DAG `{node: tuple of kept parents}`, transitively reduced;
+      a top-level node's parents are `(ROOT,)`.
+    - `pruned`: `{dropped node: tuple of landing nodes}` for nodes with support below
+      `min_docs_per_node` (an empty tuple: its documents lose that label, background
+      when it was their only one).
+    - `spliced`: the kept-by-support nodes removed as single-child chain links.
+    - `support`: `{kept node: documents reaching it}`; `n_docs`, the documents seen.
+    - `unsupported`: `{dropped node: tuple of landing nodes}` for kept nodes removed
+      AFTER a fit because their topic block was flat (`drop_nodes`); empty for a node
+      set straight from `learn_node_set`.
+
+    In engine ids (internal to the engine; kept nodes are numbered `1..N` in
+    topological order, by longest path from the root, then `node_sort_key`; the root
+    is 0):
+
+    - `engine_id`: `{user id: engine id}`; `user_ids`: a tuple, `user_ids[e]` is the
+      user id of engine id `e` (`user_ids[0] is ROOT`).
+    - `engine_parents`: `{engine child: [engine parents]}`, the root omitted as a key
+      and given as 0: the map `DagLayout` takes.
+    - `frontier`: a `FrontierFn`, a document's labels to its engine-id frontier.
     """
     parents: dict
     pruned: dict

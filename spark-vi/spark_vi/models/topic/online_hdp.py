@@ -741,21 +741,19 @@ class OnlineHDP(VIModel):
         self,
         global_params: dict[str, np.ndarray],
     ) -> str:
-        """Short live-training diagnostic.
+        """Short live-training diagnostic. It reports
 
-        Reports:
-          - Active-topic counts at three mass thresholds (0.5 / 0.9 / 0.99)
-            — smallest k such that the top-k E[β_t] sum to ≥ threshold.
-            Three thresholds rather than one because the head (0.5) tends
-            to be a handful of dominant topics while the tail (0.99)
-            reveals how much of the corpus prior is spread over the
-            longer tail. Truncation-independent for any T past the count.
-          - Perplexity-effective topic count exp(H(E[β])) — a continuous
-            "effective N" that's not pinned to a single threshold. Equal
-            to the number of topics when E[β] is uniform, drops toward 1
-            as mass concentrates on one topic.
-          - Top-5 corpus stick weights, descending.
-          - Spread of λ row sums (max / min).
+        - active-topic counts at three mass thresholds (0.5 / 0.9 / 0.99): the
+          smallest k such that the top-k E[β_t] sum to at least the threshold. Three
+          thresholds rather than one because the head (0.5) tends to be a handful of
+          dominant topics while the tail (0.99) shows how much of the corpus prior is
+          spread over the longer tail. Truncation-independent for any T past the
+          count;
+        - the perplexity-effective topic count exp(H(E[β])): a continuous "effective
+          N" not pinned to one threshold, equal to the number of topics when E[β] is
+          uniform, dropping toward 1 as mass concentrates on one topic;
+        - the top 5 corpus stick weights, descending;
+        - the spread of λ row sums (max / min).
         """
         u = global_params["u"]
         v = global_params["v"]

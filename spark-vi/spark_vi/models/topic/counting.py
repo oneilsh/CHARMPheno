@@ -88,7 +88,7 @@ class CountingModel(VIModel):
 
             ELBO(q) = E_q[log p(x | p)] - KL(q || prior)
 
-        with:
+        with
             E_q[log p(x | p)] = h * (psi(a) - psi(a+b))
                               + t * (psi(b) - psi(a+b))
 

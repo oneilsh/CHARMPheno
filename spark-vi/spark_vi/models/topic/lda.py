@@ -253,10 +253,11 @@ class OnlineLDA(VIModel):
         update_global propagate to the next iteration's CAVI without
         needing to re-broadcast self.alpha.
 
-        For each BOWDocument:
-          1. Run _cavi_doc_inference to get gamma_d, expElogthetad, phi_norm.
-          2. Add the suff-stat row update to lambda_stats[:, indices].
-          3. Accumulate the data-likelihood and per-doc Dirichlet-KL terms.
+        For each BOWDocument it
+
+        1. runs `_cavi_doc_inference` to get gamma_d, expElogthetad and phi_norm;
+        2. adds the sufficient-statistic row update to `lambda_stats[:, indices]`;
+        3. accumulates the data-likelihood and per-document Dirichlet-KL terms.
         """
         alpha = global_params["alpha"]                                # (K,)
         # Precompute expElogbeta once per partition (shared across docs).

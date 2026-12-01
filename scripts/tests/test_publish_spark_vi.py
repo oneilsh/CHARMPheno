@@ -139,6 +139,13 @@ def test_leak_patterns_catch_the_kinds_we_care_about():
                 if p.search(line)]
 
 
+def test_a_reference_wrapped_across_lines_is_caught(tmp_path):
+    (tmp_path / "m.py").write_text('"""A checkpoint saved before ADR\n    0055 does not load."""\n'
+                                   "# see the\n# ADR\n# 0047 note\n")
+    kinds = [(lk.line_no, lk.kind) for lk in pub.find_leaks(tmp_path, ["m.py"])]
+    assert (1, "ADR reference") in kinds and (4, "ADR reference") in kinds
+
+
 def test_dry_run_writes_nothing(repos, capsys):
     mono, pkg, public, _ = repos
     (pkg / "untracked.txt").unlink()

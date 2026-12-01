@@ -613,8 +613,8 @@ class _PredGainAcc:
     Independently, the POOLED corpus null distribution accumulates every
     FINITE null sample from EVERY document (not just one per doc) into
     null_sum/null_sqsum/null_count (mean/std) and null_hist (its own
-    histogram over the same bin edges) -- purely descriptive (see decision
-    #1), never used to decide presence.
+    histogram over the same bin edges) -- purely descriptive, never used to
+    decide presence.
     """
     K: int
     n_bins: int

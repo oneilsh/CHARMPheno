@@ -187,17 +187,27 @@ def load_allow(path: Path = ALLOW_FILE) -> list[tuple[str, str]]:
     return pairs
 
 
+_CONTINUATION = re.compile(r"^\s*(#+|\*|>|//)?\s*")
+
+
 def find_leaks(snapshot: Path, files: list[str], allow=()) -> list[Leak]:
+    """Lines matching a leak pattern, minus allowed ones. A reference wrapped across
+    two lines ("ADR" at the end of one, "0055" at the start of the next) is caught
+    too: each line is also checked joined to the next (comment markers stripped)."""
     leaks = []
     for rel in files:
         try:
             text = (snapshot / rel).read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue                                # binary: not scanned
-        for i, line in enumerate(text.splitlines(), 1):
+        lines = text.splitlines()
+        for i, line in enumerate(lines, 1):
+            nxt = _CONTINUATION.sub("", lines[i]) if i < len(lines) else ""
+            joined = f"{line.rstrip()} {nxt}"
             for kind, pat in LEAK_PATTERNS.items():
-                if pat.search(line) and not any(
-                        rel == p and s in line for p, s in allow):
+                hit = pat.search(line) or (nxt and pat.search(joined)
+                                           and not pat.search(nxt))
+                if hit and not any(rel == p and s in line for p, s in allow):
                     leaks.append(Leak(rel, i, kind, line))
     return leaks
 

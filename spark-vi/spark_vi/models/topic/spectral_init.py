@@ -1,8 +1,8 @@
 """Block-aware spectral (anchor-word) initialization for OnlineSTM.
 
 OnlineSTM under random-gamma initialization is unstable: depending on
-sigma_init it either collapses topics or lets Σ blow up to ~1e10 (insight
-0029). The cure is a deterministic, data-driven β seed via the anchor-word
+sigma_init it either collapses topics or lets Σ blow up to ~1e10 (seen on a
+clinical corpus). The cure is a deterministic, data-driven β seed via the anchor-word
 algorithm (Arora, Ge, Halpern, Mimno, Moitra, Sontag, Wu, Zhu 2013, "A
 Practical Algorithm for Topic Modeling with Provable Guarantees", ICML).
 

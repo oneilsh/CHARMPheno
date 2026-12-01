@@ -374,8 +374,8 @@ class OnlineHDPModel(_OnlineHDPParams, _ResultStagePersistence, Model):
     Persistence is MLlib's (``save`` / ``write().overwrite().save`` / ``load``, and
     inside a ``PipelineModel``): ``<path>/metadata/`` (Params) and ``<path>/result/``
     (the VIResult), ``spark_vi.mllib._common._ResultStagePersistence``. A bare
-    VIResult directory (a ``saveDir`` checkpoint, or this model's save before ADR
-    0055) does not ``load``: wrap it, ``OnlineHDPModel(load_result(dir))``.
+    VIResult directory (a ``saveDir`` checkpoint, or a model saved by spark-vi 0.1)
+    does not ``load``: wrap it, ``OnlineHDPModel(load_result(dir))``.
     """
 
     # Stamped into result.metadata by VIRunner as `model_class` (the runner
