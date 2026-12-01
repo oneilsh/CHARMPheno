@@ -52,6 +52,13 @@ ATTRIBUTION = ("Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
                "Claude-Session: https://claude.ai/code/session_019K2iN9nZNuZUzMV1pczi96")
 ALLOW_FILE = Path(__file__).with_name("publish_spark_vi_allow.txt")
 
+# GitHub refuses workflow files (.github/workflows/) pushed by an app without the
+# separate "workflows" permission, which this setup's app does not have. So the
+# workflows are maintained on the public side: a snapshot never copies them and never
+# removes them, a public commit that changes only them is accepted, and `stage` says
+# when the monorepo's copies (the source of truth) differ from the public ones.
+WORKFLOWS = ".github/workflows/"
+
 # Top-level entries of spark-vi/ that are published (spec R1.1). Anything else
 # (probes/, dist/, poetry.lock) stays in the monorepo.
 ALLOWLIST = (
@@ -128,6 +135,10 @@ def check_public(public: Path) -> None:
         return                                   # empty repository: first snapshot
     for sha in _git(public, "rev-list", "HEAD").split():
         body = _git(public, "log", "-1", "--format=%B", sha)
+        changed = [f for f in _git(public, "show", "--name-only", "--format=",
+                                   sha).split("\n") if f]
+        if changed and all(f.startswith(WORKFLOWS) for f in changed):
+            continue                       # a workflow edit made on the public side
         if TRAILER not in body:
             raise PublishError(
                 f"{public}: commit {sha[:12]} was not made by this script; a snapshot "
@@ -144,7 +155,7 @@ def tracked_files(root: Path) -> list[str]:
         if not line:
             continue
         rel = line[len(PACKAGE_DIR) + 1:]
-        if rel.split("/", 1)[0] in ALLOWLIST:
+        if rel.split("/", 1)[0] in ALLOWLIST and not rel.startswith(WORKFLOWS):
             out.append(rel)
     return sorted(out)
 
@@ -230,9 +241,16 @@ def verify_snapshot(snapshot: Path) -> None:
 
 
 def replace_tree(public: Path, snapshot: Path) -> None:
-    """Make the public checkout's tree equal the snapshot (everything but .git)."""
+    """Make the public checkout's tree equal the snapshot (everything but .git and
+    the public side's own workflows)."""
     for entry in public.iterdir():
         if entry.name == ".git":
+            continue
+        if entry.name == ".github":                 # keep .github/workflows/ only
+            for sub in entry.iterdir():
+                if sub.name == "workflows":
+                    continue
+                shutil.rmtree(sub) if sub.is_dir() else sub.unlink()
             continue
         if entry.is_dir() and not entry.is_symlink():
             shutil.rmtree(entry)
@@ -268,6 +286,7 @@ def stage(public: Path, *, root: Path = REPO_ROOT, dry_run: bool = False,
                 raise PublishError(f"leak check failed: {len(leaks)} line(s), listed above")
         else:
             print("leak check: clean")
+        _report_workflows(root, public)
         if dry_run:
             _print_diff(public, snap)
             return None
@@ -290,11 +309,28 @@ def stage(public: Path, *, root: Path = REPO_ROOT, dry_run: bool = False,
     return tag
 
 
+def _report_workflows(root: Path, public: Path) -> None:
+    """Say which monorepo workflows the public repository lacks or has differently:
+    those are updated on GitHub by hand (see WORKFLOWS)."""
+    src = root / PACKAGE_DIR / WORKFLOWS
+    out = []
+    for f in sorted(src.glob("*.y*ml")) if src.is_dir() else []:
+        pub = public / WORKFLOWS / f.name
+        if not pub.exists():
+            out.append(f"  missing on the public side: {WORKFLOWS}{f.name}")
+        elif pub.read_bytes() != f.read_bytes():
+            out.append(f"  differs on the public side: {WORKFLOWS}{f.name}")
+    if out:
+        print("workflows (update these on GitHub by hand; the snapshot never pushes them):")
+        print("\n".join(out))
+
+
 def _print_diff(public: Path, snap: Path) -> None:
     def listing(d: Path) -> set[str]:
         return {str(p.relative_to(d)) for p in d.rglob("*")
                 if p.is_file() and ".git" not in p.relative_to(d).parts}
-    old, new = listing(public), listing(snap)
+    old = {f for f in listing(public) if not f.startswith(WORKFLOWS)}
+    new = listing(snap)
     changed = sorted(p for p in old & new
                      if (public / p).read_bytes() != (snap / p).read_bytes())
     print(f"dry run: {len(new - old)} added, {len(changed)} changed, "

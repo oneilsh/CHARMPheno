@@ -146,6 +146,35 @@ def test_a_reference_wrapped_across_lines_is_caught(tmp_path):
     assert (1, "ADR reference") in kinds and (4, "ADR reference") in kinds
 
 
+def test_workflows_stay_on_the_public_side(repos, capsys):
+    """A snapshot never pushes .github/workflows/ (the app may not), keeps the
+    public side's, accepts a public commit touching only them, and says when the
+    monorepo's differ."""
+    mono, pkg, public, _ = repos
+    (pkg / "untracked.txt").unlink()
+    wf = pkg / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "docs.yml").write_text("name: docs\n")
+    (pkg / ".github" / "pull_request_template.md").write_text("template\n")
+    _git(mono, "add", "-A")
+    _git(mono, "commit", "-q", "-m", "workflows")
+    _stage(public, mono)
+    files = set(_git(public, "ls-files").split())
+    assert ".github/pull_request_template.md" in files
+    assert not any(f.startswith(".github/workflows/") for f in files)
+    assert "missing on the public side: .github/workflows/docs.yml" in capsys.readouterr().out
+    # the maintainer adds the workflow on GitHub (a commit without the trailer)
+    (public / ".github" / "workflows").mkdir(parents=True)
+    (public / ".github" / "workflows" / "docs.yml").write_text("name: docs\n")
+    _git(public, "add", "-A")
+    _git(public, "commit", "-q", "-m", "Add docs workflow")
+    (pkg / "pyproject.toml").write_text('[project]\nname = "spark-vi"\nversion = "0.2.1"\n')
+    _git(mono, "commit", "-qam", "bump")
+    assert _stage(public, mono) == "v0.2.1"                    # not refused
+    assert (public / ".github" / "workflows" / "docs.yml").exists()   # kept
+    assert "workflows (update" not in capsys.readouterr().out         # in sync
+
+
 def test_dry_run_writes_nothing(repos, capsys):
     mono, pkg, public, _ = repos
     (pkg / "untracked.txt").unlink()
