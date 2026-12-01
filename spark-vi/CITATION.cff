@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: "O'Neil"
     given-names: "Shawn T."
-version: "0.2.0.dev0"
+version: "0.2.0.dev1"
 license: MIT
 doi: "10.5281/zenodo.24720788"   # concept DOI: resolves to the latest version
 repository-code: "https://github.com/oneilsh/spark-vi"

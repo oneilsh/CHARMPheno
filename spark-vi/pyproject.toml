@@ -1,6 +1,6 @@
 [project]
 name = "spark-vi"
-version = "0.2.0.dev0"
+version = "0.2.0.dev1"
 description = "Stochastic variational inference on Spark, with an in-memory engine under the same model contract"
 authors = [{name = "Shawn T. O'Neil"}]
 license = "MIT"

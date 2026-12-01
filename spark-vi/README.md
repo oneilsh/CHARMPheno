@@ -7,7 +7,7 @@
 **Stochastic variational inference on Spark, with an in-memory engine under the same
 model contract.**
 
-> **Under active development.** This is a pre-release (0.2.0.dev0): the API may change
+> **Under active development.** This is a pre-release (0.2.0.dev1): the API may change
 > before 0.2.0, and some models are still being validated against reference
 > implementations (see the model pages). It is not yet on PyPI; install from this
 > repository.

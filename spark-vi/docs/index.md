@@ -4,7 +4,7 @@
 model contract.**
 
 !!! warning "Under active development"
-    This is a pre-release (0.2.0.dev0). The API may change before 0.2.0, and some
+    This is a pre-release (0.2.0.dev1). The API may change before 0.2.0, and some
     models are still being validated against reference implementations: see the
     notes on the [HDP](models/hdp.md) and [STM](models/stm.md) pages.
 
