@@ -125,6 +125,20 @@ def _expect_log_sticks(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return out
 
 
+def _expect_log_topics(lam: np.ndarray) -> np.ndarray:
+    """E[log φ_tw] = ψ(λ_tw) − ψ(Σ_w λ_tw) for q(φ_t) = Dirichlet(λ_t), shape (T, V).
+
+    λ here is the Dirichlet parameter itself, prior included: update_global
+    sets λ ← (1 − ρ)λ + ρ(η + stats), and compute_elbo's topic KL is
+    KL[Dir(λ) ‖ Dir(η)]. The reference code keeps λ without η and adds it
+    back here (ψ(η + λ) − ψ(Vη + Σλ)); this module once mixed the two
+    conventions, adding η both in the update and here, so the E-step saw a
+    topic prior of 2η and the fixed point of the λ update was not the
+    maximizer of the reported ELBO. See docs/design/hdp.md.
+    """
+    return digamma(lam) - digamma(lam.sum(axis=1, keepdims=True))
+
+
 def _beta_kl(
     a: np.ndarray,
     b: np.ndarray,
@@ -169,6 +183,7 @@ def _doc_e_step(
     max_iter: int = 100,
     tol: float = 1e-4,
     warmup: int = 3,
+    exit_in_warmup: bool = False,
 ) -> dict[str, np.ndarray | float]:
     """Per-document coordinate ascent for HDP variational posterior.
 
@@ -192,6 +207,16 @@ def _doc_e_step(
       tol: relative ELBO convergence threshold.
       warmup: skip the prior-correction terms in var_phi / phi updates for
         this many iterations. Wang's empirical stability trick.
+      exit_in_warmup: let the convergence test fire during the warm-up, as the
+        reference code's does. From the uniform start φ = 1/K every doc atom
+        sees the same words, so the prior-free updates keep the atoms identical
+        and reach a fixed point after one sweep; the ELBO then stops changing
+        and the test exits before the stick terms ever enter. The document's
+        responsibilities are then a single distribution over corpus topics,
+        var_phi[k] = softmax_t((1/K) Σ_w n_w E[log φ_tw]) for every atom k: a
+        soft, 1/K-tempered assignment without the stick priors. False (the
+        default) runs past the warm-up to a local optimum of the document
+        ELBO, as the paper specifies. See docs/design/hdp.md.
 
     Returns:
       Dict with keys: a, b, phi, var_phi, log_phi, log_var_phi, plus the
@@ -270,10 +295,13 @@ def _doc_e_step(
 
         elbo = doc_loglik + doc_z_term + doc_c_term - doc_stick_kl
 
-        # Don't allow early-exit before warmup completes — the iter < warmup branch
-        # omits the prior-correction terms, so we need at least one full post-warmup
-        # iter (it == warmup) before the relative-ELBO test is meaningful.
-        if it > warmup and abs(elbo - prev_elbo) / max(abs(prev_elbo), 1.0) < tol:
+        # By default, don't allow early-exit before warmup completes — the
+        # iter < warmup branch omits the prior-correction terms, so we need at
+        # least one full post-warmup iter (it == warmup) before the relative-ELBO
+        # test is meaningful. exit_in_warmup restores the reference's behaviour,
+        # whose test runs from the second sweep on (see the docstring).
+        first_test = 1 if exit_in_warmup else warmup + 1
+        if it >= first_test and abs(elbo - prev_elbo) / max(abs(prev_elbo), 1.0) < tol:
             break
         prev_elbo = elbo
 
@@ -326,6 +354,16 @@ class OnlineHDP(VIModel):
         Dirichlet topic-word concentration η each iteration. Default
         False (matches LDA — η is the least-stable concentration in SVI
         per Hoffman 2010 §3.4). Reuses LDA's eta_newton_step helper.
+      cavi_warmup_exit: if True, the document CAVI may stop during its
+        warm-up, as Wang's reference code's does; for most documents it then
+        stops at the warm-up's fixed point, before the stick terms enter (see
+        `_doc_e_step`). Default False: the paper's CAVI, run to a local
+        optimum of the document ELBO. The default tends to put each document
+        on one topic and the corpus on two or three; True keeps more topics
+        in use and recovers planted topics the default blends, but the stick
+        priors then no longer shape the E-step, so the sticks prune little,
+        and its fits score no better on the paper's ELBO. See
+        docs/design/hdp.md and benchmarks/hdp_reference_comparison/.
     """
 
     def __init__(
@@ -343,6 +381,7 @@ class OnlineHDP(VIModel):
         optimize_gamma: bool = True,
         optimize_alpha: bool = True,
         optimize_eta: bool = False,
+        cavi_warmup_exit: bool = False,
     ) -> None:
         if T < 2:
             raise ValueError(f"T must be >= 2 (need T-1 sticks), got {T}")
@@ -378,20 +417,26 @@ class OnlineHDP(VIModel):
         self.optimize_gamma = bool(optimize_gamma)
         self.optimize_alpha = bool(optimize_alpha)
         self.optimize_eta = bool(optimize_eta)
+        self.cavi_warmup_exit = bool(cavi_warmup_exit)
 
     # Stub methods filled in by Tasks 7-12.
     def initialize_global(self, data_summary: Any | None) -> dict[str, np.ndarray]:
         """Random Gamma(gamma_shape, 1/gamma_shape) init for λ (T, V).
 
-        Departs from Wang's reference (which uses Gamma(1, 1) · D · 100 /
-        (T·V) − η) — that scale-then-cancel-η is undocumented and not
-        derived. Match-LDA is the validated choice; gamma_shape=100
-        traces back to Hoffman 2010 onlineldavb.py line 126.
+        Departs from Wang's reference, which uses Gamma(1, 1) · D · 100 /
+        (T·V) − η: about 100 pseudo-tokens per document spread over the
+        topics, with the −η cancelling the η its E-step adds back. Ours
+        matches LDA; gamma_shape=100 traces back to Hoffman 2010
+        onlineldavb.py line 126. λ here holds η (see `_expect_log_topics`).
 
-        Corpus sticks (u, v) start at the prior Beta(1, γ): u = 1, v = γ.
-        Paper-following init. Wang's reference uses v = [T-1, T-2, ..., 1]
-        ("make a uniform at beginning") which is an undocumented bias
-        toward low topic indices; we don't reproduce it.
+        Corpus sticks (u, v) start at the prior Beta(1, γ): u = 1, v = γ,
+        whose E[β_t] decays geometrically with t (2^-(t+1) at γ = 1). Wang's
+        reference uses v = [T-1, T-2, ..., 1] ("make a uniform at
+        beginning"): W_t ~ Beta(1, T-1-t) gives E[β_t] = 1/T for every t, so
+        its first E-step sees no ordering. Either way the sticks are set from
+        the statistics after the first step. Measured on 20 Newsgroups,
+        switching to the reference's start does not change the outcome
+        (benchmarks/hdp_reference_comparison/results.md).
         """
         lam = np.random.gamma(
             shape=self.gamma_shape,
@@ -429,18 +474,14 @@ class OnlineHDP(VIModel):
         lam = global_params["lambda"]              # (T, V)
         u = global_params["u"]                     # (T-1,)
         v = global_params["v"]                     # (T-1,)
-        # α/η now live in global_params — read each iter so optimize_*
+        # α now lives in global_params — read each iter so optimize_alpha
         # updates from the previous update_global propagate without
-        # needing a fresh broadcast of self.
+        # needing a fresh broadcast of self. η is already inside λ.
         alpha = float(global_params["alpha"])
-        eta = float(global_params["eta"])
 
         # Precompute Elogbeta and Elog_sticks_corpus once per partition;
         # both are shared across all docs in the partition.
-        Elogbeta = (
-            digamma(eta + lam)
-            - digamma(self.V * eta + lam.sum(axis=1, keepdims=True))
-        )
+        Elogbeta = _expect_log_topics(lam)
         Elog_sticks_corpus = _expect_log_sticks(u, v)
 
         lambda_stats = np.zeros((self.T, self.V), dtype=np.float64)
@@ -469,6 +510,7 @@ class OnlineHDP(VIModel):
                 max_iter=self.cavi_max_iter,
                 tol=self.cavi_tol,
                 warmup=3,
+                exit_in_warmup=self.cavi_warmup_exit,
             )
 
             # Scatter λ suff-stat into the touched columns — paper Eq 21.
@@ -696,12 +738,8 @@ class OnlineHDP(VIModel):
         u = global_params["u"]
         v = global_params["v"]
         alpha = float(global_params["alpha"])
-        eta = float(global_params["eta"])
 
-        Elogbeta = (
-            digamma(eta + lam)
-            - digamma(self.V * eta + lam.sum(axis=1, keepdims=True))
-        )
+        Elogbeta = _expect_log_topics(lam)
         Elog_sticks_corpus = _expect_log_sticks(u, v)
 
         indices = np.asarray(row.indices)
@@ -716,6 +754,7 @@ class OnlineHDP(VIModel):
             max_iter=self.cavi_max_iter,
             tol=self.cavi_tol,
             warmup=3,
+            exit_in_warmup=self.cavi_warmup_exit,
         )
 
         # Doc stick mean: pi_k = E[π_k] under Beta(a, b) factors.

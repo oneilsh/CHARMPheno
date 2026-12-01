@@ -24,9 +24,22 @@ $K$ ([MLlib stages](mllib-stages.md)).
   after every M-step; that breaks stable topic indices and is not part of the
   algorithm. Sorting is a post-fit concern.
 - **Initialization.** $\lambda \sim$ Gamma(100, 1/100), as in [LDA](lda.md), instead of
-  the reference's undocumented scaled Gamma(1, 1). The corpus sticks start at the prior
-  mean, $u = 1$, $v = \gamma$, instead of the reference's $v = (T-1, \dots, 1)$, which
-  biases mass toward low topic indices.
+  the reference's Gamma(1, 1) $\cdot D \cdot 100/(TV) - \eta$ (about 100 pseudo-tokens
+  per document, spread over the topics). The corpus sticks start at the prior,
+  $u = 1$, $v = \gamma$, whose $E[\beta_t]$ decays geometrically in $t$; the reference's
+  $v = (T-1, \dots, 1)$ makes $E[\beta_t] = 1/T$ for every $t$ (an earlier version of
+  this note had that the wrong way round). On 20 Newsgroups neither choice changes
+  whether the fit collapses (below).
+- **$\lambda$ holds $\eta$.** The update is $\lambda \leftarrow (1-\rho)\lambda +
+  \rho(\eta + \text{stats})$ and the ELBO's topic term is
+  $\mathrm{KL}[\mathrm{Dir}(\lambda) \,\|\, \mathrm{Dir}(\eta)]$, so the E-step reads
+  $E[\log\phi_{tw}] = \psi(\lambda_{tw}) - \psi(\sum_w \lambda_{tw})$. The reference
+  keeps $\lambda$ without $\eta$ and adds it in the E-step. Until 2026-12 this module
+  mixed the two and counted $\eta$ twice; fixing it changes fitted values slightly
+  (most visibly the unused topics, which now relax to $\mathrm{Dir}(\eta)$ rather than
+  $\mathrm{Dir}(2\eta)$).
+- **No exit during the warm-up (default).** See the next item and
+  "Topic collapse" below.
 - **Token-weighted ELBO.** The per-document $z$ entropy and cross-entropy terms sum
   over tokens, so the per-type responsibilities are weighted by counts. The reference
   code (and the Scala port) omits the weight; then the $(a, b)$ update maximizes a
@@ -35,7 +48,41 @@ $K$ ([MLlib stages](mllib-stages.md)).
 - **Kept: the warm-up.** For the first three CAVI iterations of each document, the
   reference drops the prior terms ($E[\log\beta]$, $E[\log\pi]$) from the updates. This
   is undocumented in the paper but present in both the reference and the Scala port;
-  it is kept (`warmup=3`), and early stopping waits until it has passed.
+  it is kept (`warmup=3`), and early stopping waits until it has passed. The reference
+  does not wait, and that turns out to matter: see "Topic collapse".
+
+**Topic collapse, and `cavi_warmup_exit`.** On 20 Newsgroups the default fit puts
+nearly all usage on two or three broad topics and leaves the rest untrained. The
+comparison with the reference (`benchmarks/hdp_reference_comparison/`) found:
+
+- spark-vi's document CAVI is the reference's, update for update: from the same
+  globals, run for the same number of sweeps, the two agree to machine precision.
+- The departures above (initialization, sticks, η, reordering, the sampler) do not
+  explain the collapse. Switched into spark-vi, one at a time or together, they leave
+  it collapsed; switched into the reference, the λ initialization and the double η
+  make it concentrate more, but not collapse on every seed.
+- What does is when the CAVI stops. From the uniform start $\phi = 1/K$ every document
+  atom sees the same words, and the prior-free warm-up sweeps keep them identical: a
+  fixed point after one sweep. The reference's convergence test fires there for about
+  90% of documents, so their stick terms never enter and every atom holds
+  $\mathrm{softmax}_t\big(\tfrac1K \sum_w n_w E[\log\phi_{tw}]\big)$, a soft,
+  $1/K$-tempered assignment. Putting spark-vi's CAVI into gensim's `HdpModel`
+  reproduces the collapse (3 of 3 seeds); stopping spark-vi's CAVI after the warm-up
+  reproduces the reference's spread.
+- The paper's objective does not prefer the reference's fits. Scored by the same
+  full-CAVI ELBO, spark-vi's collapsed fits, the reference's fits and the
+  warm-up-exit fits fall within 0.15 nats per token of each other on 2,000 posts, in
+  no consistent order, and on the full training split the collapsed fit scores 0.8
+  nats per token above the reference's; on planted LDA data the collapsed fit scores above a fit started at the
+  planted topics. With the paper's E-step, each document's words gather in one atom,
+  and the objective is content with a few broad topics.
+
+So the collapse is the paper's algorithm and objective at work, not a porting error,
+and the reference's spread comes from a stopping rule the paper does not describe.
+`cavi_warmup_exit=True` reproduces that rule (default False, the paper's CAVI). It
+keeps topics in use and, on planted data, recovers topics the default blends; but the
+stick priors then do not act in the E-step, so the sticks prune little and $T$ matters
+more.
 
 **`transform` runs the full HDP document CAVI** under fixed globals, not the
 reference's collapse of the trained HDP into an LDA with an $\alpha$ derived from the
