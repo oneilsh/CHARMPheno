@@ -114,7 +114,8 @@ def _domain_candidate_mask(marginal, min_marginal_frac, domain_bounds):
 
 def find_anchors(Q: np.ndarray, n: int, *, seed_rows=None,
                  min_marginal_frac: float = 1.0,
-                 domain_bounds=None, preferred=None) -> list[int]:
+                 domain_bounds=None, preferred=None,
+                 doc_freq=None, min_doc_freq: int | None = None) -> list[int]:
     """Greedy farthest-point anchor selection on the row-normalized rows of Q.
 
     Gram–Schmidt "pivoted QR" geometry (Arora et al. 2013, Algorithm 4): build
@@ -168,14 +169,34 @@ def find_anchors(Q: np.ndarray, n: int, *, seed_rows=None,
     an empty set reproduces the single-stage search exactly (stage 2 alone IS
     today's loop).
 
+    ``min_doc_freq`` (with ``doc_freq``, each word's document frequency) replaces
+    the marginal floor with the scalable path's rule: a word may anchor if it occurs
+    in at least ``min_doc_freq`` documents (``spectral_init_scalable``; R's
+    ``stm`` has no floor at all). The mean-relative floor admits only the words at
+    or above the average frequency, which on a heavy-tailed vocabulary is a small
+    head: on poliblog5k 669 of 2,632 terms, excluding 15 of the 20 anchors R's
+    ``stm`` picks (each in 51 or more documents). With ``min_doc_freq=5`` the dense
+    search picks R's 20 anchors and the initialization lands at median
+    matched-topic JSD 0.003 from R's, against 0.07 with the marginal floor
+    (benchmarks/stm_r_comparison/results.md). ``None`` (the default) keeps the
+    marginal floor, which corpora with widespread noise words need: on the planted
+    corpora of the STM tests the document-frequency floor lets noise words anchor
+    (docs/design/spectral-init.md).
+
     Returns the ``n`` newly chosen anchor word ids in selection order.
     """
     Qbar = _row_normalize(Q)
     V = Qbar.shape[0]
     norms = (Qbar * Qbar).sum(axis=1)            # squared row norms
 
-    marginal = Q.sum(axis=1)
-    candidate = _domain_candidate_mask(marginal, min_marginal_frac, domain_bounds)
+    if min_doc_freq is None:
+        marginal = Q.sum(axis=1)
+        candidate = _domain_candidate_mask(marginal, min_marginal_frac, domain_bounds)
+    else:
+        if doc_freq is None:
+            raise ValueError("min_doc_freq needs doc_freq (each word's document count)")
+        validate_domain_bounds(domain_bounds, V)
+        candidate = np.asarray(doc_freq) >= min_doc_freq
 
     pref = _preferred_mask(preferred, V)
     stages = ([candidate & pref] if pref is not None else []) + [candidate]
@@ -340,7 +361,16 @@ def recover_beta(Q: np.ndarray, anchors, rows=None) -> np.ndarray:
     return beta
 
 
-def spectral_init_beta(docs, partition, V: int, *, domain_bounds=None) -> np.ndarray:
+def document_frequency(docs, V: int) -> np.ndarray:
+    """Number of documents each word occurs in (length V)."""
+    df = np.zeros(V, dtype=np.float64)
+    for d in docs:
+        df[np.asarray(d.indices, dtype=np.int64)] += 1.0
+    return df
+
+
+def spectral_init_beta(docs, partition, V: int, *, domain_bounds=None,
+                       min_doc_freq: int | None = None) -> np.ndarray:
     """Block-aware K×V β seed in ``partition`` slot order.
 
     Step 1 (background): pooled Q over all docs → ``background_k`` anchors →
@@ -367,6 +397,12 @@ def spectral_init_beta(docs, partition, V: int, *, domain_bounds=None) -> np.nda
     malformed sequence fails before the O(V^2) co-occurrence pass rather than
     inside the first ``find_anchors`` call.
 
+    ``min_doc_freq`` (optional) switches every anchor search here to the
+    document-frequency candidate floor (``find_anchors``), counted over the
+    documents that search sees (all of them for the background, the group's for a
+    foreground block), as the scalable path does. ``None`` keeps the marginal
+    floor.
+
     No in-repo caller passes ``domain_bounds`` here yet: this is the BLOCK-AWARE
     STM entry point (the DAG-gated multi-domain spectral seed that used it was
     since removed). The passthrough is kept because a
@@ -380,8 +416,12 @@ def spectral_init_beta(docs, partition, V: int, *, domain_bounds=None) -> np.nda
     beta = np.zeros((K, V), dtype=np.float64)
 
     # Step 1: background block on pooled Q.
+    def _df(ds):
+        return None if min_doc_freq is None else document_frequency(ds, V)
+
     Q_all = word_cooccurrence(docs, V)
-    bg_anchors = find_anchors(Q_all, partition.background_k, domain_bounds=domain_bounds)
+    bg_anchors = find_anchors(Q_all, partition.background_k, domain_bounds=domain_bounds,
+                              doc_freq=_df(docs), min_doc_freq=min_doc_freq)
     bg_beta = recover_beta(Q_all, bg_anchors)
     bg_idx = partition.background_indices()
     # bg_beta has one row per found anchor; if find_anchors fell short (corpus
@@ -407,7 +447,8 @@ def spectral_init_beta(docs, partition, V: int, *, domain_bounds=None) -> np.nda
         docs_g = [d for d in docs if g in d.groups]
         Q_g = word_cooccurrence(docs_g, V)
         fg_anchors = find_anchors(Q_g, len(fg_idx), seed_rows=bg_anchors,
-                                  domain_bounds=domain_bounds)
+                                  domain_bounds=domain_bounds,
+                                  doc_freq=_df(docs_g), min_doc_freq=min_doc_freq)
         if not fg_anchors:
             continue
         combined = list(bg_anchors) + list(fg_anchors)

@@ -6,7 +6,7 @@ sets below make an addition or removal a deliberate, reviewed change (and a CHAN
 entry), not an accident of an import.
 """
 import importlib
-import tomllib
+import re
 from pathlib import Path
 
 import pytest
@@ -52,5 +52,7 @@ def test_exports_are_pinned_and_import(module):
 
 def test_version_matches_the_package_metadata():
     import spark_vi
-    meta = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
-    assert spark_vi.__version__ == meta["project"]["version"]
+    # a regex, not tomllib: tomllib is Python 3.11+ and the package supports 3.10
+    text = (Path(__file__).parents[1] / "pyproject.toml").read_text()
+    version = re.search(r'^version = "([^"]+)"', text, re.M).group(1)
+    assert spark_vi.__version__ == version

@@ -17,6 +17,7 @@ agree with Spark up to floating-point summation order.
 """
 from __future__ import annotations
 
+import contextlib
 import multiprocessing
 import os
 import sys
@@ -79,7 +80,13 @@ class LocalRunner:
         * a model that draws from the global `np.random` (`random_seed=None`) is
           reproducible given `np.random`'s state (e.g. after `np.random.seed(0)`),
           but differs from the serial fit, whose chunks share one stream.
-        The per-chunk seeds are drawn only when the E-step actually forks."""
+        The per-chunk seeds are drawn only when the E-step actually forks.
+
+        Threads: forking copies a process's held locks into the child, so a forking
+        fit (`processes > 1`) must not run while another thread of the same process
+        is inside NumPy or BLAS. Forking LocalRunner fits in one process take turns
+        (a process-wide lock); for other threaded work, use `processes=1` or run the
+        fit in its own process."""
         if not isinstance(model, VIModel):
             raise TypeError(f"model must be a VIModel subclass, got {type(model).__name__}")
         if chunk_size is not None and chunk_size < 1:
@@ -152,14 +159,21 @@ class LocalRunner:
             batch = [rows[i] for i in idx]
             return self._aggregate(batch, global_params), len(batch)
 
-        return run_svi_loop(
-            self.model, cfg, _estep,
-            corpus_size=len(rows) if minibatch else None,
-            data_summary=data_summary,
-            start_iteration=start_iteration,
-            resume_from=resume_from,
-            on_iteration=on_iteration,
-        )
+        # A fit that forks runs alone in the process (_FIT_LOCK): forking while
+        # another thread is inside NumPy / BLAS copies that thread's held locks
+        # into the child, where nothing releases them, and the worker hangs. Two
+        # forking runners in two threads therefore take turns; a serial fit
+        # (processes == 1) never forks and is not serialized.
+        forks = self.processes > 1 and _can_fork()
+        with (_FIT_LOCK if forks else contextlib.nullcontext()):
+            return run_svi_loop(
+                self.model, cfg, _estep,
+                corpus_size=len(rows) if minibatch else None,
+                data_summary=data_summary,
+                start_iteration=start_iteration,
+                resume_from=resume_from,
+                on_iteration=on_iteration,
+            )
 
     def transform(self, data: Sequence, global_params: dict[str, Any]) -> list:
         """Per-row posteriors via model.infer_local (eager, unlike VIRunner's lazy RDD)."""
@@ -176,6 +190,9 @@ class LocalRunner:
 # `_FORK_LOCK` serializes set -> fork -> clear (the workers have their copy once forked).
 _FORK_STATE: tuple | None = None
 _FORK_LOCK = threading.Lock()
+# Held for a whole fit that forks: see LocalRunner.fit. Reentrant, so a fit started
+# from an on_iteration callback of another fit in the same thread does not deadlock.
+_FIT_LOCK = threading.RLock()
 
 
 def _can_fork() -> bool:
@@ -191,9 +208,8 @@ def _fork_local_update(task):
     # is reproducible given the parent's state.
     (lo, hi), seed = task
     np.random.seed(seed)
-    model, params, rows, limit = _FORK_STATE
-    with blas_threads(limit):
-        return model.local_update(iter(rows[lo:hi]), params)
+    model, params, rows = _FORK_STATE
+    return model.local_update(iter(rows[lo:hi]), params)
 
 
 def _forked_local_updates(model, params, rows, spans, n_workers, seeds=None,
@@ -209,7 +225,7 @@ def _forked_local_updates(model, params, rows, spans, n_workers, seeds=None,
         seeds = np.random.randint(0, 2**32 - 1, size=len(spans), dtype=np.uint64)
     tasks = [(span, int(sd)) for span, sd in zip(spans, seeds)]
     with _FORK_LOCK:
-        _FORK_STATE = (model, params, rows, blas_limit)
+        _FORK_STATE = (model, params, rows)
         try:
             ctx = multiprocessing.get_context("fork")
             with warnings.catch_warnings():
@@ -221,7 +237,14 @@ def _forked_local_updates(model, params, rows, spans, n_workers, seeds=None,
                 # never taken.
                 warnings.filterwarnings("ignore", category=DeprecationWarning,
                                         message=".*multi-threaded, use of fork.*")
-                with ctx.Pool(n_workers) as pool:
+                # The BLAS limit is set in the PARENT around the fork and inherited
+                # by the workers (the library's thread count is copied with the
+                # process). Setting it in each child instead made the child call
+                # threadpoolctl, which takes the dynamic loader's locks, right after
+                # forking from a possibly multi-threaded parent: a lock another
+                # thread held at the fork is never released in the child, and the
+                # worker hung (seen in CI and locally, about 1 run in 20).
+                with blas_threads(blas_limit), ctx.Pool(n_workers) as pool:
                     return pool.map(_fork_local_update, tasks, chunksize=1)
         finally:
             _FORK_STATE = None

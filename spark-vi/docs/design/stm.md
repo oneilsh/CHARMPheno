@@ -37,9 +37,18 @@ non-conjugate.
 
 The objective is not globally convex, so $H$ can be indefinite when the prior is weak
 or L-BFGS stops short. $H$ is inverted through a Cholesky attempt; if that fails, the
-symmetrized $H$ is eigendecomposed and its eigenvalues floored at
-$\max(\lambda_{\max}\cdot 10^{-10}, 10^{-12})$. The common case is unchanged, and
-$\nu_d$ is always symmetric positive definite, so the KL's log-determinant is defined.
+symmetrized $H$ is eigendecomposed and its eigenvalues floored at the smallest
+eigenvalue of the prior precision $\Sigma^{-1}$ (over the same coordinates). Where the
+data term is locally convex $H \succeq \Sigma^{-1}$, so $\nu_d \preceq \Sigma$: the
+floor restores that bound in the directions it repairs, so a repaired $\nu_d$ is never
+wider than the prior. The common case is unchanged, and $\nu_d$ is always symmetric
+positive definite, so the KL's log-determinant is defined. The floor used to be
+$\max(\lambda_{\max}\cdot 10^{-10}, 10^{-12})$, which let one document's $\nu_d$ reach
+about $10^{10}$; added to the $\Sigma$ scatter, that one document set the M-step's
+scale, and a free $\Sigma$ diagonal ran away from it (on poliblog5k: median diagonal 679
+after the first M-step, $5\times10^{8}$ after six; with the prior floor it settles at
+3.5). R's `stm` bounds $\nu_d$ the same way in spirit, by raising $H$'s diagonal to
+diagonal dominance.
 
 **M-step: natural gradient for $\beta$, stochastic EM for $\Gamma$ and $\Sigma$.**
 - $\lambda$: the LDA natural-gradient step.
@@ -65,7 +74,17 @@ measures address this, each necessary:
    reduced gradient and Hessian are the free-by-free sub-blocks of the full ones.
    $\Gamma$ and $\Sigma$ keep full shape; topic 0 is dropped from the prior-side
    statistics, so its $\Gamma$ column solves to 0.
-2. **Spectral initialization** of $\beta$ ([spectral init](spectral-init.md)).
+2. **Spectral initialization** of $\beta$ ([spectral init](spectral-init.md)), at the
+   scale an E-step produces: $\lambda_k = \eta + (N_{\text{tokens}}/K)\,\beta_{0k}$
+   when the corpus size is known (`data_summary["n_tokens"]`, or `spectral_scale`).
+   The first E-step reads the topics through $\psi(\lambda_{kw}) - \psi(\sum_w
+   \lambda_{kw})$, and $\psi(x) \approx -1/x$ for $x \ll 1$, so at the legacy
+   $\lambda = 100\,\beta_0$ (still used when the size is not given) every entry under
+   one pseudo-count reads as impossible: the first E-step sees a far sparser set of
+   topics than $\beta_0$, and the fit settles in another optimum. On poliblog5k this
+   took the median matched-topic JSD to R's `stm` from 0.43 to 0.21 and the covariate
+   effects from a third of R's to three quarters
+   (`benchmarks/stm_r_comparison/results.md`).
 3. **A unit-diagonal correlation $\Sigma$**, below.
 
 **$\Sigma$ is a correlation matrix with unit diagonal.** $\Sigma$ is full, so the model
@@ -150,7 +169,11 @@ per-pair mean), which are correct from however few documents.
 - **What did not work for the scale.** The per-topic between-document variance of
   $\hat\eta$ under the unit prior came out about 10 times too small; a free per-topic
   diagonal at fit time (`estimate_sigma_diagonal`) let a document-scarce topic's
-  variance run away again. A pooled scalar cannot run away: one topic's noise is
+  variance run away again. (One mechanism of such runaways was the old Hessian repair above,
+  which let single documents carry variances near $10^{10}$. Since the repair floors
+  at the prior precision, `estimate_sigma_diagonal` is stable on poliblog5k and on
+  planted corpora, where it reproduces R's covariance $\Sigma$ and effects. The
+  gated clinical fit that motivated the unit diagonal has not been re-measured.) A pooled scalar cannot run away: one topic's noise is
   averaged against all the others. `estimate_global_scale` estimates such a pooled
   scale during the fit, with a capped step per iteration; both options are off by
   default.

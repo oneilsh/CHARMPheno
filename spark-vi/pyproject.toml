@@ -28,6 +28,9 @@ dependencies = [
     "numpy>=1.24",
     "scipy>=1.10",
     "threadpoolctl>=3.1",
+    # pyspark 3.5's pyspark.ml imports distutils, which Python 3.12 removed;
+    # setuptools provides it (pyspark 4 does not need it).
+    "setuptools; python_version >= '3.12'",
 ]
 
 [project.optional-dependencies]

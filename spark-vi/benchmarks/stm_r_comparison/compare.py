@@ -90,6 +90,17 @@ def load_fit(path: Path, P: int) -> dict:
             "info": info}
 
 
+def spectral_scale(arg: str | None, corpus, K: int) -> float | None:
+    """The spectralScale Param: None (unset: the legacy 100 pseudo-counts per topic),
+    'corpus' (the corpus's tokens / K, OnlineSTM's scale when it knows the corpus
+    size), or a number."""
+    if arg is None:
+        return None
+    if arg == "corpus":
+        return float(sum(n.sum() for _, n in corpus.docs)) / K
+    return float(arg)
+
+
 def fit_spark_vi(corpus, X, names, K, args, save_to: Path) -> dict:
     import pyspark
     from pyspark.sql import SparkSession
@@ -106,7 +117,9 @@ def fit_spark_vi(corpus, X, names, K, args, save_to: Path) -> dict:
         k=K, maxIter=args.iters, seed=args.seed, covariatesCol="covariates",
         covariateNames=names, subsamplingRate=args.subsample,
         learningOffset=16.0, learningDecay=0.7, spectralInit=True,
-        estimateGlobalScale=args.estimate_global_scale, sigmaDiagonalPin=args.sigma_pin)
+        estimateGlobalScale=args.estimate_global_scale, sigmaDiagonalPin=args.sigma_pin,
+        estimateSigmaDiagonal=args.estimate_sigma_diagonal,
+        spectralScale=spectral_scale(args.spectral_scale, corpus, K))
     t0 = time.time()
     model = stm.fit(df)
     wall = time.time() - t0
@@ -120,6 +133,8 @@ def fit_spark_vi(corpus, X, names, K, args, save_to: Path) -> dict:
             "learning_decay": 0.7, "seed": args.seed, "wall_seconds": wall,
             "estimate_global_scale": args.estimate_global_scale,
             "sigma_diagonal_pin": args.sigma_pin,
+            "estimate_sigma_diagonal": args.estimate_sigma_diagonal,
+            "spectral_scale": spectral_scale(args.spectral_scale, corpus, K),
             "sigma_diag_median": float(np.median(np.diag(gp["Sigma"]))),
             "spark_vi": spark_vi.__version__, "pyspark": pyspark.__version__,
             "python": platform.python_version(), "local_cores":
@@ -147,6 +162,12 @@ def main(argv=None):
                          "pinning the diagonal at 1 (R's stm estimates Sigma freely)")
     ap.add_argument("--sigma-pin", type=float, default=1.0,
                     help="the constant Sigma's diagonal is pinned to (sigmaDiagonalPin)")
+    ap.add_argument("--estimate-sigma-diagonal", action="store_true",
+                    help="estimate Sigma as a full covariance (estimateSigmaDiagonal), "
+                         "as R's stm does, instead of a unit-diagonal correlation")
+    ap.add_argument("--spectral-scale", default=None,
+                    help="spectralScale: 'corpus' (tokens / K) or a number; default "
+                         "unset (the legacy 100 pseudo-counts per topic)")
     args = ap.parse_args(argv)
     from scipy.optimize import linear_sum_assignment
 

@@ -10,7 +10,8 @@
 # is R's reference), design.csv (D x P, the model matrix of ~ rating + s(day), to
 # check the Python side builds the same one), effect.csv (estimateEffect point
 # estimates of the ratingLiberal coefficient, uncertainty = "None"), sigma.csv
-# (the K-1 x K-1 topic covariance), and
+# (the K-1 x K-1 topic covariance), init_beta.csv (the spectral initialization,
+# Spectral only), and
 # r_fit.json (versions, settings, iterations, wall time).
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -55,6 +56,14 @@ coef_lib <- sapply(1:K, function(k) {
 })
 write.csv(data.frame(topic = 1:K, ratingLiberal = coef_lib),
           file.path(out_dir, "effect.csv"), row.names = FALSE)
+
+if (init == "Spectral") {   # the initialization itself, for differences.py's rinit
+  init_fit <- stm(documents = poliblog5k.docs, vocab = poliblog5k.voc, K = K,
+                  prevalence = prevalence, data = poliblog5k.meta,
+                  init.type = "Spectral", max.em.its = 0, verbose = FALSE)
+  write.table(exp(init_fit$beta$logbeta[[1]]), file.path(out_dir, "init_beta.csv"),
+              sep = ",", row.names = FALSE, col.names = FALSE)
+}
 
 bound <- fit$convergence$bound
 info <- list(

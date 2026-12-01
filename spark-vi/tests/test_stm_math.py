@@ -249,6 +249,61 @@ class TestSPDInverse:
         np.testing.assert_allclose(nu, nu.T, atol=1e-12)
         assert np.all(np.linalg.eigvalsh(nu) > 0), "repaired inverse not SPD"
 
+    def test_repair_with_prior_bounds_nu_by_prior_variance(self):
+        # H = (non-convex data Hessian) + Σ⁻¹. Repaired with the prior precision,
+        # ν's largest eigenvalue is at most Σ's (here 50), not the ~1e10 / λ_max(H)
+        # the bare condition-number floor allows in the indefinite direction.
+        rng = np.random.default_rng(3)
+        Q, _ = np.linalg.qr(rng.normal(size=(4, 4)))
+        Sigma_inv = np.eye(4) / 50.0
+        H = Q @ np.diag([30.0, 5.0, 1.0, -0.2]) @ Q.T + Sigma_inv
+        bare = _spd_inverse(H)
+        nu = _spd_inverse(H, Sigma_inv)
+        assert np.linalg.eigvalsh(bare).max() > 1e8
+        np.testing.assert_allclose(nu, nu.T, atol=1e-12)
+        ev = np.linalg.eigvalsh(nu)
+        assert ev.min() > 0 and ev.max() <= 50.0 * (1 + 1e-9)
+        # the PD directions are untouched
+        np.testing.assert_allclose(np.sort(ev)[:3],
+                                   np.sort(1.0 / (np.array([30.0, 5.0, 1.0]) + 0.02)),
+                                   rtol=1e-9)
+
+    def test_doc_repair_keeps_nu_within_prior_scale(self):
+        """End to end: at a weak prior (Σ = 1e4 I) some documents' Hessians at the
+        L-BFGS point are indefinite. The repaired ν must stay within the prior's
+        variance (the bare floor gave up to ~1e10, and one such document then set
+        the scale of the Σ M-step: the variance runaway of
+        benchmarks/stm_r_comparison/results.md)."""
+        from spark_vi.models.topic.stm import _stm_doc_inference
+        import spark_vi.models.topic.stm as stm_mod
+        rng = np.random.default_rng(0)
+        K, V, sigma2 = 12, 300, 1e4
+        eb = rng.dirichlet(np.full(V, 0.05), size=K)
+        repaired = []
+        orig = stm_mod._spd_inverse
+
+        def spy(H, prior_precision=None):
+            nu = orig(H, prior_precision)
+            try:
+                np.linalg.cholesky(H)
+            except np.linalg.LinAlgError:
+                repaired.append(float(np.linalg.eigvalsh(nu).max()))
+            return nu
+        stm_mod._spd_inverse = spy
+        try:
+            for _ in range(40):
+                th = rng.dirichlet(np.full(K, 0.3))
+                w = rng.multinomial(300, th @ eb)
+                idx = np.nonzero(w)[0]
+                _stm_doc_inference(
+                    indices=idx, counts=w[idx].astype(float), expElogbeta=eb,
+                    Gamma=np.zeros((1, K)), Sigma_inv_allowed=np.eye(K) / sigma2,
+                    x=np.ones(1), allowed=np.arange(K), reference=0)
+        finally:
+            stm_mod._spd_inverse = orig
+        assert repaired, "fixture no longer exercises the repair path"
+        assert max(repaired) <= sigma2 * (1 + 1e-9), repaired
+
     def test_repairs_singular_to_finite_spd(self):
         rng = np.random.default_rng(2)
         Q, _ = np.linalg.qr(rng.normal(size=(3, 3)))

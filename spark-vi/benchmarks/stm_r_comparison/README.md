@@ -59,13 +59,15 @@ pip install "spark-vi[examples]"
 Then, from the repository root:
 
 ```bash
-bash benchmarks/stm_r_comparison/run.sh            # about 35 minutes on 4 cores
+bash benchmarks/stm_r_comparison/run.sh            # about 3 hours on 4 cores
 ```
 
-`run.sh` fits R twice (spectral and LDA initialization), spark-vi five times (the
+`run.sh` fits R twice (spectral and LDA initialization) and spark-vi five times (the
 example's SVI settings, a second seed, full batch, an estimated scale of Σ, and Σ's
-diagonal pinned at R's median), runs the comparisons, and then the initial-scale
-diagnostic (`init_scale_check.py`). Outputs go to the examples' cache directory
+diagonal pinned at R's median), runs the comparisons and the initial-scale
+diagnostic (`init_scale_check.py`): the first run. Then the second: the fits with the
+fixes (`--spectral-scale corpus`, `--estimate-sigma-diagonal`), the one-at-a-time
+differences (`differences.py`), and the planted corpora (`synthetic.py`). Outputs go to the examples' cache directory
 (`$SPARK_VI_DATA`, else `~/.cache/spark-vi`) under `stm_r_comparison/`, never into the
 repository; `summary.md` there collects everything printed. The single steps:
 
@@ -84,5 +86,11 @@ python benchmarks/stm_r_comparison/compare.py OUT/r_spectral --candidate OUT/r_l
 - `init_scale_check.py`: full-batch spark-vi fits from the spectral initialization
   and from R's topics, at two initial scales of the variational topics (results.md
   explains why).
+- `differences.py`: full-batch spark-vi fits with one or more of R's choices switched
+  in at a time (the initial scale, Σ's model, the Hessian repair, point-estimate
+  topics, R's starting Σ, reference topic, optimizer tolerance, anchor floor, R's own
+  spectral initialization), compared with the R fit.
+- `synthetic.py`, `fit_r_synthetic.R`: corpora drawn from the STM itself, fitted by R
+  and by spark-vi variants, scored against the truth and against R.
 - `run.sh`: every run behind `results.md`.
 - `results.md`: the numbers, with versions and hardware.

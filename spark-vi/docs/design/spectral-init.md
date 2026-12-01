@@ -78,6 +78,30 @@ boundary.
   $\Sigma$ that cannot happen.
 - Quality at very large $V$, where `"auto"` routes to the scalable path, has not been
   validated on real data; the threshold may move when it is.
+- **Against R's `stm`.** R's spectral init differs in three details: it admits any
+  term as an anchor (no frequency floor); it solves each term's convex weights by
+  exponentiated gradient on the simplex (`recoverL2`), not NNLS then renormalization;
+  and it Bayes-flips with token frequencies, not with $Q$'s row marginals. On
+  poliblog5k ($K = 20$) the two inits land at median matched-topic JSD 0.07 from each
+  other, and almost all of it is the dense path's mean-marginal floor: only 669 of the
+  2,632 terms clear it, and it excludes 15 of the 20 anchors R picks (each in 51 or
+  more documents). With the scalable path's document-frequency floor
+  (`spectral_init_beta(min_doc_freq=5)`, opt-in; the default is unchanged) the dense
+  search picks R's 20 anchors and the init is 0.003 from R's; the other two details
+  account for the rest. The difference is small at the start but decides which
+  optimum EM reaches: from R's anchors spark-vi's fit lands within JSD 0.02-0.03 of
+  R's fitted topics, from its own at 0.21-0.23
+  (`benchmarks/stm_r_comparison/results.md`). Neither floor is right everywhere: on
+  the test suite's planted corpora, whose noise words occur in many documents, the
+  document-frequency floor lets noise words anchor, and the init recovers 2 of 14
+  planted topics (`gated_ln_corpus`) and 0 of 8 (`synthetic_ehr_corpus`) against 14
+  and 7 with the marginal floor. So the dense default stays the marginal floor, and
+  `min_doc_freq` is there for corpora whose vocabulary was already pruned of noise
+  (as R's `prepDocuments` does before `stm` sees it).
+- **The scale it enters at** matters more than these details: the β₀ returned here
+  is a distribution, and `OnlineSTM` turns it into pseudo-counts (see the
+  [STM](stm.md) stabilizers). At 100 per topic the first E-step reads a far sparser
+  set of topics than β₀; at the corpus's tokens / K it reads β₀ nearly as it is.
 - Spectral initialization applies to the STM only. The [DAG-gated model](dag-gated.md)
   starts from a random $\lambda$ plus data-driven gate seeds, which replaced a DAG
   variant of the anchor-word init at equal or better quality.
