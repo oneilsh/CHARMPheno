@@ -11,7 +11,8 @@ submission, so a snapshot can replace its tree wholesale.
     python scripts/publish_spark_vi.py stage --public ../spark-vi --dry-run
     # write the snapshot into the checkout, check it, commit and tag it:
     python scripts/publish_spark_vi.py stage --public ../spark-vi
-    # push the commit and the tag (a separate, explicit step):
+    # push the commit to the publish branch (a separate, explicit step); merge it
+    # into main and tag the release on GitHub:
     python scripts/publish_spark_vi.py push --public ../spark-vi
 
 `stage`:
@@ -47,6 +48,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_DIR = "spark-vi"
 BRANCH = "main"
+# The branch a snapshot is pushed to. This setup's git proxy accepts pushes only to
+# branches named claude/...; the maintainer merges it into main on GitHub (a
+# fast-forward) and tags the release there, since tags cannot be pushed either.
+PUBLISH_BRANCH = "claude/snapshot"
 TRAILER = "Published-From:"            # + the monorepo commit; names no repository
 ATTRIBUTION = ("Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
                "Claude-Session: https://claude.ai/code/session_019K2iN9nZNuZUzMV1pczi96")
@@ -309,8 +314,11 @@ def push(public: Path) -> None:
     head = _git(public, "rev-parse", "--verify", "-q", "HEAD", check=False).strip()
     if not head:
         raise PublishError(f"{public}: nothing to push")
-    _git(public, "push", "origin", f"{BRANCH}:{BRANCH}", "--follow-tags")
-    print(f"pushed {BRANCH} and its tags from {public}")
+    _git(public, "-c", "push.negotiate=true", "push", "origin",
+         f"{BRANCH}:refs/heads/{PUBLISH_BRANCH}")
+    tag = _git(public, "describe", "--tags", "--exact-match", "HEAD", check=False).strip()
+    print(f"pushed the snapshot to {PUBLISH_BRANCH}. On GitHub: merge it into main "
+          f"(a fast-forward){f', then create the release {tag} from main' if tag else ''}.")
 
 
 def main(argv=None) -> int:

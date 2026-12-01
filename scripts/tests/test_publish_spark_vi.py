@@ -155,13 +155,16 @@ def test_dry_run_writes_nothing(repos, capsys):
     assert not [p for p in public.iterdir() if p.name != ".git"]
 
 
-def test_push_sends_the_branch_and_tag(repos):
+def test_push_sends_the_snapshot_to_the_publish_branch(repos):
+    """Only the publish branch (claude/...) is pushed; main and the tag are made
+    on GitHub by the maintainer."""
     mono, pkg, public, bare = repos
     (pkg / "untracked.txt").unlink()
     _stage(public, mono)
     pub.push(public)
-    assert "refs/heads/main" in _git(bare, "show-ref")
-    assert "refs/tags/v0.2.0" in _git(bare, "show-ref")
+    refs = _git(bare, "show-ref")
+    assert f"refs/heads/{pub.PUBLISH_BRANCH}" in refs
+    assert "refs/heads/main" not in refs and "refs/tags/" not in refs
 
 
 def test_snapshot_of_the_real_package_lists_only_published_paths():
