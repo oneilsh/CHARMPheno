@@ -47,7 +47,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_DIR = "spark-vi"
 BRANCH = "main"
-TRAILER = "Published-From:"
+TRAILER = "Published-From:"            # + the monorepo commit; names no repository
+ATTRIBUTION = ("Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
+               "Claude-Session: https://claude.ai/code/session_019K2iN9nZNuZUzMV1pczi96")
 ALLOW_FILE = Path(__file__).with_name("publish_spark_vi_allow.txt")
 
 # Top-level entries of spark-vi/ that are published (spec R1.1). Anything else
@@ -282,7 +284,7 @@ def stage(public: Path, *, root: Path = REPO_ROOT, dry_run: bool = False,
     if not _git(public, "rev-parse", "--verify", "-q", "HEAD", check=False).strip():
         _git(public, "symbolic-ref", "HEAD", f"refs/heads/{BRANCH}")   # unborn: name it
     _git(public, "commit", "-q", "-m",
-         f"spark-vi {ver}\n\n{TRAILER} CHARMPheno {src_sha}")
+         f"spark-vi {ver}\n\n{TRAILER} {src_sha}\n{ATTRIBUTION}")
     _git(public, "tag", "-a", tag, "-m", f"spark-vi {ver}")
     print(f"committed and tagged {tag} in {public}; run `push` to publish")
     return tag
