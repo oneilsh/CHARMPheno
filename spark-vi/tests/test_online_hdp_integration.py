@@ -79,7 +79,11 @@ def test_online_hdp_elbo_smoothed_endpoints_show_overall_improvement(spark):
 
     np.random.seed(42)
     model = OnlineHDP(T=10, K=5, vocab_size=50)
-    runner = VIRunner(model, config=VIConfig(max_iterations=30))
+    # Full batch: since the E-step reads E[log φ] from λ itself (λ holds η),
+    # the λ update is the exact maximizer of the reported ELBO and this fit
+    # meets the default relative tolerance in under 10 steps. Turn the early
+    # stop off so the trend has its 30 steps.
+    runner = VIRunner(model, config=VIConfig(max_iterations=30, convergence_tol=1e-12))
     result = runner.fit(rdd)
 
     trace = np.asarray(result.elbo_trace)
