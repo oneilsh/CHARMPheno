@@ -36,6 +36,10 @@ it's the difference between "this is weird, let me rewrite it" and "this is weir
 number from code comments, commit messages, and the review log, so a puzzling bit
 of code resolves to a one-click answer.
 
+Since spark-vi moved to its own repository (2026-12-01), walkthroughs of spark-vi
+code are logged in that repository's `docs/review-log.md`, and walkthroughs of
+CHARMPheno code here; a session covering both gets an entry in each.
+
 **Conventions that make it work**
 
 - **No tooling** — the discipline *is* the convention. A new ADR is just the next

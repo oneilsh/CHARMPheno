@@ -15,6 +15,12 @@ ADRs changed, and any threads parked for later. Keep entries impersonal and
 project-scoped — pedagogical content and per-contributor preferences belong
 elsewhere.
 
+**spark-vi walkthroughs are logged in spark-vi's own repository** from 2026-12-01
+(`docs/review-log.md` at github.com/oneilsh/spark-vi), where the spark-vi parts of the
+entries below were also ported. Log a walkthrough of `spark-vi/` there, and one of
+CHARMPheno code here; a session that covers both gets an entry in each, each covering
+its own repository's code. The entries below stay as they are.
+
 ---
 
 ## 2026-11-24 — spark-vi core and the DAG-gated user-API redesign (two walkthroughs)

@@ -295,6 +295,9 @@ Every non-obvious choice or observation leaves a durable, numbered artifact in
   doc, a report, or the commit message. Write an entry only during or at the end of a
   maintainer-led walkthrough: areas reviewed, what shipped as in-line detours,
   pre-existing issues caught, threads parked. Impersonal and project-scoped.
+  **A walkthrough of spark-vi code is logged upstream**, in spark-vi's own
+  `docs/review-log.md` (via a pull request there), not here; a session covering both
+  repositories gets an entry in each, each for its own code.
 
 ## Testing expectations
 
