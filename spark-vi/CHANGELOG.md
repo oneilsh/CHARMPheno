@@ -73,6 +73,16 @@ change is listed here.
   with `LocalRunner` and no Spark.
 
 ### Changed
+- `OnlineHDP`'s E-step read the topics as Dirichlet(η + λ), counting η twice (the
+  update already adds η to λ). It now reads Dirichlet(λ). Fitted values change,
+  slightly for used topics, and unused topics now relax to Dir(η) rather than
+  Dir(2η), so ELBO values shift; `transform` on a saved model gives slightly
+  different θ. Found while comparing with the reference implementation.
+- `OnlineHDP(cavi_warmup_exit=True)`, opt-in: the reference implementation's
+  per-document stopping rule, which in practice skips the stick-breaking priors for
+  most documents and spreads usage over more topics. The default is the paper's
+  algorithm, which concentrates documents on a few broad topics on real corpora
+  (`docs/design/hdp.md`, "Topic collapse").
 - `OnlineLDAModel` and `OnlineHDPModel` use MLlib persistence (docs/design/mllib-stages.md): `save(path)`
   writes `metadata/` (Params) and `result/` (the VIResult), refuses an existing path
   (`write().overwrite().save(path)` replaces it), and the models work inside a saved
