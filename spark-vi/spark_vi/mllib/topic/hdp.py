@@ -22,7 +22,7 @@ from spark_vi.mllib._common import (
     _PersistenceParams,
     apply_persistence_params,
 )
-from spark_vi.mllib.topic._common import _vector_to_bow_document
+from spark_vi.mllib.topic._common import _corpus_bound, _vector_to_bow_document
 from spark_vi.models.topic.online_hdp import (
     OnlineHDP,
     expected_corpus_betas,
@@ -571,16 +571,36 @@ class OnlineHDPModel(_OnlineHDPParams, _ResultStagePersistence, Model):
         features_col = self.getOrDefault("featuresCol")
         return dataset.withColumn(out_col, infer_udf(F.col(features_col)))
 
-    def logLikelihood(self, dataset):
-        raise NotImplementedError(
-            "logLikelihood is not implemented in this v1 shim. The training-time "
-            "ELBO trace is available on the underlying VIResult via "
-            "OnlineHDPModel.result.elbo_trace."
+    def _scoring_model(self) -> OnlineHDP:
+        """The fitted OnlineHDP, rebuilt from the trained globals and Params (as
+        `_transform` does)."""
+        return OnlineHDP(
+            T=self._T, K=self._K, vocab_size=self.vocabSize(),
+            alpha=self.trainedAlpha(), gamma=self.trainedCorpusConcentration(),
+            eta=self.trainedTopicConcentration(),
+            gamma_shape=float(self.getOrDefault("gammaShape")),
+            cavi_max_iter=int(self.getOrDefault("caviMaxIter")),
+            cavi_tol=float(self.getOrDefault("caviTol")),
         )
 
-    def logPerplexity(self, dataset):
-        raise NotImplementedError(
-            "logPerplexity is not implemented in this v1 shim. The training-time "
-            "ELBO trace is available on the underlying VIResult via "
-            "OnlineHDPModel.result.elbo_trace."
-        )
+    def logLikelihood(self, dataset) -> float:
+        """A lower bound on the log likelihood of the documents in `dataset`.
+
+        The HDP's variational bound (Wang, Paisley and Blei 2011, eq. 14) with the
+        topics and corpus sticks fixed at the fitted values: each document's local
+        parameters are fitted by the E-step, and the corpus-level KL terms are
+        counted once. Higher is better; comparable across models only on the same
+        documents and vocabulary."""
+        bound, _ = _corpus_bound(self._scoring_model(), self._result.global_params,
+                                 dataset, self.getOrDefault("featuresCol"))
+        return bound
+
+    def logPerplexity(self, dataset) -> float:
+        """An upper bound on the log perplexity of `dataset`: `-logLikelihood /
+        tokens`. Lower is better; on held-out documents it measures how well the
+        topics generalize, and it is comparable with the LDA model's on the same
+        documents and vocabulary."""
+        bound, tokens = _corpus_bound(self._scoring_model(),
+                                      self._result.global_params, dataset,
+                                      self.getOrDefault("featuresCol"))
+        return -bound / tokens

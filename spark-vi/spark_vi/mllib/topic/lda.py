@@ -21,7 +21,7 @@ from spark_vi.mllib._common import (
     _PersistenceParams,
     apply_persistence_params,
 )
-from spark_vi.mllib.topic._common import _vector_to_bow_document
+from spark_vi.mllib.topic._common import _corpus_bound, _vector_to_bow_document
 from spark_vi.models.topic.lda import OnlineLDA
 
 
@@ -490,16 +490,37 @@ class OnlineLDAModel(_OnlineLDAParams, _ResultStagePersistence, Model):
         features_col = self.getOrDefault("featuresCol")
         return dataset.withColumn(out_col, infer_udf(F.col(features_col)))
 
-    def logLikelihood(self, dataset):
-        raise NotImplementedError(
-            "logLikelihood is not implemented in this v1 shim. The training-time "
-            "ELBO trace is available on the underlying VIResult via "
-            "OnlineLDAModel.result.elbo_trace."
+    def _scoring_model(self) -> OnlineLDA:
+        """The fitted OnlineLDA, rebuilt from the trained globals and Params."""
+        lam = self._result.global_params["lambda"]
+        K, V = lam.shape
+        return OnlineLDA(
+            K=int(K), vocab_size=int(V),
+            alpha=np.asarray(self._result.global_params["alpha"], dtype=np.float64),
+            eta=float(self._result.global_params["eta"]),
+            gamma_shape=float(self.getOrDefault("gammaShape")),
+            cavi_max_iter=int(self.getOrDefault("caviMaxIter")),
+            cavi_tol=float(self.getOrDefault("caviTol")),
+            random_seed=(int(self.getOrDefault("seed")) if self.isSet("seed") else None),
         )
 
-    def logPerplexity(self, dataset):
-        raise NotImplementedError(
-            "logPerplexity is not implemented in this v1 shim. The training-time "
-            "ELBO trace is available on the underlying VIResult via "
-            "OnlineLDAModel.result.elbo_trace."
-        )
+    def logLikelihood(self, dataset) -> float:
+        """A lower bound on the log likelihood of the documents in `dataset`, as in
+        `pyspark.ml.clustering.LDAModel.logLikelihood`.
+
+        The variational bound (Hoffman, Blei and Bach 2010, eq. 16) with the topics
+        fixed at the fitted values: each document's proportions are fitted by the
+        E-step, and the topics' prior term is counted once. Higher is better.
+        Comparable across models only on the same documents and vocabulary."""
+        bound, _ = _corpus_bound(self._scoring_model(), self._result.global_params,
+                                 dataset, self.getOrDefault("featuresCol"))
+        return bound
+
+    def logPerplexity(self, dataset) -> float:
+        """An upper bound on the log perplexity of `dataset`: `-logLikelihood /
+        tokens`, as in `pyspark.ml.clustering.LDAModel.logPerplexity`. Lower is
+        better; on held-out documents it measures how well the topics generalize."""
+        bound, tokens = _corpus_bound(self._scoring_model(),
+                                      self._result.global_params, dataset,
+                                      self.getOrDefault("featuresCol"))
+        return -bound / tokens

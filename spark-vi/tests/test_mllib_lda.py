@@ -298,16 +298,35 @@ def test_transform_uses_trained_alpha_from_result(tiny_corpus_df):
         np.testing.assert_allclose(arr.sum(), 1.0, atol=1e-6)
 
 
-def test_log_likelihood_and_log_perplexity_raise_not_implemented(tiny_corpus_df):
+def test_log_likelihood_and_log_perplexity(tiny_corpus_df):
+    """logLikelihood is the fixed-topics ELBO of the scored documents (MLlib's
+    definition), logPerplexity is -logLikelihood / tokens, and a better-trained
+    model scores better."""
+    from spark_vi.mllib.topic._common import _vector_to_bow_document
     from spark_vi.mllib.topic.lda import OnlineLDAEstimator
 
-    estimator = OnlineLDAEstimator(k=3, maxIter=5, seed=0, subsamplingRate=1.0)
-    model = estimator.fit(tiny_corpus_df)
+    model = OnlineLDAEstimator(k=3, maxIter=30, seed=0, subsamplingRate=1.0).fit(
+        tiny_corpus_df)
+    ll = model.logLikelihood(tiny_corpus_df)
+    lp = model.logPerplexity(tiny_corpus_df)
+    docs = [_vector_to_bow_document(r[0]) for r in tiny_corpus_df.collect()]
+    tokens = sum(float(d.counts.sum()) for d in docs)
+    assert np.isfinite(ll) and ll < 0
+    assert lp == pytest.approx(-ll / tokens, rel=1e-12)          # seeded: same E-step
+    assert model.logLikelihood(tiny_corpus_df) == pytest.approx(ll, rel=1e-12)
 
-    with pytest.raises(NotImplementedError, match="ELBO"):
-        model.logLikelihood(tiny_corpus_df)
-    with pytest.raises(NotImplementedError, match="ELBO"):
-        model.logPerplexity(tiny_corpus_df)
+    # the Spark bound is the model's own ELBO over all documents at once
+    m = model._scoring_model()
+    gp = model.result.global_params
+    in_memory = m.compute_elbo(gp, m.local_update(iter(docs), m.broadcast_params(gp)))
+    assert ll == pytest.approx(in_memory, rel=1e-9)
+
+    # three well-separated topics over 9 words: better than a uniform word model,
+    # and better than a model stopped after one iteration
+    assert lp < np.log(9)
+    weak = OnlineLDAEstimator(k=3, maxIter=1, seed=0, subsamplingRate=1.0).fit(
+        tiny_corpus_df)
+    assert weak.logPerplexity(tiny_corpus_df) > lp
 
 
 def test_param_translation_passes_optimize_flags_to_model():

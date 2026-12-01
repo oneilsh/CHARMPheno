@@ -45,6 +45,10 @@ change is listed here.
   `concentration_recovery`).
 
 ### Added
+- `OnlineLDAModel` and `OnlineHDPModel` implement `logLikelihood` and `logPerplexity`
+  (they raised `NotImplementedError`): the model's variational bound on the scored
+  documents with the global parameters fixed, and its negative per token, as in
+  MLlib's LDA.
 - `OnlineSTMModel.transform`: each document's topic proportions (the gated mode of its
   logistic-normal posterior) from its words and covariates; rows with a null
   covariate get a null, an unseen categorical level fails the job. Also

@@ -1,7 +1,8 @@
 """LDA on 20 Newsgroups with the MLlib estimator, on local Spark.
 
-Fits 20 topics to the training posts, prints each topic's top words, and scores each
-topic's coherence (NPMI of its top words) on the held-out test posts.
+Fits 20 topics to the training posts, prints each topic's top words, and scores the
+topics on the held-out test posts: each topic's coherence (NPMI of its top words) and
+the log perplexity bound of the test posts' words.
 
     python examples/lda_newsgroups.py            # full corpus: about 11,000 posts
     python examples/lda_newsgroups.py --small    # 4 newsgroups, 400 posts (tests)
@@ -66,6 +67,8 @@ beta = model.topicsMatrix().toArray().T                  # (K, V)
 report = compute_npmi_coherence(beta / beta.sum(axis=1, keepdims=True), ref, top_n=10)
 print(f"held-out NPMI on {Xt.shape[0]} test posts: mean {report.mean:.3f}, "
       f"median {report.median:.3f} over {K - report.n_topics_unrated} topics")
+# and how well the topics predict the test posts' words (lower is better)
+print(f"held-out log perplexity bound: {model.logPerplexity(to_dataframe(spark, Xt)):.3f}")
 # --8<-- [end:heldout]
 
 spark.stop()

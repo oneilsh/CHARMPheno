@@ -36,7 +36,10 @@ learned (a closed-form update) and \(\eta\) too (a Newton step). Design: the
 - **Outputs:**
   - `corpusStickWeights()` (the expected corpus-level topic weights);
   - `activeTopicCount(mass_threshold)` (how many topics hold that share of the weight);
-  - `describeTopics`, `topicsMatrix`, `transform`.
+  - `describeTopics`, `topicsMatrix`, `transform`;
+  - `logLikelihood(df)` and `logPerplexity(df)`: the HDP's variational bound on the
+    documents with the topics and corpus sticks fixed, and its negative per token,
+    comparable with the LDA model's on the same documents and vocabulary.
 
   `spark_vi.eval.topic.top_k_used_topics` selects the most-used topics for coherence
   scoring.

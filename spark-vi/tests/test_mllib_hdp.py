@@ -418,18 +418,25 @@ def test_transform_respects_custom_topic_distribution_col(tiny_hdp_corpus_df):
     assert "topicDistribution" not in out.columns
 
 
-def test_log_likelihood_and_log_perplexity_raise_not_implemented(tiny_hdp_corpus_df):
+def test_log_likelihood_and_log_perplexity(tiny_hdp_corpus_df):
+    """The HDP's fixed-globals bound on the scored documents, and -bound / tokens.
+    The HDP's document E-step starts from a random draw, so two calls agree only
+    approximately."""
+    from spark_vi.mllib.topic._common import _vector_to_bow_document
     from spark_vi.mllib.topic.hdp import OnlineHDPEstimator
 
-    estimator = OnlineHDPEstimator(
-        k=8, docTruncation=4, maxIter=5, seed=0, subsamplingRate=1.0,
-    )
-    model = estimator.fit(tiny_hdp_corpus_df)
-
-    with pytest.raises(NotImplementedError, match="ELBO"):
-        model.logLikelihood(tiny_hdp_corpus_df)
-    with pytest.raises(NotImplementedError, match="ELBO"):
-        model.logPerplexity(tiny_hdp_corpus_df)
+    model = OnlineHDPEstimator(k=8, docTruncation=4, maxIter=30, seed=0,
+                               subsamplingRate=1.0).fit(tiny_hdp_corpus_df)
+    ll = model.logLikelihood(tiny_hdp_corpus_df)
+    lp = model.logPerplexity(tiny_hdp_corpus_df)
+    tokens = sum(float(_vector_to_bow_document(r[0]).counts.sum())
+                 for r in tiny_hdp_corpus_df.collect())
+    assert np.isfinite(ll) and ll < 0
+    assert lp == pytest.approx(-ll / tokens, rel=0.02)
+    assert lp < np.log(9)                         # better than uniform over 9 words
+    weak = OnlineHDPEstimator(k=8, docTruncation=4, maxIter=1, seed=0,
+                              subsamplingRate=1.0).fit(tiny_hdp_corpus_df)
+    assert weak.logPerplexity(tiny_hdp_corpus_df) > lp
 
 
 def test_concentration_accessors_round_trip_inputs_when_optimization_off(

@@ -111,3 +111,45 @@ def _vector_to_stm_document(
         x=np.asarray(cov, dtype=np.float64),
         groups=groups,
     )
+
+
+def _corpus_bound(model, global_params, dataset, features_col: str) -> tuple[float, float]:
+    """`(bound, tokens)`: the evidence lower bound of `dataset` under the fitted
+    globals, and its token count. What `logLikelihood` / `logPerplexity` report.
+
+    The bound is the model's own ELBO with the global parameters held fixed: one
+    E-step over every document (`local_update`, which accumulates the per-document
+    ELBO terms alongside its statistics), merged across partitions, then
+    `compute_elbo`, which adds the global KL terms once. This is MLlib's
+    `logLikelihood` for online LDA (Hoffman, Blei and Bach 2010, eq. 16): a lower
+    bound on log p(documents) that counts the topics' prior term once, however
+    many documents are scored. The E-step's starting values are random unless the
+    model has a `random_seed`, so an unseeded bound varies slightly between calls.
+    """
+    from spark_vi.core.broadcast import destroy_broadcast
+
+    sc = dataset.sparkSession.sparkContext
+    bcast = sc.broadcast(model.broadcast_params(global_params))
+
+    def _part(rows, _b=bcast, _m=model):
+        tokens = 0.0
+
+        def docs():
+            nonlocal tokens
+            for row in rows:
+                doc = _vector_to_bow_document(row[0])
+                tokens += float(doc.counts.sum())
+                yield doc
+
+        stats = _m.local_update(docs(), _b.value)
+        return [(stats, tokens)]
+
+    try:
+        rdd = dataset.select(features_col).rdd.mapPartitions(_part)
+        if rdd.isEmpty():
+            raise ValueError("cannot compute a likelihood bound on an empty dataset")
+        stats, tokens = rdd.treeReduce(
+            lambda a, b: (model.combine_stats(a[0], b[0]), a[1] + b[1]))
+    finally:
+        destroy_broadcast(bcast)
+    return float(model.compute_elbo(global_params, stats)), float(tokens)

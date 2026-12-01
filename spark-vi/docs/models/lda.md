@@ -36,12 +36,15 @@ be learned too. Design: the [LDA design note](../design/lda.md).
 - **Outputs:**
   - `describeTopics(n)`, `topicsMatrix()`;
   - `transform` (adds `topicDistribution`);
+  - `logLikelihood(df)` and `logPerplexity(df)`, as in MLlib: the variational lower
+    bound on the documents' log likelihood with the topics fixed, and its negative
+    per token. On held-out documents, a lower log perplexity means topics that
+    generalize better;
   - `trainedAlpha()`, `trainedTopicConcentration()`;
   - `result` (the `VIResult`, with the ELBO trace).
 
-  Unlike MLlib's model, `logLikelihood` and `logPerplexity` are not implemented. For a
-  held-out score, use coherence (`spark_vi.eval.topic.compute_npmi_coherence`), as in
-  the example below.
+  For how interpretable the topics are, use coherence
+  (`spark_vi.eval.topic.compute_npmi_coherence`), as in the example below.
 
 ## Example: 20 Newsgroups
 
