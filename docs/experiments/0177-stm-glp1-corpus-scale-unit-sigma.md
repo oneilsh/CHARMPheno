@@ -1,7 +1,7 @@
 ---
 id: 177
 slug: stm-glp1-corpus-scale-unit-sigma
-status: planned
+status: running
 model_class: stm
 cohort: population_glp1
 cohort_def: population_glp1
@@ -72,3 +72,25 @@ gated default and the failure is written into spark-vi's STM design note. If 1 h
 and 2 fails, the unit diagonal stays the gated default for that measured reason.
 
 ## Run log
+
+**2026-12-02 — 300 iterations done (both arms).** Final figures, 0177 against 0178 (the
+free diagonal); ELBO is the mean of the last 20 iterations:
+
+| | 0177 unit Σ | 0178 free Σ |
+|---|--:|--:|
+| ELBO | −9.47e6 | −9.16e6 (3.2% better) |
+| Σ_var max (iters 1/50/100/200/300) | 1 throughout | 1.1 / 4.7 / 6.8 / 10.5 / 14.6 |
+| Σ eigenvalues | [−1.81, 23.7] | [−1.74, 26.9] |
+| min / max Σλ_k | 4.45e3 / 1.72e6 | 2.93e3 / 2.30e6 |
+| blocks bg / glp1_ra / sglt2i | 1.18e7 / 3.93e5 / 1.61e5 | 1.18e7 / 3.21e5 (−18%) / 1.67e5 (+4%) |
+| doc concentration top_mass / eff_topics p50 | 0.227 / 12.6 | 0.349 / 5.8 |
+| s/iter (median) | 11.5 | 29.8 |
+
+Against the pre-registered read: criterion 2 holds (ELBO better, block masses within
+30%, no topic at the floor); criterion 1's bound holds (14.6 < 100) but its "not
+trending up" clause fails. Both arms' ELBO was still rising at 300 (0177 −9.64e6 ->
+−9.51e6, 0178 −9.41e6 -> −9.22e6 over the last 50 iterations), so neither fit had
+converged. Against 0164 (context, earlier CDR): foreground share of topic mass 4.5% vs
+2.8%, Σ eigenvalue max 23.7 vs 22.7, eff_topics p50 12.6 vs 24.7. Read of the trend and
+the extension to 600 iterations: [0178](0178-stm-glp1-corpus-scale-free-sigma.md).
+

@@ -1,7 +1,7 @@
 ---
 id: 178
 slug: stm-glp1-corpus-scale-free-sigma
-status: planned
+status: running
 model_class: stm
 cohort: population_glp1
 cohort_def: population_glp1
@@ -36,3 +36,39 @@ estimate_sigma_diagonal: true
 Design, criteria and the reference arm: [0177](0177-stm-glp1-corpus-scale-unit-sigma.md). This arm differs only in `estimate_sigma_diagonal: true`.
 
 ## Run log
+
+**2026-12-02 — 300 iterations: bounded, still rising; the trend read.** Figures in
+[0177](0177-stm-glp1-corpus-scale-unit-sigma.md)'s run log. Σ_var max rose smoothly
+to 14.6 (criterion 1's "not trending up" fails as written). Since Σ_t = (1 − ρ_t) Σ_{t−1}
++ ρ_t Σ̂_t and every iteration's Σ is saved, each iteration's M-step target Σ̂_t was
+recovered exactly (`analysis/cloud/stm_sigma_trajectory.py`, checked on a synthetic
+trajectory) to tell minibatch noise, slow convergence and a variance/β ratchet apart:
+
+- **Top-variance topics (all foreground) have reached their targets' level:** the six
+  largest have targets of 12-17, flat over the last 100 iterations within noise (5 of 6
+  slopes within 2 se; topic 83, glp1_ra, +4.5 per 100 at ~2.8 se), with Σ 6-17%
+  below them and closing (final Σ / target 0.83-0.94). Not a ratchet; Σ lags its target
+  as the step size (ρ ≈ 0.013) dictates.
+- **The background drifts slowly:** median Σ_ii 1.10 / 1.23 / 1.52 / 1.81 at iterations
+  50 / 100 / 200 / 300 (~+0.3 per 100), most background targets still rising; levels
+  small (p90 3.5, max 10.2 at 300).
+- **Minibatch noise** is ~4% of the target level (median sd / mean), with occasional
+  heavy spikes (a 25-iteration window of topic 95 at 23.5 ± 49).
+- **Sharper documents** (eff_topics 5.8 vs 12.6) are the free scale, not a defect: the
+  unit diagonal's per-document θ is known to be over-diffuse (spark-vi's STM design note).
+
+Reading: slow convergence of a fit that has not converged (both arms' ELBO still
+rising), not a runaway; the free Σ is a candidate for the gated default. Decided with the
+maintainer: extend both arms to 600 iterations (resume, `scripts/jobs/exp_0177_extend.sh`)
+before choosing.
+
+**Extension criteria (pre-registered 2026-12-02).** At 600 iterations, the free Σ becomes
+the gated default (spark-vi #7 follow-up; ADR 0034 superseded in part) if all hold:
+1. the top-6 variance topics' targets are flat over the last 100 iterations (|slope|
+   within 2 se for at least 5 of 6);
+2. the background's median Σ_ii grows by less than 0.1 per 100 iterations over 500-600;
+3. 0178's ELBO (mean of the last 20 iterations) stays ahead of 0177's.
+
+Otherwise the unit diagonal stays the gated default and the measured reason goes into
+spark-vi's STM design note. The 2.6× cost per iteration is recorded either way.
+
