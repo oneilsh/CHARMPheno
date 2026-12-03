@@ -23,7 +23,7 @@ Gated fits also default to the free covariance, starting at Σ = I. Exps
 K = 110, v9 CDR) met every pre-registered criterion at 600 iterations: the largest
 variances' recovered M-step targets flat (12-19), background median settled near 2.2,
 ELBO 5.3% better than the unit diagonal's and still improving. Upstream:
-oneilsh/spark-vi `claude/stm-gated-free-sigma`.
+oneilsh/spark-vi #20.
 
 ## Alternatives considered
 
@@ -40,3 +40,7 @@ oneilsh/spark-vi `claude/stm-gated-free-sigma`.
 - CHARMPheno adopts it with the next pull of spark-vi (the STM driver passes
   `estimateSigmaDiagonal` explicitly; its default moves to the package's then).
   Until then an experiment sets `estimate_sigma_diagonal: true`.
+- Open (spark-vi #19): the gated block-wise Σ, free or unit-diagonal, can be indefinite
+  (smallest eigenvalue ≈ −1.8 in both 0177 and 0178), and the per-document prior
+  repair floors at λ_max·1e-10. #20 fixes the one crash this caused (an exactly
+  singular Σ_AA); the conditioning question is not settled.
