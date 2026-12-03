@@ -486,3 +486,27 @@ def test_concentration_accessors_reflect_optimization_when_on(
     for v in (model.trainedAlpha(), model.trainedCorpusConcentration(),
               model.trainedTopicConcentration()):
         assert v >= 1e-3 and np.isfinite(v)
+
+
+def test_cavi_warmup_exit_param_reaches_the_model():
+    """caviWarmupExit (the reference implementation's stopping rule) defaults to
+    off and is passed to OnlineHDP at fit and when a fitted model is rebuilt for
+    scoring."""
+    from spark_vi.core.result import VIResult
+    from spark_vi.mllib.topic.hdp import (OnlineHDPEstimator, OnlineHDPModel,
+                                          _build_model_and_config)
+
+    assert OnlineHDPEstimator().getOrDefault("caviWarmupExit") is False
+    model, _ = _build_model_and_config(OnlineHDPEstimator(k=8, docTruncation=4),
+                                       vocab_size=9)
+    assert model.cavi_warmup_exit is False
+    model, _ = _build_model_and_config(
+        OnlineHDPEstimator(k=8, docTruncation=4, caviWarmupExit=True), vocab_size=9)
+    assert model.cavi_warmup_exit is True
+    fitted = OnlineHDPModel(VIResult(
+        global_params={"lambda": np.ones((8, 9)), "u": np.ones(7), "v": np.ones(7),
+                       "alpha": np.array(1.0), "gamma": np.array(1.0),
+                       "eta": np.array(0.01)},
+        elbo_trace=[], n_iterations=1, converged=False, metadata={"T": 8, "K": 4}))
+    fitted._set(caviWarmupExit=True)
+    assert fitted._scoring_model().cavi_warmup_exit is True

@@ -41,11 +41,24 @@ anchor-topic, mimno/anchor); $O(\log V)$ dimensions suffice, so 1000 leaves a ma
 at any practical $V$. In synthetic tests, a planted rare topic was recovered as well
 as by the dense path at $d \approx 1000$ with $V = 3{,}000$, and still at $d = 201$.
 
-**Anchor candidates.** The scalable path admits a term as an anchor if it appears in
-at least `min_doc_freq` documents (default 5). That excludes terms seen in one or two
-documents, whose nearly pure rows are spurious hull vertices, while keeping rare but
-specific terms eligible. The dense path keeps its older relative floor (a multiple of
-the mean nonzero marginal).
+**Anchor candidates.** A term seen in only a few documents has a row of $Q$ estimated
+from those few documents, nearly pure by chance, so the greedy search takes it for a
+hull vertex. Two floors are available (`spectralAnchorFloor` on the MLlib stage):
+
+- **marginal** (the dense path's default): a term may anchor if its marginal is at
+  least the mean nonzero marginal, i.e. it is at least as frequent as the average
+  term;
+- **docFreq** (the scalable path's default): a term may anchor if it appears in at
+  least `spectralMinDocFreq` documents (default 5). R's `stm` has no floor
+  (`spectral.R`: every term with co-occurrence mass is a candidate; its only
+  frequency rule is `maxV`, which keeps the 10,000 most frequent terms), which is
+  this rule at 1, and on a vocabulary already pruned to terms in 5 or more documents
+  the default.
+
+R does not need a floor in its own examples because their vocabularies are pruned
+before `stm` sees them (`prepDocuments`; poliblog5k keeps only terms in 51 or more
+documents). The marginal floor stays the dense default, with the evidence in the
+comparison with R below (#8).
 
 **Routing.** `spectralMethod="auto"` (the default) chooses at fit time: dense below
 $V = 10{,}000$ (`SPECTRAL_AUTO_VOCAB_THRESHOLD`), scalable at or above it, with a
@@ -74,30 +87,55 @@ boundary.
 - Fits with $V$ below the threshold run the exact path. Measured on a clinical corpus
   with a smaller vocabulary, the scalable path recovered the same 40 topics as the
   dense one, at NPMI $+0.166$ against $+0.173$. Under a free-variance $\Sigma$ one
-  dominant topic's variance escaped on the scalable path; under the unit-diagonal
-  $\Sigma$ that cannot happen.
+  dominant topic's variance escaped on the scalable path, with the Hessian repair
+  since replaced ([STM](stm.md)); under the unit-diagonal $\Sigma$ that cannot
+  happen. Not re-measured with the new repair.
 - Quality at very large $V$, where `"auto"` routes to the scalable path, has not been
   validated on real data; the threshold may move when it is.
 - **Against R's `stm`.** R's spectral init differs in three details: it admits any
   term as an anchor (no frequency floor); it solves each term's convex weights by
   exponentiated gradient on the simplex (`recoverL2`), not NNLS then renormalization;
-  and it Bayes-flips with token frequencies, not with $Q$'s row marginals. On
-  poliblog5k ($K = 20$) the two inits land at median matched-topic JSD 0.07 from each
-  other, and almost all of it is the dense path's mean-marginal floor: only 669 of the
-  2,632 terms clear it, and it excludes 15 of the 20 anchors R picks (each in 51 or
-  more documents). With the scalable path's document-frequency floor
-  (`spectral_init_beta(min_doc_freq=5)`, opt-in; the default is unchanged) the dense
-  search picks R's 20 anchors and the init is 0.003 from R's; the other two details
-  account for the rest. The difference is small at the start but decides which
-  optimum EM reaches: from R's anchors spark-vi's fit lands within JSD 0.02-0.03 of
-  R's fitted topics, from its own at 0.21-0.23
-  (`benchmarks/stm_r_comparison/results.md`). Neither floor is right everywhere: on
-  the test suite's planted corpora, whose noise words occur in many documents, the
-  document-frequency floor lets noise words anchor, and the init recovers 2 of 14
-  planted topics (`gated_ln_corpus`) and 0 of 8 (`synthetic_ehr_corpus`) against 14
-  and 7 with the marginal floor. So the dense default stays the marginal floor, and
-  `min_doc_freq` is there for corpora whose vocabulary was already pruned of noise
-  (as R's `prepDocuments` does before `stm` sees it).
+  and it Bayes-flips with token frequencies, not with $Q$'s row marginals. The floor
+  is the one that matters (`benchmarks/stm_r_comparison/results.md`, #8):
+  - *poliblog5k* (vocabulary pruned to terms in 51 or more documents): only 669 of
+    the 2,632 terms clear the marginal floor, which excludes 15 of R's 20 anchors.
+    With the document-frequency floor the dense search picks R's 20 anchors, the init
+    is 0.003 from R's, and the fit lands at matched JSD 0.020 from R's against 0.226
+    with the marginal floor. Quality is mixed: topic coherence (NPMI, top 10 words)
+    0.157 with the marginal floor against 0.141 (R's fit: 0.136); held-out
+    log-likelihood per token by document completion $-6.876$ against $-6.866$ (R's:
+    $-6.859$).
+  - *20 Newsgroups* (11,000 posts, 5,000 terms in 5 or more documents, the newsgroup
+    as a covariate): R's anchors are rare, non-topical terms ("mandatory", "winners",
+    "pmfq", "prevented"; 8 to 70 documents, median 30). The document-frequency floor
+    picks the same 20 and lands at JSD 0.165 from R's fit, the marginal floor at
+    0.279, but the marginal floor's topics are the better ones: NPMI 0.300 against
+    0.282 (R's: 0.287) and held-out log-likelihood on the test split $-7.253$
+    against $-7.291$ (R's: $-7.263$). Raising the document-frequency floor to 20 or
+    50 documents moves toward the marginal floor's anchors without reaching its
+    quality ($-7.288$, $-7.280$).
+  - *The tests' planted corpora:* `gated_ln_corpus` has 95 of its 200 terms used by
+    no topic (the planted rows' floor mass), each in about 4 of 2,000 documents. The
+    document-frequency floor anchors on them and the init recovers 2 of 14 planted
+    topics (R's rule: 0 of 14), against 14 with the marginal floor. Pruned to terms
+    in 20 or more documents, as R's users prune, every rule recovers all 14. On
+    `synthetic_ehr_corpus` with $K = 40$ for 8 planted topics the document-frequency
+    floor's anchors are planted signature terms (in 30 or more documents), not noise,
+    but it recovers 0 of 8 at the 0.5 threshold (6 at 0.4) against 7 with the
+    marginal floor: surplus anchors split topics; with $K = 12$ for 6 it recovers 6 of
+    6, against 5.
+
+  So the planted corpora are not unrealistic about the terms that break R's rule:
+  rare terms with noisy rows are what R picks on 20 Newsgroups too, only fewer of
+  them, and they are what a vocabulary pruned the way R's examples prune it does
+  not have. (They are unlike real text in that their noise terms carry no topic at
+  all, which makes them easier to tell apart afterwards, not harder to pick.) Their
+  signature terms are not rare (around 1,000 documents each in `gated_ln_corpus`).
+  The marginal floor stays the dense default: it gives up R's anchors on a pruned
+  vocabulary (poliblog5k: JSD 0.226 against 0.020 from R) for robustness to rare
+  terms, and its topics were as good or better on both real corpora by coherence
+  and on 20 Newsgroups by held-out likelihood. To reproduce R on a pruned vocabulary,
+  set `spectralAnchorFloor="docFreq"` (`spectralMinDocFreq=1` is R's rule). The test corpora are unchanged.
 - **The scale it enters at** matters more than these details: the β₀ returned here
   is a distribution, and `OnlineSTM` turns it into pseudo-counts (see the
   [STM](stm.md) stabilizers). At 100 per topic the first E-step reads a far sparser

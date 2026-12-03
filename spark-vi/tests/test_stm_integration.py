@@ -210,9 +210,11 @@ def test_reference_fit_pins_reference_end_to_end():
     for _ in range(30):
         gp = m.update_global(gp, m.local_update(docs, gp), learning_rate=1.0)
     out = m.infer_local(docs[0], gp)
-    assert out["eta"][0] == 0.0
+    ref = m._reference_index()                  # the last topic (R pins topic K)
+    assert ref == 4
+    assert out["eta"][ref] == 0.0
     assert abs(float(out["theta"].sum()) - 1.0) < 1e-12
-    assert np.allclose(gp["Gamma"][:, 0], 0.0)
+    assert np.allclose(gp["Gamma"][:, ref], 0.0)
 
     # Gated.
     docs_g, _, part = synthetic_gated_corpus(groups=("maj", "rare"),
@@ -225,5 +227,7 @@ def test_reference_fit_pins_reference_end_to_end():
     for _ in range(30):
         gpg = mg.update_global(gpg, mg.local_update(docs_g, gpg), learning_rate=0.5)
     og = mg.infer_local(docs_g[0], gpg)
-    assert og["eta"][0] == 0.0
-    assert np.allclose(gpg["Gamma"][:, 0], 0.0)
+    ref = mg._reference_index()                 # the last background topic
+    assert ref == part.background_indices()[-1]
+    assert og["eta"][ref] == 0.0
+    assert np.allclose(gpg["Gamma"][:, ref], 0.0)

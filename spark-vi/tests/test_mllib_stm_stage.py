@@ -27,7 +27,7 @@ def _oracle_theta(model, docs):
     K = lam.shape[0]
     eb = np.exp(digamma(lam) - digamma(lam.sum(axis=1, keepdims=True)))
     part = model.topicBlockPartition() or TopicBlockPartition("", background_k=K, foreground=())
-    ref = 0 if model.result.metadata["stm_hardening"]["reference_topic"] else None
+    ref = model.result.metadata["stm_hardening"]["reference_index"]
     out = []
     for idx, cnt, x, groups in docs:
         allowed = part.allowed_indices(groups)

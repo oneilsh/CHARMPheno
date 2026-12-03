@@ -397,7 +397,7 @@ def recover_beta_projected(QR: np.ndarray, p_w: np.ndarray, anchors,
 
 def scalable_spectral_init_beta(
     rdd, partition, V: int, *, d: int | None = None,
-    seed: int = 0, min_doc_freq: int = 5,
+    seed: int = 0, min_doc_freq: int = 5, marginal_floor: str = "none",
 ) -> np.ndarray:
     """Block-aware K×V β seed in ``partition`` slot order — scalable analog.
 
@@ -421,6 +421,11 @@ def scalable_spectral_init_beta(
     Non-gated partitions (background_k = K, no foreground groups) execute step 1
     only — the dense degenerate case, one code path, no special case.
 
+    ``marginal_floor`` is passed to every ``find_anchors_projected`` call: "all"
+    adds the dense path's mean-marginal candidate floor to the document-frequency
+    one (the MLlib stage's ``spectralAnchorFloor="marginal"``); "none" (default)
+    keeps the document-frequency floor alone.
+
     ``d`` defaults to ``default_projection_dim(partition.K, V)`` = a fixed ~1000
     (Mimno/Arora convention: min(V, max(K, 1000))). Pass an explicit ``d`` to
     override. Short-fill guards match the dense path: if anchor-finding falls
@@ -438,7 +443,7 @@ def scalable_spectral_init_beta(
     # Step 1: background block on the pooled sketch.
     bg_anchors = find_anchors_projected(
         res.pooled_QR, res.p_w, res.df_w, partition.background_k,
-        min_doc_freq=min_doc_freq,
+        min_doc_freq=min_doc_freq, marginal_floor=marginal_floor,
     )
     bg_beta = recover_beta_projected(res.pooled_QR, res.p_w, bg_anchors)
     bg_idx = partition.background_indices()
@@ -452,6 +457,7 @@ def scalable_spectral_init_beta(
         fg_anchors = find_anchors_projected(
             res.group_QR[g], res.group_p_w[g], res.group_df_w[g], len(fg_idx),
             seed_rows=bg_anchors, min_doc_freq=min_doc_freq,
+            marginal_floor=marginal_floor,
         )
         if not fg_anchors:
             continue

@@ -210,7 +210,7 @@ class DocGain:
 def doc_predictive_gain(
     doc, global_params, partition, *, c, reference=None,
     holdout_frac=0.3, seed, marginal=None, smoothing_lambda=1.0,
-    lbfgs_max_iter=50, lbfgs_tol=1e-4,
+    lbfgs_max_iter=500, lbfgs_tol=1e-4,
     fast=False, high_mass_bound=0.2, max_fast_steps=3,
 ) -> DocGain | None:
     """Leave-one-topic-out held-out predictive gain for ONE document.
@@ -386,7 +386,7 @@ def doc_predictive_gain(
 def null_delta(
     doc, global_params, partition, *, c, reference=None,
     holdout_frac=0.3, seed, n_perm=4, rng_seed=0, marginal=None, smoothing_lambda=1.0,
-    lbfgs_max_iter=50, lbfgs_tol=1e-4,
+    lbfgs_max_iter=500, lbfgs_tol=1e-4,
 ) -> np.ndarray | None:
     """Permuted-topic NULL BAND for ONE document: what Delta does a topic
     that explains NOTHING produce?

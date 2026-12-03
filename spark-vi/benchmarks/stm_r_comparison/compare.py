@@ -91,13 +91,15 @@ def load_fit(path: Path, P: int) -> dict:
 
 
 def spectral_scale(arg: str | None, corpus, K: int) -> float | None:
-    """The spectralScale Param: None (unset: the legacy 100 pseudo-counts per topic),
-    'corpus' (the corpus's tokens / K, OnlineSTM's scale when it knows the corpus
-    size), or a number."""
+    """The spectralScale Param: None (unset: the stage passes the corpus size, so
+    tokens / K), 'corpus' (the same, set explicitly), 'legacy' (100, approximately
+    the start before 0.2.0), or a number."""
     if arg is None:
         return None
     if arg == "corpus":
         return float(sum(n.sum() for _, n in corpus.docs)) / K
+    if arg == "legacy":
+        return 100.0
     return float(arg)
 
 
@@ -113,13 +115,29 @@ def fit_spark_vi(corpus, X, names, K, args, save_to: Path) -> dict:
     spark.sparkContext.setLogLevel("ERROR")
     df = to_dataframe(spark, corpus, X).cache()
     df.count()
+    # Only the options given are set, so every other Param is the stage's default.
+    opts = {}
+    if args.estimate_global_scale:
+        opts["estimateGlobalScale"] = True
+    if args.sigma_pin is not None:
+        opts["sigmaDiagonalPin"] = args.sigma_pin
+    if args.estimate_sigma_diagonal:
+        opts["estimateSigmaDiagonal"] = True
+    if args.unit_diagonal:
+        opts["estimateSigmaDiagonal"] = False
+    if args.sigma_init is not None:
+        opts["sigmaInit"] = args.sigma_init
+    if args.gamma_prior is not None:
+        opts["gammaPrior"] = args.gamma_prior
+    if args.reference_index is not None:
+        opts["referenceTopicIndex"] = args.reference_index
+    scale = spectral_scale(args.spectral_scale, corpus, K)
+    if scale is not None:
+        opts["spectralScale"] = scale
     stm = OnlineSTMEstimator(
         k=K, maxIter=args.iters, seed=args.seed, covariatesCol="covariates",
         covariateNames=names, subsamplingRate=args.subsample,
-        learningOffset=16.0, learningDecay=0.7, spectralInit=True,
-        estimateGlobalScale=args.estimate_global_scale, sigmaDiagonalPin=args.sigma_pin,
-        estimateSigmaDiagonal=args.estimate_sigma_diagonal,
-        spectralScale=spectral_scale(args.spectral_scale, corpus, K))
+        learningOffset=16.0, learningDecay=0.7, spectralInit=True, **opts)
     t0 = time.time()
     model = stm.fit(df)
     wall = time.time() - t0
@@ -131,10 +149,8 @@ def fit_spark_vi(corpus, X, names, K, args, save_to: Path) -> dict:
     info = {"label": args.label, "iterations": args.iters,
             "subsampling_rate": args.subsample, "learning_offset": 16.0,
             "learning_decay": 0.7, "seed": args.seed, "wall_seconds": wall,
-            "estimate_global_scale": args.estimate_global_scale,
-            "sigma_diagonal_pin": args.sigma_pin,
-            "estimate_sigma_diagonal": args.estimate_sigma_diagonal,
-            "spectral_scale": spectral_scale(args.spectral_scale, corpus, K),
+            "stage_options": opts,
+            "stm_hardening": model.result.metadata.get("stm_hardening"),
             "sigma_diag_median": float(np.median(np.diag(gp["Sigma"]))),
             "spark_vi": spark_vi.__version__, "pyspark": pyspark.__version__,
             "python": platform.python_version(), "local_cores":
@@ -160,14 +176,25 @@ def main(argv=None):
     ap.add_argument("--estimate-global-scale", action="store_true",
                     help="estimate one global scale c of Sigma = c R instead of "
                          "pinning the diagonal at 1 (R's stm estimates Sigma freely)")
-    ap.add_argument("--sigma-pin", type=float, default=1.0,
+    ap.add_argument("--sigma-pin", type=float, default=None,
                     help="the constant Sigma's diagonal is pinned to (sigmaDiagonalPin)")
     ap.add_argument("--estimate-sigma-diagonal", action="store_true",
-                    help="estimate Sigma as a full covariance (estimateSigmaDiagonal), "
-                         "as R's stm does, instead of a unit-diagonal correlation")
+                    help="set estimateSigmaDiagonal=True explicitly: Sigma a free "
+                         "covariance, as R's stm (the stage's default since 0.2.0)")
+    ap.add_argument("--unit-diagonal", action="store_true",
+                    help="estimateSigmaDiagonal=False: Sigma a unit-diagonal "
+                         "correlation (the default before 0.2.0)")
+    ap.add_argument("--sigma-init", type=float, default=None,
+                    help="sigmaInit: Sigma's start (unset: 20 I under the free "
+                         "covariance, as R)")
+    ap.add_argument("--gamma-prior", default=None, choices=["pooled", "ridge"],
+                    help="gammaPrior (unset: 'pooled', R's)")
+    ap.add_argument("--reference-index", type=int, default=None,
+                    help="referenceTopicIndex (unset: the last topic, as R)")
     ap.add_argument("--spectral-scale", default=None,
-                    help="spectralScale: 'corpus' (tokens / K) or a number; default "
-                         "unset (the legacy 100 pseudo-counts per topic)")
+                    help="spectralScale: 'corpus' (tokens / K), 'legacy' (100, the "
+                         "scale before 0.2.0) or a number; default unset (the stage "
+                         "uses the corpus's tokens / K)")
     args = ap.parse_args(argv)
     from scipy.optimize import linear_sum_assignment
 

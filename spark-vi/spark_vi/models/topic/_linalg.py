@@ -9,15 +9,20 @@ from __future__ import annotations
 import numpy as np
 
 def safe_inverse(M: np.ndarray, cond_cap: float = 1e-10) -> np.ndarray:
-    """Inverse of a matrix meant to be SPD; eigenvalue-floor repair if not PD."""
+    """Inverse of a matrix meant to be SPD; eigenvalue-floor repair if not PD.
+
+    The repair also covers a matrix that is singular to working precision but passes
+    Cholesky on rounding: a gated Σ whose clipped correlation is exactly ±1 gives
+    Σ_AA = [[a, √(ab)], [√(ab), b]], which Cholesky can accept and LU then rejects.
+    """
     try:
         np.linalg.cholesky(M)
+        return np.linalg.inv(M)
     except np.linalg.LinAlgError:
         w, V = np.linalg.eigh(0.5 * (M + M.T))
         floor = max(w.max() * cond_cap, 1e-12)
         w = np.maximum(w, floor)
         return (V * (1.0 / w)) @ V.T
-    return np.linalg.inv(M)
 
 def nearest_spd(M: np.ndarray, floor: float = 1e-8) -> np.ndarray:
     """Symmetrize and floor eigenvalues at `floor`. Identity (within fp) on SPD

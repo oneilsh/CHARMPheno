@@ -12,8 +12,11 @@ the corpus and the truth to OUT. `fit` fits spark-vi full batch (`LocalRunner`, 
 JSD (base 2), and the OLS effect of the binary covariate b on each topic's document
 proportions (correlation and slope against the reference's). Variants: `legacy`
 (lambda = 100 beta0) or `corpus` (lambda = eta + tokens / K beta0), with `+cov` for a
-free covariance Sigma (estimate_sigma_diagonal), `+pin<c>` for Sigma's diagonal pinned
-at c, `+legacyrepair` for the Hessian repair before 2026-12-01.
+free covariance Sigma (estimate_sigma_diagonal; OnlineSTM's default since 0.2.0, so
+`+cov` only makes it explicit), `+unit` for the unit-diagonal correlation (the default
+before), `+pin<c>` for Sigma's diagonal pinned at c, `+legacyrepair` for the Hessian
+repair before 2026-12-01, `+siginit<c>` for Sigma starting at c I, `+ridge` for the
+least-squares Gamma M-step, `+ref_first` for topic 0 as the reference.
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from compare import entropy_bits, jsd_matrix, ols_coef      # noqa: E402
-from differences import infer_theta                        # noqa: E402
+from differences import _sigma_median, infer_theta         # noqa: E402
 
 import spark_vi.models.topic.stm as stm_mod                # noqa: E402
 from spark_vi.core import LocalRunner, VIConfig            # noqa: E402
@@ -116,9 +119,17 @@ def fit(out: Path, K: int, variants: list[str]) -> None:
             stm_mod._spd_inverse = lambda H, prior_precision=None: _SPD(H)
         if "cov" in parts:
             kw["estimate_sigma_diagonal"] = True
+        if "unit" in parts:
+            kw["estimate_sigma_diagonal"] = False
         for p in parts:
             if p.startswith("pin"):
                 kw["sigma_diagonal_pin"] = float(p[3:])
+            if p.startswith("siginit"):
+                kw["sigma_init"] = float(p[7:])
+        if "ridge" in parts:
+            kw["gamma_prior"] = "ridge"
+        if "ref_first" in parts:
+            kw["reference_index"] = 0
         ds = {"spectral_beta": beta0}
         if parts[0] == "corpus":
             ds["n_tokens"] = tokens
@@ -131,7 +142,7 @@ def fit(out: Path, K: int, variants: list[str]) -> None:
         beta = gp["lambda"] / gp["lambda"].sum(axis=1, keepdims=True)
         theta = infer_theta(model, gp, docs)
         print(f"| {var} | {cols(beta, theta)} | "
-              f"{np.median(np.diag(gp['Sigma'])[1:]):.2f} | {wall:.0f} |", flush=True)
+              f"{_sigma_median(model, gp):.2f} | {wall:.0f} |", flush=True)
 
 
 if __name__ == "__main__":

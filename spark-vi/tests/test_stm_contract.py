@@ -29,7 +29,8 @@ def test_canonical_collapse_update_global_matches_original_formulas():
     V, P, K = 6, 2, 4
     docs = _docs(rng, 8, V, P, lambda i: frozenset())
     # reference_topic=False: pins the non-reference closed forms (reference path covered in test_stm_reference.py)
-    model = OnlineSTM(K=K, vocab_size=V, P=P, random_seed=1, topic_blocks=None, reference_topic=False)
+    model = OnlineSTM(K=K, vocab_size=V, P=P, random_seed=1, topic_blocks=None, reference_topic=False,
+                      gamma_prior="ridge")
     gp0 = model.initialize_global(None)
     stats = model.local_update(list(docs), gp0)
     out = model.update_global(gp0, stats, 0.5)
@@ -37,15 +38,11 @@ def test_canonical_collapse_update_global_matches_original_formulas():
     ridge = model.sigma_ridge * np.eye(P)
     Gamma_target = np.linalg.solve(stats["XtX"] + ridge, stats["XtMu"])
     exp_Gamma = 0.5 * gp0["Gamma"] + 0.5 * Gamma_target
-    # Block-wise unit-diagonal Σ M-step (no completion): per-pair MLE = scatter /
-    # support, standardized to a correlation, ρ-blended, diagonal pinned to 1.
-    # No-gating path: every pair is supported, so there is nothing to lazy-keep.
+    # Σ M-step, the default free covariance (R's opt.sigma): scatter / n_docs,
+    # ρ-blended. No-gating path: every pair is supported, so there is nothing to
+    # lazy-keep and the target is the sample covariance itself.
     mle = stats["residual_outer_stat"] / stats["n_pairs_stat"]
-    std = np.sqrt(np.diag(mle))
-    R = mle / np.outer(std, std)
-    blended = 0.5 * gp0["Sigma"] + 0.5 * R
-    exp_Sigma = blended.copy()
-    np.fill_diagonal(exp_Sigma, 1.0)
+    exp_Sigma = 0.5 * gp0["Sigma"] + 0.5 * mle
     target_lam = float(gp0["eta"]) + stats["lambda_stats"]
     exp_lam = 0.5 * gp0["lambda"] + 0.5 * target_lam
     # The None-path support must be uniformly n_docs (every topic pair allowed).
@@ -90,35 +87,55 @@ def test_block_aware_sigma_divisor_uses_per_topic_counts():
     np.testing.assert_array_equal(stats["n_docs_per_topic"], [10.0, 10.0, 4.0])
 
 
-def test_absent_group_block_left_unchanged_lazy_update():
-    # Lazy block update: a minibatch with NO documents for group 'rare' carries no
-    # information about that block, so its Gamma columns and Sigma entry must be
-    # left exactly as-is rather than decaying toward (Gamma=0, Sigma=floor) via
-    # a rho-blend toward a target built from zero documents.
+def _absent_rare_setup(**kw):
     rng = np.random.default_rng(11)
     V, P = 6, 2
     part = TopicBlockPartition("g", background_k=2, foreground=(("rare", 1),))
     K = part.K  # 3; foreground topic index 2
     docs = _docs(rng, 8, V, P, lambda i: frozenset())  # all majority; 'rare' absent
-    model = OnlineSTM(K=K, vocab_size=V, P=P, random_seed=1, topic_blocks=part)
+    model = OnlineSTM(K=K, vocab_size=V, P=P, random_seed=1, topic_blocks=part, **kw)
     gp = model.initialize_global(None)
     # Seed distinctive, non-default values on the rare block so any decay shows.
     gp["Gamma"][:, 2] = np.array([0.7, -0.4])
-    gp["Sigma"][2, 0] = gp["Sigma"][0, 2] = 0.4  # cross-entry: lazy-keep target
+    gp["Sigma"][2, 0] = gp["Sigma"][0, 2] = 0.4  # cross-entry
     stats = model.local_update(docs, gp)
     assert stats["n_docs_per_topic"][2] == 0.0  # precondition: 'rare' absent
-    out = model.update_global(gp, stats, 0.5)
-    # Rare block untouched (the fix): its cross-entries keep their current value
-    # (no support -> lazy no-op), rather than decaying toward the ρ-blend target.
+    return model, gp, model.update_global(gp, stats, 0.5)
+
+
+def test_absent_group_block_left_unchanged_lazy_update():
+    # Lazy block update: a minibatch with NO documents for group 'rare' carries no
+    # information about that block, so its Gamma columns must be left exactly as-is
+    # rather than decaying toward Gamma=0 via a rho-blend toward a target built from
+    # zero documents. Its Sigma block (the factored M-step, the gated default) keeps
+    # its conditional on the background, the regression W and the residual
+    # variance Psi, recomposed with the updated background block: the rho-blend of
+    # two matrices that share W and Psi shares them too.
+    model, gp, out = _absent_rare_setup()
     np.testing.assert_array_equal(out["Gamma"][:, 2], np.array([0.7, -0.4]))
-    # Block-wise unit-diagonal parameterization (Task 1): the rare topic's own
-    # variance is no longer a free lazy-keep target -- the diagonal is pinned to
-    # 1.0 exactly on EVERY M-step, supported or not. The lazy-keep invariant now
-    # shows up on the rare topic's cross-entries, which stay bit-identical.
+    b = model._free_background()                       # [0]; topic 1 is the reference
+
+    def cond(S):
+        W = np.linalg.solve(S[np.ix_(b, b)], S[np.ix_(b, [2])]).T
+        return W, S[2, 2] - (W @ S[np.ix_(b, [2])]).item()
+    (W0, psi0), (W1, psi1) = cond(gp["Sigma"]), cond(out["Sigma"])
+    np.testing.assert_allclose(W1, W0, rtol=1e-12)
+    np.testing.assert_allclose(psi1, psi0, rtol=1e-12)
+    assert not np.isclose(out["Sigma"][0, 0], gp["Sigma"][0, 0])   # background moved
+    # Background block DID update (sanity: lazy logic didn't freeze all).
+    assert not np.allclose(out["Gamma"][:, :2], gp["Gamma"][:, :2])
+
+
+def test_absent_group_block_left_unchanged_lazy_update_pairwise():
+    # The per-pair gated M-step (gated_sigma="pairwise") lazy-keeps an absent
+    # group's Sigma entries bit-identical; under the unit diagonal its own variance
+    # is pinned to 1.0 on every M-step, supported or not.
+    _, gp, out = _absent_rare_setup(gated_sigma="pairwise",
+                                    estimate_sigma_diagonal=False)
+    np.testing.assert_array_equal(out["Gamma"][:, 2], np.array([0.7, -0.4]))
     assert out["Sigma"][2, 2] == 1.0
     assert out["Sigma"][2, 0] == 0.4
     assert out["Sigma"][0, 2] == 0.4
-    # Background block DID update (sanity: lazy logic didn't freeze all).
     assert not np.allclose(out["Gamma"][:, :2], gp["Gamma"][:, :2])
 
 
@@ -131,7 +148,10 @@ def test_present_group_block_updates_via_block_formula():
     K = part.K  # 3; foreground topic index 2
     docs = (_docs(rng, 6, V, P, lambda i: frozenset())
             + _docs(rng, 4, V, P, lambda i: frozenset({"rare"})))
-    model = OnlineSTM(K=K, vocab_size=V, P=P, random_seed=1, topic_blocks=part)
+    # The unit-diagonal correlation (the gated stabilizer) is the Σ model pinned here.
+    model = OnlineSTM(K=K, vocab_size=V, P=P, random_seed=1, topic_blocks=part,
+                      estimate_sigma_diagonal=False, gamma_prior="ridge",
+                      gated_sigma="pairwise")
     gp = model.initialize_global(None)
     stats = model.local_update(docs, gp)
     assert stats["n_docs_per_topic"][2] == 4.0  # precondition: 'rare' present
@@ -155,6 +175,34 @@ def test_present_group_block_updates_via_block_formula():
     np.fill_diagonal(exp_Sigma, 1.0)
     np.testing.assert_allclose(out["Sigma"], exp_Sigma, atol=1e-12)
     assert stats["n_pairs_stat"][2, 2] == 4.0  # 'rare' pair support is the group docs
+
+
+def test_present_group_sigma_is_the_factored_mle():
+    # The gated default Σ M-step, worked by hand for one background topic (b = 0;
+    # topic 1 is the reference) and one foreground topic (f = 2) seen by the 4 'rare'
+    # documents of 10: Σ_bb = S_bb / 10, the regression of f on b within the group
+    # W = S_fb / S^rare_bb, its residual Ψ = (S_ff - W S_fb) / 4, and then
+    # Σ_fb = W Σ_bb, Σ_ff = Ψ + W² Σ_bb; ρ-blended with the current Σ.
+    rng = np.random.default_rng(13)
+    V, P = 6, 2
+    part = TopicBlockPartition("g", background_k=2, foreground=(("rare", 1),))
+    docs = (_docs(rng, 6, V, P, lambda i: frozenset())
+            + _docs(rng, 4, V, P, lambda i: frozenset({"rare"})))
+    model = OnlineSTM(K=part.K, vocab_size=V, P=P, random_seed=1, topic_blocks=part)
+    gp = model.initialize_global(None)
+    stats = model.local_update(docs, gp)
+    out = model.update_global(gp, stats, 0.5)
+    S = stats["residual_outer_stat"]
+    rare_bb = model.local_update(docs[6:], gp)["residual_outer_stat"][0, 0]
+    np.testing.assert_allclose(stats["bg_scatter_groups_stat"][0, 0, 0], rare_bb)
+    s_bb = S[0, 0] / 10.0
+    W = S[2, 0] / rare_bb
+    psi = (S[2, 2] - W * S[2, 0]) / 4.0
+    target = np.array([[s_bb, W * s_bb], [W * s_bb, psi + W * W * s_bb]])
+    idx = np.ix_([0, 2], [0, 2])
+    # rtol: the M-step's guard ridge on S^rare_bb is 1e-8 of its variance.
+    np.testing.assert_allclose(out["Sigma"][idx], 0.5 * gp["Sigma"][idx] + 0.5 * target,
+                               rtol=1e-6)
 
 
 def test_topic_blocks_k_mismatch_raises():
@@ -196,8 +244,9 @@ class TestInitializeGlobal:
         assert gp["eta"].shape == ()
         assert gp["Gamma"].shape == (2, 4)
         assert gp["Sigma"].shape == (4, 4)
-        # Sigma starts at sigma_init * I (full (K,K) covariance).
-        np.testing.assert_allclose(gp["Sigma"], np.eye(4) * 1.0)
+        # Sigma starts at sigma_init * I (full (K,K) covariance): R's 20 I under
+        # the default free covariance.
+        np.testing.assert_allclose(gp["Sigma"], np.eye(4) * 20.0)
         # Gamma starts at zeros (covariates have no effect at init).
         np.testing.assert_allclose(gp["Gamma"], np.zeros((2, 4)))
 
@@ -211,7 +260,8 @@ class TestGetMetadata:
     def test_returns_K_V_P(self):
         m = OnlineSTM(K=5, vocab_size=100, P=3)
         md = m.get_metadata()
-        assert md == {"K": 5, "V": 100, "P": 3, "min_pair_support": 1}
+        assert md == {"K": 5, "V": 100, "P": 3, "min_pair_support": 1,
+                      "reference_index": 4}
 
     def test_returns_configured_min_pair_support(self):
         m = OnlineSTM(K=5, vocab_size=100, P=3, min_pair_support=10)
@@ -285,6 +335,7 @@ class TestUpdateGlobal:
             "XtX": np.eye(2) * 100.0,
             "XtX_groups": np.zeros((0, 2, 2)),          # no foreground groups
             "XtMu": np.array([[1.0, -1.0, 0.5], [0.5, 0.0, -0.5]]),
+            "MuSq": np.array([4.0, 3.0, 2.0]),
             # Full-cov residual scatter (K,K, SPD-ish) + per-pair support.
             "residual_outer_stat": np.array([[5.0, 1.0, 0.5],
                                              [1.0, 3.0, 0.2],
@@ -315,6 +366,7 @@ class TestUpdateGlobal:
 
     def test_gamma_solves_ridge_regression(self):
         m, gp, target = self._make_state_with_stats()
+        m.gamma_prior = "ridge"
         gp_new = m.update_global(gp, target, learning_rate=1.0)
         # Γ̂ = (XᵀX + ridge·I)⁻¹ Xᵀμ.
         ridge = m.sigma_ridge
@@ -323,8 +375,28 @@ class TestUpdateGlobal:
         )
         np.testing.assert_allclose(gp_new["Gamma"], expected_Gamma)
 
-    def test_sigma_sample_covariance(self):
+    def test_gamma_default_is_r_pooled_regression(self):
+        from spark_vi.models.topic.stm import _pooled_gamma
         m, gp, target = self._make_state_with_stats()
+        assert m.gamma_prior == "pooled"
+        gp_new = m.update_global(gp, target, learning_rate=1.0)
+        free = [k for k in range(3) if k != m._reference_index()]
+        expected = _pooled_gamma(target["XtX"], target["XtMu"][:, free],
+                                 target["MuSq"][free],
+                                 target["n_docs_per_topic"][free])
+        np.testing.assert_allclose(gp_new["Gamma"][:, free], expected)
+
+    def test_sigma_sample_covariance(self):
+        # The default Σ model, a free covariance as R's opt.sigma: the per-pair
+        # MLE scatter / support itself (every pair supported here).
+        m, gp, target = self._make_state_with_stats()
+        gp_new = m.update_global(gp, target, learning_rate=1.0)
+        mle = target["residual_outer_stat"] / target["n_pairs_stat"]
+        np.testing.assert_allclose(gp_new["Sigma"], mle)
+
+    def test_sigma_unit_diagonal_correlation(self):
+        m, gp, target = self._make_state_with_stats()
+        m.estimate_sigma_diagonal = False
         gp_new = m.update_global(gp, target, learning_rate=1.0)
         # Block-wise unit-diagonal M-step (no completion): per-pair MLE =
         # scatter / support, standardized to a correlation (every pair supported
@@ -341,11 +413,15 @@ class TestUpdateGlobal:
         unit-diagonal M-step (Task 1, no completion), zero observed scatter
         standardizes to a zero correlation (guarded divide-by-zero) and the
         diagonal is pinned to 1 exactly, so this degenerate case reduces to the
-        identity matrix -- trivially SPD without any completion/floor machinery."""
-        m, gp, target = self._make_state_with_stats()
-        target["residual_outer_stat"] = np.zeros((3, 3))
-        gp_new = m.update_global(gp, target, learning_rate=1.0)
-        assert np.all(np.linalg.eigvalsh(gp_new["Sigma"]) > 0)
+        identity matrix -- trivially SPD without any completion/floor machinery.
+        Under the default free covariance a topic whose scatter carries no variance
+        is lazy-kept at its current Σ, so the degenerate case keeps Σ = I."""
+        for free in (True, False):
+            m, gp, target = self._make_state_with_stats()
+            m.estimate_sigma_diagonal = free
+            target["residual_outer_stat"] = np.zeros((3, 3))
+            gp_new = m.update_global(gp, target, learning_rate=1.0)
+            assert np.all(np.linalg.eigvalsh(gp_new["Sigma"]) > 0)
 
 
 class TestComputeELBO:
@@ -454,3 +530,17 @@ class TestIterationDiagnostics:
         d = m.iteration_diagnostics(gp)
         assert "sigma_cond" not in d and "max_abs_offdiag_corr" not in d
         assert "sigma_eig_min" in d and "sigma_eig_max" in d  # kept
+
+
+def test_pooled_gamma_matches_r_vb_variational_reg():
+    """_pooled_gamma reproduces R stm 1.3.10's vb.variational.reg (STMmu.R) from
+    the sufficient statistics alone. Reference values: stm:::vb.variational.reg(Y,
+    X) on this design, run in R 4.3.3."""
+    from spark_vi.models.topic.stm import _pooled_gamma
+    rng = np.random.default_rng(7)
+    N = 60
+    X = np.column_stack([np.ones(N), rng.normal(size=(N, 3))])
+    Y = X @ np.array([0.5, 1.0, 0.0, -0.3]) + rng.normal(size=N)
+    w = _pooled_gamma(X.T @ X, (X.T @ Y)[:, None], np.array([Y @ Y]), np.array([N]))
+    np.testing.assert_allclose(
+        w[:, 0], [0.5734522568, 1.3782219746, 0.0233340165, -0.2827025517], atol=1e-9)

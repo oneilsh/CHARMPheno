@@ -24,8 +24,9 @@ The inference differs, and so will the fits. R's `stm` runs batch variational EM
 convergence, with a Laplace approximation per document, a freely estimated topic
 covariance Σ, and a hierarchical prior on the prevalence coefficients.
 spark-vi runs stochastic variational inference for the topics, a Laplace E-step per
-document, and a stochastic-EM M-step for Γ and Σ, with Σ
-pinned to unit diagonal by default (a stabilizer; see the STM design note). Neither
+document, and a stochastic-EM M-step for Γ and Σ, with Σ a free covariance as in R
+(since #7; before, it was pinned to unit diagonal, a stabilizer the STM design note
+describes and gated fits still use). Neither
 fit is "the truth": topic models have many good local optima, so the comparison also
 measures how far apart two R fits (spectral vs LDA initialization) and two spark-vi
 fits (two seeds) land.
@@ -67,7 +68,8 @@ example's SVI settings, a second seed, full batch, an estimated scale of Σ, and
 diagonal pinned at R's median), runs the comparisons and the initial-scale
 diagnostic (`init_scale_check.py`): the first run. Then the second: the fits with the
 fixes (`--spectral-scale corpus`, `--estimate-sigma-diagonal`), the one-at-a-time
-differences (`differences.py`), and the planted corpora (`synthetic.py`). Outputs go to the examples' cache directory
+differences (`differences.py`), and the planted corpora (`synthetic.py`). Then #7's: the stage's new default
+(the free covariance) against `--unit-diagonal`, and the planted corpora again. Outputs go to the examples' cache directory
 (`$SPARK_VI_DATA`, else `~/.cache/spark-vi`) under `stm_r_comparison/`, never into the
 repository; `summary.md` there collects everything printed. The single steps:
 
@@ -92,5 +94,11 @@ python benchmarks/stm_r_comparison/compare.py OUT/r_spectral --candidate OUT/r_l
   spectral initialization), compared with the R fit.
 - `synthetic.py`, `fit_r_synthetic.R`: corpora drawn from the STM itself, fitted by R
   and by spark-vi variants, scored against the truth and against R.
+- `anchors.py`: the spectral init's anchor-candidate rules on the planted corpora of
+  spark-vi's tests.
+- `corpora.py`, `fit_r_corpus.R`: R and spark-vi on poliblog5k and 20 Newsgroups
+  under each anchor rule, with agreement, NPMI coherence and held-out likelihood.
+- `estep_check.py`: how often the per-document optimizer's iteration cap and
+  tolerance bind at a fitted model.
 - `run.sh`: every run behind `results.md`.
 - `results.md`: the numbers, with versions and hardware.

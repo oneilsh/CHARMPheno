@@ -1,3 +1,4 @@
+import pytest
 import numpy as np
 from spark_vi.models.topic._linalg import safe_inverse, nearest_spd, topic_correlation
 
@@ -30,3 +31,20 @@ def test_topic_correlation_unit_diagonal_and_values():
     R = topic_correlation(Sigma)
     assert np.allclose(np.diag(R), 1.0)
     assert np.isclose(R[0, 1], 2.0 / np.sqrt(4.0 * 9.0))
+
+
+def test_safe_inverse_repairs_a_singular_matrix_that_passes_cholesky():
+    # A gated covariance whose clipped correlation is exactly 1: rank-deficient, yet
+    # Cholesky accepts it on rounding and LU rejects it. Seen in a gated STM fit with a
+    # free covariance; the eigenvalue-floor repair must take it, not inv.
+    # Built as the M-step builds it: R_ij * std_i * std_j with R_ij clipped to 1.
+    a, b = 17.2193833934576, 1.154918718456555
+    c = np.sqrt(a) * np.sqrt(b)
+    M = np.array([[a, 0.0, c], [0.0, 1.0, 0.0], [c, 0.0, b]])
+    np.linalg.cholesky(M)                                # passes on rounding
+    with pytest.raises(np.linalg.LinAlgError):
+        np.linalg.inv(M)                                 # the old path raised here
+    P = safe_inverse(M)
+    assert np.all(np.isfinite(P))
+    np.testing.assert_allclose(P, P.T)
+    assert np.linalg.eigvalsh(P).min() > 0

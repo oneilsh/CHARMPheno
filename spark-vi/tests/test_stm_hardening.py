@@ -24,7 +24,8 @@ def test_gated_corpus_shapes_and_groups():
 
 @pytest.mark.slow
 def test_unit_diagonal_bounds_sigma_regardless_of_init():
-    """Unit-diagonal M-step structurally removes the sigma_init Sigma-blowup the
+    """The unit-diagonal option (estimate_sigma_diagonal=False; the free covariance
+    is a non-gated fit's default) structurally removes the sigma_init Sigma-blowup the
     old xfail documented: the diagonal is pinned to 1 every
     M-step regardless of sigma_init, so max Sigma entry <= 1 and min entry is a
     valid correlation (>= -1). This is an estimator invariant (holds after any
@@ -36,7 +37,8 @@ def test_unit_diagonal_bounds_sigma_regardless_of_init():
                                          bg_frac=0.7, seed=0)
     smax, smin = [], []
     for si in (1.0, 5.0, 20.0):
-        gp = fit_stm(docs, K=40, V=300, sigma_init=si, batch=100, n_iter=30)
+        gp = fit_stm(docs, K=40, V=300, sigma_init=si, batch=100, n_iter=30,
+                     estimate_sigma_diagonal=False)
         lo, hi = final_sigma_range(gp)
         smin.append(lo); smax.append(hi)
     assert max(smax) <= 1.0 + 1e-9, smax    # diagonal pinned; no sigma_init blowup

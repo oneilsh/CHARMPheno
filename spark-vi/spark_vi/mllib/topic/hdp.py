@@ -120,6 +120,7 @@ def _build_model_and_config(
         optimize_gamma=bool(estimator.getOrDefault("optimizeCorpusConcentration")),
         optimize_alpha=bool(estimator.getOrDefault("optimizeDocConcentration")),
         optimize_eta=bool(estimator.getOrDefault("optimizeTopicConcentration")),
+        cavi_warmup_exit=bool(estimator.getOrDefault("caviWarmupExit")),
     )
 
     seed = estimator.getOrDefault("seed") if estimator.isSet("seed") else None
@@ -227,6 +228,15 @@ class _OnlineHDPParams(HasFeaturesCol, HasMaxIter, HasSeed, _PersistenceParams):
         "Hoffman 2010 §3.4). See docs/design/hdp.md.",
         typeConverter=TypeConverters.toBoolean,
     )
+    caviWarmupExit = Param(
+        Params._dummy(), "caviWarmupExit",
+        "if True, a document's CAVI may stop during its first sweeps, before the "
+        "stick-breaking priors enter, as the reference implementation (Wang et al. "
+        "2011; gensim's HdpModel) does: usage spreads over more topics. Default "
+        "False, the paper's algorithm, which concentrates documents on a few broad "
+        "topics on real corpora. See docs/design/hdp.md, 'Topic collapse'.",
+        typeConverter=TypeConverters.toBoolean,
+    )
 
 
 class OnlineHDPEstimator(_OnlineHDPParams, Estimator):
@@ -263,6 +273,7 @@ class OnlineHDPEstimator(_OnlineHDPParams, Estimator):
         optimizeDocConcentration: bool = True,
         optimizeCorpusConcentration: bool = True,
         optimizeTopicConcentration: bool = False,
+        caviWarmupExit: bool = False,
         # _PersistenceParams kwargs — see that mixin's docstring; these
         # MUST appear here explicitly (not just on the mixin) for kwarg-
         # style construction. test_constructor_accepts_persistence_kwargs
@@ -277,7 +288,7 @@ class OnlineHDPEstimator(_OnlineHDPParams, Estimator):
             featuresCol="features", topicDistributionCol="topicDistribution",
             optimizer="online",
             learningOffset=1024.0, learningDecay=0.51, subsamplingRate=0.05,
-            gammaShape=100.0, caviMaxIter=100, caviTol=1e-4,
+            gammaShape=100.0, caviMaxIter=100, caviTol=1e-4, caviWarmupExit=False,
             optimizeDocConcentration=True,
             optimizeCorpusConcentration=True,
             optimizeTopicConcentration=False,
@@ -402,7 +413,7 @@ class OnlineHDPModel(_OnlineHDPParams, _ResultStagePersistence, Model):
             featuresCol="features", topicDistributionCol="topicDistribution",
             optimizer="online",
             learningOffset=1024.0, learningDecay=0.51, subsamplingRate=0.05,
-            gammaShape=100.0, caviMaxIter=100, caviTol=1e-4,
+            gammaShape=100.0, caviMaxIter=100, caviTol=1e-4, caviWarmupExit=False,
             optimizeDocConcentration=True,
             optimizeCorpusConcentration=True,
             optimizeTopicConcentration=False,
@@ -543,6 +554,7 @@ class OnlineHDPModel(_OnlineHDPParams, _ResultStagePersistence, Model):
             "alpha": alpha, "eta": eta, "gamma": gamma,
             "gamma_shape": gamma_shape,
             "cavi_max_iter": cavi_max_iter,
+            "cavi_warmup_exit": bool(self.getOrDefault("caviWarmupExit")),
             "cavi_tol": cavi_tol,
         })
 
@@ -557,6 +569,7 @@ class OnlineHDPModel(_OnlineHDPParams, _ResultStagePersistence, Model):
                 gamma_shape=params["gamma_shape"],
                 cavi_max_iter=params["cavi_max_iter"],
                 cavi_tol=params["cavi_tol"],
+                cavi_warmup_exit=params["cavi_warmup_exit"],
             )
             out = model.infer_local(doc, params["global_params"])
             return DenseVector(out["theta"])
@@ -581,6 +594,7 @@ class OnlineHDPModel(_OnlineHDPParams, _ResultStagePersistence, Model):
             gamma_shape=float(self.getOrDefault("gammaShape")),
             cavi_max_iter=int(self.getOrDefault("caviMaxIter")),
             cavi_tol=float(self.getOrDefault("caviTol")),
+            cavi_warmup_exit=bool(self.getOrDefault("caviWarmupExit")),
         )
 
     def logLikelihood(self, dataset) -> float:

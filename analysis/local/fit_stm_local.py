@@ -258,7 +258,9 @@ def main(argv=None) -> int:
             doc_rdd = joined.rdd.map(lambda row: _vector_to_stm_document(
                 row, features_col="features", covariates_col="covariates",
                 group_col="source_cohort"))
-            reference_id = 0 if args.reference_topic else None
+            # The reference the fit pinned (the last background topic since spark-vi
+            # 0.2.0; topic 0 before), as its stm_hardening metadata records it.
+            reference_id = model.metadata.get("stm_hardening", {}).get("reference_index")
             conc = corpus_concentration_stm_rdd(
                 doc_rdd, model.global_params, partition, reference=reference_id)
             model.metadata["concentration_readout"] = conc

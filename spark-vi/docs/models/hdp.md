@@ -4,12 +4,18 @@ The HDP topic model (Teh, Jordan, Beal and Blei, 2006), fitted by online variati
 inference (Wang, Paisley and Blei, 2011). Unlike LDA it does not fix the number of
 topics: the data decide how many of up to \(T\) topics carry weight.
 
-!!! warning "Known issue: topic collapse"
-    On real corpora the current implementation can concentrate almost all documents
-    on two or three broad topics (seen on 20 Newsgroups with 50 topics available,
-    under both the default settings and the reference paper's). This is being
-    investigated against the reference implementation; until it is resolved, check
-    `activeTopicCount` and the topics' words before relying on a fit.
+!!! note "How many topics the fit uses"
+    The paper's algorithm, which is the default, tends to concentrate documents on a
+    few broad topics on real corpora: on 20 Newsgroups with 50 topics available, two
+    topics hold 95% of documents' topic proportions. The reference implementation
+    (Wang et al.'s code, gensim's `HdpModel`) spreads usage further only because its
+    per-document convergence test usually stops before the stick-breaking prior takes
+    effect; by the paper's own objective the concentrated fit scores higher.
+    `caviWarmupExit=True` uses the reference's stopping rule: usage spreads over more
+    topics (it then prunes few of the truncation's topics). See the design note's
+    "Topic collapse" section and issue
+    [#2](https://github.com/oneilsh/spark-vi/issues/2). Check `activeTopicCount` and
+    the topics' words either way.
 
 ## The model
 
@@ -38,7 +44,9 @@ learned (a closed-form update) and \(\eta\) too (a Newton step). Design: the
   the [LDA](lda.md) stage:
   - `k` is the corpus-level truncation \(T\), `docTruncation` the document-level \(K\);
   - `docConcentration` (\(\alpha\)), `corpusConcentration` (\(\gamma\)) and
-    `topicConcentration` (\(\eta\)), each with an `optimize…` switch.
+    `topicConcentration` (\(\eta\)), each with an `optimize…` switch;
+  - `caviWarmupExit`: the reference implementation's per-document stopping rule
+    (default off; see the note above).
 - **The model:** `spark_vi.models.topic.OnlineHDP`, over `BOWDocument` rows.
 - **Outputs:**
   - `corpusStickWeights()` (the expected corpus-level topic weights);

@@ -45,12 +45,22 @@ change is listed here.
   `concentration_recovery`).
 
 ### Added
+- `OnlineSTMEstimator(spectralAnchorFloor=...)`: which terms may anchor the spectral
+  init, on either path: `marginal` (as frequent as the average term; the dense
+  default) or `docFreq` (in at least `spectralMinDocFreq` documents; the scalable
+  default, and R's rule at 1). `auto` (default) keeps each path's rule. The fit
+  records the floor it used. `scalable_spectral_init_beta(marginal_floor=...)` passes
+  the scalable path's mean-marginal option through (#8).
+- `OnlineSTMEstimator(gammaPrior=..., referenceTopicIndex=...)` and `OnlineSTM(gamma_prior=...,
+  gamma_prior_max_iter=..., reference_index=...)` (#9).
 - `OnlineSTMEstimator(spectralScale=...)` / `OnlineSTM(spectral_scale=...)`: start the
   variational topics at the spectral initialization scaled to the corpus (about
   tokens / K pseudo-counts per topic) instead of 100, so the first E-step reads the
   initialization as it is. Unset keeps the previous start (#3).
 - `spectral_init_beta(min_doc_freq=...)`: an opt-in document-frequency floor for
   anchor words on the dense path, instead of the mean-frequency floor (#3).
+- `OnlineHDPEstimator(caviWarmupExit=...)` exposes `OnlineHDP`'s `cavi_warmup_exit`
+  (the reference implementation's stopping rule), default False (#2).
 - `OnlineLDAModel` and `OnlineHDPModel` implement `logLikelihood` and `logPerplexity`
   (they raised `NotImplementedError`): the model's variational bound on the scored
   documents with the global parameters fixed, and its negative per token, as in
@@ -79,6 +89,53 @@ change is listed here.
   with `LocalRunner` and no Spark.
 
 ### Changed
+- STM follows R's `stm` in four more defaults (#9). Fitted STM results change slightly
+  (poliblog5k, full batch: median matched JSD to R 0.233 -> 0.226; minibatch SVI
+  0.185 -> 0.210, within the spread of nearby optima, see the benchmark):
+  - **The reference topic is the last topic** (the last background topic with
+    `topicBlocks`), as R pins topic K, the last anchor; it was topic 0.
+    `referenceTopicIndex` / `reference_index` picks another. **Saved-model
+    semantics:** Γ's zero column, and Σ's inert row and column, are now the last
+    topic's, and Γ's other columns are log-odds against it. The fit records the index
+    (`stm_hardening.reference_index`); `OnlineSTMModel.transform` reads it, and a model
+    saved before 0.2.0, which records none, keeps topic 0.
+  - **Γ's M-step is R's Bayesian regression** (`gammaPrior="pooled"`): per topic, a
+    variational linear regression with a learned precision shared by the
+    coefficients (the intercept unpenalized), R's `vb.variational.reg`.
+    `gammaPrior="ridge"` is the previous least squares with `sigmaRidge`.
+  - **Σ starts at 20 I** under the free covariance of an ungated fit, R's start
+    (`sigmaInit` unset; 1 for a gated fit and under the correlation-based Σ models).
+  - **The per-document optimizer's cap is 500 iterations**, R's (`lbfgsMaxIter`; was
+    50). It does not bind on poliblog5k (median 16 iterations, max 35).
+  The full-batch convergence tolerance (1e-4) and the per-document cold start are
+  kept; `docs/design/stm.md` says why.
+- `sigmaRidge`'s description said it was added to Σ's diagonal; it is the ridge of
+  Γ's least-squares update, and never touched Σ.
+- `OnlineSTM`'s `local_update` adds a `MuSq` statistic (each topic's sum of squared
+  document modes), which the pooled Γ update needs; code that calls `update_global`
+  with its own statistics must supply it, or use `gamma_prior="ridge"`.
+- STM: Σ is a free covariance by default, as in R's `stm` (`opt.sigma` at its
+  default `sigma.prior = 0`): `OnlineSTMEstimator(estimateSigmaDiagonal=True)`, and
+  `OnlineSTM(estimate_sigma_diagonal=None)` resolves to it. Before, Σ was a
+  correlation with unit diagonal, which is now `estimateSigmaDiagonal=False`. Left
+  unset, the default gives way to `estimateGlobalScale` or a `sigmaDiagonalPin`
+  other than 1. Gated fits (`topicBlocks`) take the free covariance too, starting at
+  Σ = I (an ungated fit starts at R's 20·I); measured on a gated fit of about 240,000
+  documents it converges, with a 5% better ELBO than the unit diagonal at 2.6 times
+  the cost per iteration (docs/design/stm.md). Fitted
+  ungated STM results change: on poliblog5k the topics are nearly the same (median
+  matched JSD to R 0.185, against 0.187) and Σ's diagonal median is 3.2 (R's: 6.5);
+  on a planted corpus whose true Σ has diagonal 4 the covariate effects are
+  recovered at slope 0.97 against the truth, 0.61 under the unit diagonal. The
+  `stm_hardening` metadata records the Σ model the fit used (#7).
+- STM: a gated fit's Σ update is the factored maximum-likelihood estimate
+  (`gatedSigma="factored"`, `OnlineSTM(gated_sigma=...)`), positive definite on every
+  document's allowed set; `"pairwise"` is the update before. Foreground blocks of
+  different groups are conditionally independent given the background, so a document
+  in several groups no longer has its cross-group pairs estimated from its own scatter
+  (use `"pairwise"` for that). `local_update` adds a `bg_scatter_groups_stat`
+  statistic, which code calling `update_global` with its own statistics on a gated
+  model must supply. Fitted gated STM results change (docs/design/stm.md).
 - `OnlineSTMEstimator` starts the variational topics at the spectral initialization
   scaled to the corpus (tokens / K pseudo-counts per topic), as R's `stm` uses its
   spectral start; it was 100 pseudo-counts, which the first E-step read as much
@@ -87,7 +144,7 @@ change is listed here.
   from 0.30 to 0.71 of R's. `spectralScale=100` approximates the old start (#3).
 - `OnlineSTM`'s repair of an indefinite Laplace Hessian floors its eigenvalues at the
   prior precision's smallest eigenvalue (it used a tiny relative floor, which let a
-  free Σ's variance run away). Unchanged under the default unit-diagonal Σ, where
+  free Σ's variance run away). Unchanged under the unit-diagonal Σ, where
   it never triggered (#3).
 - `LocalRunner` fits that fork (`processes > 1`) take turns within a process. Two
   such fits in two threads could hang a worker (about 1 run in 20): a fork while the
@@ -136,6 +193,16 @@ change is listed here.
 - `DagGatedLDA`: `topicConcentration` accepts one value per domain; a node block is
   flat only when every domain of every one of its topics is flat
   (`nodeStatistics` reports `supportFractionByDomain` and `dataMassByDomain`).
+
+### Fixed
+- STM: a gated fit could stop with `LinAlgError: Singular matrix` when a topic pair's
+  clipped correlation reached exactly ±1, making the prior over a document's allowed
+  topics singular while still passing Cholesky on rounding. The prior inverse now
+  takes the eigenvalue-floor repair in that case too.
+- STM: a gated fit's Σ could be indefinite over a document's allowed topics (the
+  per-pair update mixes moments of different sets of documents), and the E-step's
+  eigenvalue floor then replaced the prior the model had estimated (#19). The
+  factored update (Changed) is positive definite by construction.
 
 ## [0.1.0]
 

@@ -15,14 +15,23 @@ OUT/r_spectral as compare.py does. `<scale>` is the spectral start:
 `<toggles>` is `base` or a '+'-joined set of:
 
   cov          Sigma a free covariance (estimate_sigma_diagonal; = R's opt.sigma at
-               its default sigma.prior = 0)
+               its default sigma.prior = 0). OnlineSTM's default since 0.2.0, so
+               `cov` only makes it explicit; the rows of results.md before then
+               without `cov` ran the unit diagonal
+  unit         Sigma the unit-diagonal correlation (estimate_sigma_diagonal=False)
   pin6.5       Sigma = 6.5 R (the diagonal pinned at the median of R's)
-  siginit20    the first E-step under Sigma = 20 I (R's spectral init)
+  siginit20    the first E-step under Sigma = 20 I (R's spectral init; OnlineSTM's
+               default under a free covariance since 0.2.0)
+  siginit1     the first E-step under Sigma = I (the default before 0.2.0)
   point        the E-step reads the topics as a point estimate, log(lambda / sum
                lambda), and eta = 1e-10 (R's beta is the normalized expected counts)
   tight        L-BFGS up to 500 iterations, gtol 1e-6 (R: BFGS, 500, reltol 1e-8)
   tol5         ELBO tolerance 1e-5 and up to 200 iterations (R's emtol)
-  ref_last     the reference topic is the last anchor (R pins topic K), not the first
+  ref_last     the reference topic is the last anchor, topic K-1 (R pins topic K;
+               OnlineSTM's default since 0.2.0)
+  ref_first    the reference topic is the first anchor, topic 0 (the default before)
+  ridge        Gamma's M-step is least squares with a 1e-6 ridge (the default before
+               0.2.0), not R's pooled Bayesian regression (gamma_prior)
   legacyrepair the Hessian repair before 2026-12-01 (eigenvalues floored at
                lambda_max 1e-10, not at the prior precision)
   rrepair      R's Hessian repair (diagonal dominance, hpbcpp in STMCfuns.cpp)
@@ -107,9 +116,21 @@ def topic_mass(docs, V):
 _W = {}
 
 
+def _sigma_median(model, gp):
+    """Median of Sigma's diagonal over the free topics (the reference excluded)."""
+    d = np.diag(gp["Sigma"])
+    ref = model._reference_index()
+    return float(np.median(np.delete(d, ref) if ref is not None else d))
+
+
 def _theta_chunk(bounds):
+    from threadpoolctl import threadpool_limits
     m, gp, docs = _W["m"], _W["gp"], _W["docs"]
-    return np.array([m.infer_local(d, gp)["theta"] for d in docs[bounds[0]:bounds[1]]])
+    # One BLAS thread per worker, as LocalRunner's E-step: with the default (all
+    # cores per worker) the small per-document solves run tens of times slower.
+    with threadpool_limits(1):
+        return np.array([m.infer_local(d, gp)["theta"]
+                         for d in docs[bounds[0]:bounds[1]]])
 
 
 def infer_theta(model, gp, docs, procs=4):
@@ -148,10 +169,20 @@ def main(r_dir: Path, scale: str, runs: list[str]) -> None:
             stm_mod._spd_inverse = r_repair
         if "cov" in t:
             kw["estimate_sigma_diagonal"] = True
+        if "unit" in t:
+            kw["estimate_sigma_diagonal"] = False
         if "pin6.5" in t:
             kw["sigma_diagonal_pin"] = 6.5
         if "siginit20" in t:
             kw["sigma_init"] = 20.0
+        if "siginit1" in t:
+            kw["sigma_init"] = 1.0
+        if "ref_last" in t:
+            kw["reference_index"] = K - 1
+        if "ref_first" in t:
+            kw["reference_index"] = 0
+        if "ridge" in t:
+            kw["gamma_prior"] = "ridge"
         if "tight" in t:
             kw.update(lbfgs_max_iter=500, lbfgs_tol=1e-6)
         if "point" in t:
@@ -160,14 +191,13 @@ def main(r_dir: Path, scale: str, runs: list[str]) -> None:
         for name, make in inits.items():
             if name in t:
                 b0 = make()
-        b0 = b0[::-1].copy() if "ref_last" in t else b0
         ds = {"spectral_beta": b0}
         if scale == "corpus":
             ds["n_tokens"] = tokens
         elif scale == "huge":
             kw["spectral_scale"] = 1e9
         elif scale == "topicmass":
-            pz = topic_mass(docs, V)[::-1] if "ref_last" in t else topic_mass(docs, V)
+            pz = topic_mass(docs, V)
             kw["spectral_scale"] = 1.0
             ds["spectral_beta"] = b0 * (tokens * pz)[:, None]
         model = cls(**kw)
@@ -185,7 +215,7 @@ def main(r_dir: Path, scale: str, runs: list[str]) -> None:
         print(f"| {scale}: {run} | {np.median(J[r, c]):.3f} | {(J[r, c] < 0.2).sum()} | "
               f"{np.median(entropy_bits(beta)):.2f} | {np.median(theta.max(axis=1)):.2f} | "
               f"{np.corrcoef(ols_r, ols)[0, 1]:.2f} | {np.polyfit(ols_r, ols, 1)[0]:.2f} | "
-              f"{np.median(np.diag(gp['Sigma'])[1:]):.3g} | {len(res.elbo_trace)} | "
+              f"{_sigma_median(model, gp):.3g} | {len(res.elbo_trace)} | "
               f"{wall:.0f} |", flush=True)
 
 

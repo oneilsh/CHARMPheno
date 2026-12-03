@@ -15,6 +15,7 @@ def _drive_mstep(m, gp, S, N, lr=1.0):
         "XtX": np.zeros((P, P)),
         "XtX_groups": [np.zeros((P, P)) for _ in m._effective_partition().groups],
         "XtMu": np.zeros((P, K)),
+        "MuSq": np.zeros(K),
         "n_docs_per_topic": np.ones(K),
     }
     return m.update_global(gp, stats, learning_rate=lr)["Sigma"]

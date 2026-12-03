@@ -11,6 +11,11 @@ with ρ_t = (τ0 + t)^(-κ), the same schedule the fit used (iterations are 1-ba
 - slow convergence to a real variance: Σ̂ is flat but above Σ, which is closing in;
 - a ratchet (variance and β sharpening each other): Σ̂ itself keeps rising.
 
+It also reports, per iteration, the smallest eigenvalue of Σ over each group's allowed
+set (the free background topics plus the group's block): the prior a document of that
+group gets. The iteration log's Σ_eig is over the whole Σ, which a gated fit's per-pair
+M-step never meant to be positive definite (spark-vi #19; exps 0179/0180).
+
 Every saved iteration carries the full Σ (OnlineSTM.iteration_diagnostics), so this
 needs only the run directory. A block absent from a minibatch skips the blend (its Σ̂
 is then reported equal to Σ_{t-1}); at the sampling rates used here every block is in
@@ -50,6 +55,20 @@ def window_stats(x: np.ndarray, w: int) -> list[tuple[int, float, float]]:
     return out
 
 
+def allowed_set_eigs(S: np.ndarray, labels: np.ndarray, ref: int | None
+                     ) -> tuple[list[str], np.ndarray]:
+    """(T, K, K) Σ trace -> (groups, (T, G) smallest eigenvalue over each group's allowed
+    set). The reference topic (η pinned at 0, not in any prior) is left out."""
+    idx = np.arange(len(labels))
+    bg = idx[(labels == "background") & (idx != (-1 if ref is None else ref))]
+    groups = [g for g in dict.fromkeys(labels.tolist()) if g != "background"]
+    out = np.empty((S.shape[0], len(groups)))
+    for j, g in enumerate(groups):
+        a = np.concatenate([bg, idx[labels == g]])
+        out[:, j] = np.linalg.eigvalsh(S[:, a[:, None], a[None, :]])[:, 0]
+    return groups, out
+
+
 def topic_shape(lam_row: np.ndarray) -> tuple[float, float]:
     b = lam_row / max(float(lam_row.sum()), 1e-300)
     return float(b.max()), float(np.exp(-(b * np.log(b + 1e-300)).sum()))
@@ -79,6 +98,24 @@ def report(run_dir: Path, tau0: float, kappa: float, w: int, top: int) -> None:
     elbo = np.asarray(res.elbo_trace, dtype=np.float64)
     print("  ELBO window means: " + ", ".join(
         f"{e}:{m:.4g}" for e, m, _ in window_stats(elbo, max(w, 1) * 2)))
+
+    if "background" in labels.tolist():
+        hard = (res.metadata or {}).get("stm_hardening", {}) or {}
+        ref = (hard.get("reference_index", 0) if hard.get("reference_topic") else None)
+        gs, ev = allowed_set_eigs(S, labels, ref)
+        print(f"  allowed-set Σ smallest eigenvalue (reference {ref}; gated_sigma "
+              f"{hard.get('gated_sigma', 'pairwise (before 0.2.0)')}):")
+        for j, g in enumerate(gs):
+            e = ev[:, j]; neg = np.flatnonzero(e <= 0)
+            first = f", first at iteration {first_iter + int(neg[0])}" if neg.size else ""
+            print(f"    {g}: min {e.min():.4g} (iteration {first_iter + int(e.argmin())}), "
+                  f"final {e[-1]:.4g}; {neg.size}/{e.size} iterations <= 0{first}")
+        end = first_iter + T - 1
+        marks = sorted({x for x in (1, 10, 25, 50, 100, 150, 200, 300, end)
+                        if first_iter <= x <= end})
+        print("    by iteration: " + "; ".join(
+            f"{it}: " + ",".join(f"{ev[it - first_iter, j]:.3g}" for j in range(len(gs)))
+            for it in marks))
 
     print("  Σ_ii by block (median / p90 / max; #>5, #>10) at iterations:")
     last_it = first_iter + T - 1

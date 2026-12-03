@@ -103,8 +103,17 @@ def test_reference_topic_requires_k_at_least_two():
 
 def test_reference_index_toggles():
     assert OnlineSTM(K=3, vocab_size=4, P=1, reference_topic=False)._reference_index() is None
-    assert OnlineSTM(K=3, vocab_size=4, P=1)._reference_index() == 0  # reference is now the default
-    assert OnlineSTM(K=3, vocab_size=4, P=1, reference_topic=True)._reference_index() == 0
+    # The default reference is the last background topic (R's stm pins topic K).
+    assert OnlineSTM(K=3, vocab_size=4, P=1)._reference_index() == 2
+    assert OnlineSTM(K=3, vocab_size=4, P=1, reference_topic=True)._reference_index() == 2
+    assert OnlineSTM(K=3, vocab_size=4, P=1, reference_index=0)._reference_index() == 0
+    from spark_vi.models.topic.partition import TopicBlockPartition
+    part = TopicBlockPartition("g", background_k=2, foreground=(("a", 2),))
+    assert OnlineSTM(K=4, vocab_size=4, P=1, topic_blocks=part)._reference_index() == 1
+    with pytest.raises(ValueError, match="background"):
+        OnlineSTM(K=4, vocab_size=4, P=1, topic_blocks=part, reference_index=3)
+    with pytest.raises(ValueError):
+        OnlineSTM(K=3, vocab_size=4, P=1, reference_topic=False, reference_index=0)
 
 
 def test_reference_not_in_allowed_raises():
@@ -155,14 +164,16 @@ def test_reference_gamma_column_zero_and_sigma_diagonal_pinned():
     V, K = 30, 4
     docs = _toy_docs(rng, V=V, D=60, doc_len=20, K_blocks=K)
     m = OnlineSTM(K=K, vocab_size=V, P=1, sigma_init=3.0,
-                  random_seed=1, reference_topic=True)
+                  random_seed=1, reference_topic=True, estimate_sigma_diagonal=False)
     gp = m.initialize_global(None)
     for _ in range(8):
         gp = m.update_global(gp, m.local_update(docs, gp), learning_rate=1.0)
-    assert np.allclose(gp["Gamma"][:, 0], 0.0)
+    ref = m._reference_index()                  # the last topic (R pins topic K)
+    assert ref == K - 1
+    assert np.allclose(gp["Gamma"][:, ref], 0.0)
     # Unit-diagonal M-step pins Σ_ii = 1 for every topic (incl. the reference),
     # so the reference diagonal is 1 regardless of sigma_init=3.0.
-    assert gp["Sigma"][0, 0] == 1.0
+    assert gp["Sigma"][ref, ref] == 1.0
 
 
 @pytest.mark.slow
@@ -242,5 +253,5 @@ def test_reference_gated_infer_local_pins_reference():
     for _ in range(10):
         gp = m.update_global(gp, m.local_update(docs, gp), learning_rate=0.5)
     out = m.infer_local(docs[0], gp)
-    assert out["eta"][0] == 0.0
+    assert out["eta"][m._reference_index()] == 0.0
     assert abs(float(out["theta"].sum()) - 1.0) < 1e-12

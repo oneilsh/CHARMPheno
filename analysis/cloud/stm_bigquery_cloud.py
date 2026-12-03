@@ -221,6 +221,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--global-scale-step-cap", type=float, default=1.2,
                    help="Trust-region cap on the per-iteration multiplicative change of τ² "
                         "(heuristic damping guard against the τ-β sharpening ratchet).")
+    p.add_argument("--gated-sigma", choices=["factored", "pairwise"], default="factored",
+                   help="Sigma M-step of a gated fit (spark-vi gatedSigma): 'factored' "
+                        "(default), the maximum-likelihood covariance of the documents' "
+                        "allowed sets, positive definite on each; 'pairwise', each entry "
+                        "from the documents sharing its pair (before spark-vi 0.2.0; can "
+                        "leave an allowed set's Sigma indefinite).")
     p.add_argument("--sigma-diagonal-pin", type=float, default=1.0,
                    help="Pin Sigma_ii to this constant generative scale c (Sigma = c*R); "
                         "default 1.0 = the standard unit-diagonal pin. Set to a calibrated "
@@ -454,6 +460,7 @@ def main() -> int:
                 estimateGlobalScale=args.estimate_global_scale,
                 globalScaleStepCap=args.global_scale_step_cap,
                 sigmaDiagonalPin=args.sigma_diagonal_pin,
+                gatedSigma=args.gated_sigma,
                 spectralInit=args.spectral_init,
                 spectralMethod=args.spectral_method,
                 spectralD=args.spectral_d,
@@ -531,7 +538,10 @@ def main() -> int:
                     doc_rdd = joined.rdd.map(lambda row: _vector_to_stm_document(
                         row, features_col="features", covariates_col="covariates",
                         group_col=args.group_var))
-                    reference_id = 0 if args.reference_topic else None
+                    # The reference the fit pinned (the last background topic
+                    # since spark-vi 0.2.0; topic 0 before), as its stm_hardening
+                    # metadata records it.
+                    reference_id = result_md.get("stm_hardening", {}).get("reference_index")
                     conc = corpus_concentration_stm_rdd(
                         doc_rdd, stm_model.result.global_params, partition, reference=reference_id)
                     result_md["concentration_readout"] = conc

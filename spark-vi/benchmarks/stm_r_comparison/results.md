@@ -1,6 +1,240 @@
 # Results: spark-vi STM vs R `stm` on poliblog5k
 
-Two runs. The first (2026-11-30, [below](#2026-11-30-the-first-run-before-the-fixes))
+## 2026-12-01 (#8): the anchor-candidate rule
+
+PR #6 found the dense spectral init's candidate floor (terms at least as frequent as
+the average term) to be the largest remaining difference from R on poliblog5k, and
+the document-frequency floor (5 documents), which picks R's anchors there, to fail on
+the tests' planted corpora. This run asks why, on two real corpora and the planted
+ones. Same machine; one BLAS thread per worker.
+
+**What R does** (`spectral.R`, `STMinit.R`): every term whose row of the gram matrix
+has mass is a candidate; the only frequency rule is `maxV` (the 10,000 most frequent
+terms). There is no treatment of rare terms: R relies on the vocabulary being pruned
+first (`prepDocuments`). poliblog5k's vocabulary keeps only terms in 51 or more of the
+5,000 posts, so R's rule there is the document-frequency floor at any value up to 51.
+
+**Real corpora** (`corpora.py`, R via `fit_r_corpus.R`, which also writes R's anchors
+from `stm:::fastAnchor` and its Γ): spark-vi full batch, at most 40 iterations at
+ELBO tolerance 1e-4, the defaults otherwise, from the spectral init under each rule;
+"rinit" is R's own initialization. NPMI: top 10 words, pairs in at least 3 reference
+documents, median over topics. Held-out: per-token log-likelihood of 30% of each
+document's tokens, θ inferred from the other 70% by OnlineSTM's E-step with each
+fit's β (as means), Γ and Σ, the same procedure for R's fit; 2,000 reference
+documents. poliblog5k has no test split, so its NPMI and held-out documents are the
+training posts; 20 Newsgroups' are the test split.
+
+poliblog5k (K = 20, `~ rating + s(day)`; R: 20 EM iterations; anchors in 51-363
+documents, median 72; NPMI 0.136; held-out -6.8586; topic entropy 9.00):
+
+| run | anchors: df min / median | R's anchors | init JSD to R's init | JSD to R | pairs < 0.2 | effect corr | slope | NPMI | held-out / token | topic entropy | largest share | iterations |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| rinit | 51 / 72 | 20 of 20 | 0 | 0.016 | 20 | 1.00 | 0.91 | 0.140 | -6.8656 | 8.70 | 0.34 | 24 |
+| **marginal floor** (default) | 75 / 202 | 5 of 20 | 0.073 | 0.226 | 8 | 0.75 | 0.68 | **0.157** | -6.8764 | 8.66 | 0.34 | 26 |
+| df ≥ 5 (= R's rule here) | 51 / 72 | 20 of 20 | 0.003 | **0.020** | 20 | 1.00 | 0.92 | 0.141 | **-6.8664** | 8.72 | 0.33 | 24 |
+
+20 Newsgroups (training split, 10,965 posts, 5,000 terms in 5 to half of the posts,
+742,271 tokens; K = 20, `~ group`, the newsgroup as a 20-level factor; effects are the
+19 indicator coefficients on matched topics; R: 72 EM iterations, 231 s; anchors in
+8-70 documents, median 30: "mandatory", "winners", "exclusive", "pmfq", "prevented",
+"announce", ...; NPMI 0.287; held-out -7.2630; topic entropy 9.49):
+
+| run | anchors: df min / median | R's anchors | init JSD to R's init | JSD to R | pairs < 0.2 | effect corr | slope | NPMI | held-out / token | topic entropy | largest share | iterations |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| rinit | 8 / 30 | 20 of 20 | 0 | 0.117 | 16 | 0.93 | 0.94 | 0.299 | -7.3154 | 8.99 | 0.45 | 27 |
+| **marginal floor** (default) | 38 / 69 | 0 of 20 | 0.064 | 0.279 | 5 | 0.61 | 0.59 | **0.300** | **-7.2526** | 9.28 | 0.44 | 27 |
+| df ≥ 5 (= R's rule here) | 8 / 30 | 20 of 20 | 0.064 | **0.165** | 13 | 0.85 | 0.80 | 0.282 | -7.2909 | 9.09 | 0.43 | 25 |
+| df ≥ 20 | 25 / 32 | 16 of 20 | 0.063 | 0.202 | 10 | 0.83 | 0.78 | 0.282 | -7.2883 | 9.10 | 0.44 | 26 |
+| df ≥ 50 | 50 / 68 | 2 of 20 | 0.060 | 0.232 | 8 | 0.72 | 0.68 | 0.282 | -7.2795 | 9.11 | 0.46 | 24 |
+
+**Planted corpora** (`anchors.py`; the init alone, planted topics recovered at the
+tests' 0.5 and 0.4 thresholds; "noise words" are terms no planted topic uses beyond
+the rows' floor mass; "any" is R's rule):
+
+| corpus | rule | recovered (0.5) | (0.4) | candidates | anchor df min / median | noise-word anchors | noise words (df median) |
+|---|---|---|---|---|---|---|---|
+| ehr K_rare=6 V=120 (test_spectral_init), K=12 | mean | 5 of 6 | 6 | 61 of 120 | 92 / 106 | 0 of 12 | 0 (0) |
+| ehr K_rare=6 V=120 (test_spectral_init), K=12 | df5 | 6 of 6 | 6 | 120 of 120 | 32 / 98 | 0 of 12 | 0 (0) |
+| ehr K_rare=6 V=120 (test_spectral_init), K=12 | any | 6 of 6 | 6 | 120 of 120 | 32 / 98 | 0 of 12 | 0 (0) |
+| ehr K_rare=8 V=300 (test_stm_hardening), K=40 | mean | 7 of 8 | 8 | 105 of 300 | 148 / 184 | 0 of 40 | 6 (0) |
+| ehr K_rare=8 V=300 (test_stm_hardening), K=40 | df5 | 0 of 8 | 6 | 294 of 300 | 30 / 62 | 0 of 40 | 6 (0) |
+| ehr K_rare=8 V=300 (test_stm_hardening), K=40 | any | 1 of 8 | 6 | 295 of 300 | 1 / 62 | 1 of 40 | 6 (0) |
+| gated_ln V=200 (test_stm_blockwise_integration), K=14 | mean | 14 of 14 | 14 | 77 of 200 | 1035 / 1066 | 0 of 6 | 95 (4) |
+| gated_ln V=200 (test_stm_blockwise_integration), K=14 | df5 | 2 of 14 | 5 | 142 of 200 | 5 / 6 | 5 of 6 | 95 (4) |
+| gated_ln V=200 (test_stm_blockwise_integration), K=14 | any | 0 of 14 | 0 | 198 of 200 | 1 / 1 | 6 of 6 | 95 (4) |
+| gated_ln V=200, ungated init, K=14 | mean | 14 of 14 | 14 | 77 of 200 | 971 / 1044 | 0 of 14 | 95 (4) |
+| gated_ln V=200, ungated init, K=14 | df5 | 2 of 14 | 3 | 142 of 200 | 5 / 5 | 13 of 14 | 95 (4) |
+| gated_ln V=200, ungated init, K=14 | any | 1 of 14 | 3 | 198 of 200 | 1 / 2 | 14 of 14 | 95 (4) |
+| gated_ln, ungated init, vocabulary pruned to df >= 20 (105 words) | mean | 14 of 14 | 14 | 77 of 105 | 971 / 1038 | 0 of 14 | 0 (0) |
+| gated_ln, ungated init, vocabulary pruned to df >= 20 (105 words) | df5 | 14 of 14 | 14 | 105 of 105 | 67 / 1012 | 0 of 14 | 0 (0) |
+| gated_ln, ungated init, vocabulary pruned to df >= 20 (105 words) | any | 14 of 14 | 14 | 105 of 105 | 67 / 1012 | 0 of 14 | 0 (0) |
+
+Reading it:
+
+- **Why R's rule did well on poliblog5k and badly on the planted corpora: the
+  vocabulary.** poliblog5k has no rare terms (none in fewer than 51 posts); R's rule
+  picks R's anchors there and reproduces R's fit (0.020). `gated_ln_corpus` has 95 of
+  its 200 terms used by no topic, each in about 4 of 2,000 documents: their rows are
+  estimated from a handful of documents, look pure, and win the greedy search (2 of
+  14 recovered with df ≥ 5, 0-1 with R's rule). Pruned to terms in at least 20
+  documents, as R's users prune, every rule recovers all 14. (PR #6 described these
+  noise words as occurring in many documents; they occur in very few.) On
+  `synthetic_ehr_corpus` with K = 40 for 8 planted topics the failure is different:
+  the anchors are planted signature terms (30 or more documents), and the surplus
+  anchors split topics; at K = 12 for 6, df ≥ 5 recovers more (6 of 6 against 5).
+- **The planted corpora are not unrealistic in this respect.** On 20 Newsgroups,
+  pruned at 5 documents, R picks rare, non-topical anchors too (median 30 documents,
+  "pmfq", "mandatory"). The planted corpora's signature terms are not rare (about
+  1,000 documents each in `gated_ln_corpus`). They are left unchanged.
+- **Agreement with R and topic quality point different ways.** R's rule reproduces
+  R (poliblog5k 0.020, 20 Newsgroups 0.165, against 0.226 and 0.279). The marginal
+  floor gives the more coherent topics on both corpora (NPMI 0.157 against 0.141;
+  0.300 against 0.282, above R's own 0.136 and 0.287) and the better held-out
+  likelihood on 20 Newsgroups' test split (-7.253 against -7.291; R's -7.263), but
+  the worse one on poliblog5k's training posts (-6.876 against -6.866; R's -6.859).
+- **Decision: the marginal floor stays the dense default**; the document-frequency
+  floor is the option (`spectralAnchorFloor="docFreq"`, now reachable on the dense
+  path from the MLlib stage; `spectralMinDocFreq=1` is R's rule). The marginal floor
+  is robust to rare terms in an unpruned vocabulary, which R's rule is not, and was as
+  good or better on quality in three of the four real-corpus comparisons; matching
+  R's anchors buys agreement with R at the cost of quality where the vocabulary has
+  rare terms. Users who prune their vocabulary as R's examples do and want R's fit
+  should take the option.
+
+## 2026-12-01 (#9): R's starting Σ, Γ prior, reference topic, and optimizer cap
+
+The defaults now follow R in four more places: Σ starts at 20 I (`sigmaInit`
+unset, under the free covariance); Γ's M-step is R's Bayesian regression
+(`gammaPrior="pooled"`, R's `vb.variational.reg`, checked against R's output to 1e-9
+in the tests); the reference topic is the last topic (R pins topic K, its last
+anchor); the per-document optimizer's cap is 500 (R's). Two R choices are not
+adopted: the convergence tolerance (1e-5) and the per-document warm start. Same
+machine as below; this rerun had one BLAS thread per worker (`differences.py`'s
+theta inference used every core per worker before, which slowed it, not the fits).
+
+**One difference at a time** (`differences.py corpus`, full batch, at most 40
+iterations at ELBO tolerance 1e-4; "base" is every new default, each other row
+reverts one):
+
+| run | JSD to R (median) | pairs < 0.2 | topic entropy (bits) | largest share | rating corr | slope | Σ diag median | iterations | fit s |
+|---|---|---|---|---|---|---|---|---|---|
+| **base**: every new default | 0.226 | 8 | 8.66 | 0.34 | 0.75 | 0.68 | 4.45 | 26 | 127 |
+| siginit1: Σ starts at I | 0.224 | 8 | 8.63 | 0.34 | 0.79 | 0.72 | 3.41 | 28 | 113 |
+| ridge: least-squares Γ | 0.226 | 8 | 8.66 | 0.34 | 0.75 | 0.68 | 4.45 | 26 | 122 |
+| ref_first: topic 0 is the reference | 0.229 | 7 | 8.64 | 0.34 | 0.77 | 0.70 | 4.99 | 25 | 125 |
+| siginit1 + ridge + ref_first: #7's default | 0.233 | 7 | 8.58 | 0.34 | 0.75 | 0.69 | 3.50 | 30 | 118 |
+| tight: L-BFGS gtol 1e-6, cap 500 | 0.226 | 8 | 8.66 | 0.34 | 0.75 | 0.68 | 4.45 | 26 | 124 |
+| tol5: ELBO tolerance 1e-5 (R's emtol), up to 200 iterations | 0.305 | 6 | 8.32 | 0.30 | 0.73 | 0.62 | 3.82 | 81 | 337 |
+| rinit: R's own initialization (`corpora.py`, #8) | 0.016 | 20 | 8.70 | 0.34 | 1.00 | 0.91 | 5.85 | 24 | 150 |
+
+R: 20 EM iterations, topic entropy 9.00 bits, largest share 0.37, Σ diag median 6.5.
+(Σ's diagonal holds variances relative to the reference topic, so it moves with the
+reference: R's reference is its last anchor, which differs from spark-vi's.)
+
+**The MLlib stage** (`compare.py`, the example's 60 SVI steps at rate 0.25, every
+other Param at its default; "#7" is the previous default, from the section below):
+
+| run | fit s | matched JSD median (min-max) | pairs < 0.2 / < 0.3 | rating OLS corr | slope | signs agree (big) | largest share |
+|---|---|---|---|---|---|---|---|
+| #7 default | 101 | 0.185 (0.048-0.402) | 11 / 16 | 0.76 | 0.70 | 11/11 | 0.45 |
+| **i9-default**: every new default | 109 | 0.210 (0.047-0.356) | 8 / 17 | 0.71 | 0.63 | 10/11 | 0.45 |
+| i9-siginit1: Σ starts at I | 132 | 0.222 (0.048-0.350) | 8 / 17 | 0.72 | 0.68 | 10/11 | 0.45 |
+| i9-ridge: least-squares Γ | 174 | 0.213 (0.046-0.356) | 8 / 17 | 0.72 | 0.66 | 10/11 | 0.45 |
+| i9-ref0: topic 0 is the reference | 168 | 0.199 (0.047-0.354) | 10 / 17 | 0.75 | 0.67 | 11/11 | 0.46 |
+| i9-full-batch: every new default, 100 iterations | 160 | 0.226 (0.054-0.420) | 8 / 13 | 0.75 | 0.68 | 10/11 | 0.34 |
+
+(The SVI runs overlapped other jobs on the 4 cores, so their wall times are inflated.)
+
+**Planted corpora** (`synthetic.py`, full batch; "#7" reverts the three changes):
+
+| corpus | fit | JSD to truth | effect corr | slope | JSD to R | slope (R) | largest share |
+|---|---|---|---|---|---|---|---|
+| s1 | **default** | 0.014 | 1.00 | 0.98 | 0.007 | 0.99 | 0.48 |
+| s1 | #7 (siginit1 + ridge + ref_first) | 0.014 | 1.00 | 0.97 | 0.008 | 0.99 | 0.48 |
+| s2 | **default** | 0.122 | 0.99 | 0.92 | 0.068 | 0.98 | 0.29 |
+| s2 | #7 (siginit1 + ridge + ref_first) | 0.110 | 0.99 | 0.93 | 0.066 | 0.98 | 0.29 |
+
+**The per-document optimizer** (`estep_check.py`, 1,000 poliblog5k documents at the
+#7 default fit's globals, cold-started): with spark-vi's settings (L-BFGS-B, gtol
+1e-4) the documents take a median 16 iterations, 90th percentile 22, at most 35; none
+reaches 50. With gtol 1e-8 the counts are the same and θ moves by at most 9e-6 (mean
+2e-9): SciPy's relative-reduction stop (about 2.2e-9) is the one that ends the
+search, as R's reltol (about 1.5e-8) does.
+
+Reading it:
+
+- **Each change is small, and together they move full batch toward R** (0.233 to
+  0.226), as R's choices should for a batch EM that reproduces R's. The pooled Γ
+  prior changes nothing measurable here: with 5,000 documents and 12 columns the
+  learned shrinkage is tiny against X'X (PR #6 measured R's implied penalty at
+  0.15-1.8 against a diagonal of at least 84). It matters for wide, thin designs.
+- **Under minibatch SVI the defaults land at 0.210, not #7's 0.185**, and reverting
+  any one of them gives 0.199-0.222: none of the three explains the difference, which
+  is which nearby optimum the stochastic path reaches. The MLlib stage's SVI fits
+  have spanned 0.18-0.22 under settings that are each equally R-like; no setting is
+  chosen here for landing nearer R.
+- **R's 20 I start weighs longer under SVI**: in R, and in full batch, the first M-step
+  replaces it; under SVI it is blended out over the first tens of steps. Kept, as R's
+  start; its effect is within the spread above.
+- **R's tolerance is not adopted.** At 1e-5 the full-batch fit runs 81 iterations
+  instead of 26, its topics keep sharpening (entropy 8.66 to 8.32 bits; R 9.00), and
+  it moves from 0.226 to 0.305. The sharpening is the Dirichlet q(β)'s: with the
+  topics read as a point estimate a run that long stays at 0.235 (PR #6). R's
+  bound has no such term; the two tolerances do not stop at comparable points.
+- **The warm start is not adopted**: it needs per-document state that the stateless,
+  sampled E-step does not keep, and the tighter optimizer shows the start does not
+  change the solution here.
+- **From R's own initialization** spark-vi now lands at JSD 0.016 from R, 20 of 20
+  pairs below 0.2, effect corr 1.00, slope 0.91: what is left between the two fits on
+  poliblog5k is the anchor choice (#8).
+
+## 2026-12-01 (#7): Σ a free covariance by default
+
+`OnlineSTMEstimator` now estimates Σ as a free covariance, R's `opt.sigma`
+(`estimateSigmaDiagonal` defaults to on; a gated fit keeps the unit diagonal). Same
+machine and versions as below. All runs are the MLlib stage at the example's settings
+(60 SVI steps, `subsamplingRate` 0.25, `learningOffset` 16) unless stated, with every
+other Param at its default, so the spectral start is at the corpus scale (#3).
+
+| spark-vi run | fit s | matched JSD median (min-max) | pairs < 0.2 / < 0.3 | top-10 overlap | topic entropy (bits) | largest share | rating OLS corr | slope | signs agree (all / big) | Σ diag median |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `i7-default`: the new default (free covariance) | 101 | 0.185 (0.048-0.402) | 11 / 16 | 0.5 | 9.35 | 0.45 | 0.76 | 0.70 | 16/20, 11/11 | 3.24 |
+| `i7-default-seed1` | 130 | 0.182 (0.048-0.402) | 11 / 16 | 0.5 | 9.34 | 0.45 | 0.75 | 0.69 | 16/20, 11/11 | 3.18 |
+| `i7-unit-diagonal`: `estimateSigmaDiagonal=False` (the previous default) | 96 | 0.187 (0.050-0.381) | 11 / 16 | 0.5 | 9.39 | 0.41 | 0.76 | 0.72 | 16/20, 11/11 | 1 |
+| `i7-full-batch`: the default, full batch, 100 iterations | 166 | 0.233 (0.055-0.523) | 7 / 15 | 0.4 | 8.58 | 0.34 | 0.75 | 0.69 | 17/20, 11/11 | 3.50 |
+
+R (spectral): 20 EM iterations, 54 s; topic entropy 9.00 bits, largest share 0.37,
+Σ diagonal median 6.54. Calibration, rerun: R spectral vs R LDA-init, median JSD
+0.314, 7 / 9 pairs below 0.2 / 0.3, rating corr 0.76, slope 0.53 (unchanged);
+`i7-default` seed 0 vs seed 1, median JSD 0.004, slope 1.01.
+
+Planted corpora (`synthetic.py`, full batch, at most 60 iterations; "corpus" is
+`OnlineSTM` at its defaults with the corpus scale, "+unit" the unit diagonal):
+
+| corpus | fit | JSD to truth | effect corr | slope | JSD to R | slope (R) | largest share | Σ diag median | fit s |
+|---|---|---|---|---|---|---|---|---|---|
+| s1 (true Σ diagonal 4) | R `stm` | 0.019 | 1.00 | 0.99 | 0 | 1 | 0.49 | 4.52 | 19 |
+| s1 | corpus+unit | 0.035 | 0.78 | 0.61 | 0.035 | 0.63 | 0.37 | 1 | 254 |
+| s1 | **corpus** (default) | 0.014 | 1.00 | 0.97 | 0.008 | 0.99 | 0.48 | 4.95 | 28 |
+| s2 (true Σ diagonal 2) | R `stm` | 0.081 | 0.98 | 0.93 | 0 | 1 | 0.31 | 2.53 | 87 |
+| s2 | corpus+unit | 0.102 | 0.98 | 0.94 | 0.058 | 0.99 | 0.23 | 1 | 56 |
+| s2 | **corpus** (default) | 0.110 | 0.99 | 0.93 | 0.066 | 0.98 | 0.29 | 2.72 | 72 |
+
+What moved: on poliblog5k, nothing that matters (the free covariance and the unit
+diagonal land 0.185 and 0.187 from R, effect slopes 0.70 and 0.72): Σ's diagonal
+settles at 3.2 instead of 1 (R's: 6.5), and the documents are a little more
+concentrated (largest share 0.45 against 0.41; R's 0.37). Where the true Σ is far
+from unit scale (s1) the free covariance is what recovers the covariate effects:
+slope 0.97 against the truth, against 0.61, and it lands 0.008 from R. Where it is
+near unit scale (s2) the two are within noise of each other (JSD to R 0.066 against
+0.058, slopes 0.98 and 0.99), and the free covariance's documents are closer to R's
+in concentration (largest share 0.29 against 0.23; R's 0.31). Gated fits are
+not covered by R and keep the unit diagonal by default (docs/design/stm.md).
+
+Two R choices that interact with this one, R's starting Σ = 20 I and its prior on
+Γ, are #9's.
+
+Two runs below. The first (2026-11-30, [below](#2026-11-30-the-first-run-before-the-fixes))
 found spark-vi's default fit farther from R than R's two initializations are from each
 other, and traced it to the scale of the spectral initialization. The second
 (2026-12-01) lists every material difference between the two implementations, measures

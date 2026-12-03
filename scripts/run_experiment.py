@@ -646,6 +646,8 @@ def build_stm_args(
     pin = effective.get("sigma_diagonal_pin")
     if pin is not None and float(pin) != 1.0:
         hardening += ["--sigma-diagonal-pin", str(float(pin))]
+    if effective.get("gated_sigma") is not None:
+        hardening += ["--gated-sigma", str(effective["gated_sigma"])]
     if effective.get("known_sex_only"):
         hardening.append("--known-sex-only")
     return common + [

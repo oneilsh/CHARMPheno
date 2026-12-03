@@ -30,6 +30,7 @@ def _make_target_stats(stm, S, N):
         "XtX": np.eye(P) * 100.0,
         "XtX_groups": np.zeros((0, P, P)),
         "XtMu": np.zeros((P, K)),
+        "MuSq": np.zeros(K),
         "residual_outer_stat": S,
         "n_pairs_stat": N,
         "n_docs_per_topic": np.full(K, float(N.max())),
@@ -49,7 +50,8 @@ def test_mstep_unit_diagonal_and_lazy_keeps_unsupported_pair():
     # Cross-pair (3,4) is unsupported (N=0) -> lazy-kept at its prior Σ value
     # (0 from the identity init); no completion. Diagonal pinned to 1 (block-wise).
     K = 5
-    stm = OnlineSTM(K=K, vocab_size=8, P=2, min_pair_support=2)
+    stm = OnlineSTM(K=K, vocab_size=8, P=2, min_pair_support=2,
+                    estimate_sigma_diagonal=False)
     rng = np.random.default_rng(0)
     eta = rng.standard_normal((40, K))
     S = eta.T @ eta

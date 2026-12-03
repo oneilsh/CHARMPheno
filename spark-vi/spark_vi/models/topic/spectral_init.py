@@ -179,9 +179,12 @@ def find_anchors(Q: np.ndarray, n: int, *, seed_rows=None,
     search picks R's 20 anchors and the initialization lands at median
     matched-topic JSD 0.003 from R's, against 0.07 with the marginal floor
     (benchmarks/stm_r_comparison/results.md). ``None`` (the default) keeps the
-    marginal floor, which corpora with widespread noise words need: on the planted
-    corpora of the STM tests the document-frequency floor lets noise words anchor
-    (docs/design/spectral-init.md).
+    marginal floor, which vocabularies with rare terms need: a term seen in a few
+    documents has a row estimated from those few, nearly pure by chance, and the
+    document-frequency floor lets it anchor. On the planted corpora of the STM tests
+    (noise terms in about 4 documents each) that costs 12 of 14 planted topics; on
+    20 Newsgroups R's anchors are such terms, and the marginal floor's topics were
+    more coherent and predicted held-out posts better (docs/design/spectral-init.md).
 
     Returns the ``n`` newly chosen anchor word ids in selection order.
     """

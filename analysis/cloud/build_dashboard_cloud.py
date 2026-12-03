@@ -766,7 +766,7 @@ def main(argv: list[str] | None = None) -> int:
                     _vector_to_stm_document,
                 )
                 stm_hardening = result.metadata.get("stm_hardening", {}) or {}
-                reference_id = 0 if stm_hardening.get("reference_topic") else None
+                reference_id = (stm_hardening.get("reference_index", 0) if stm_hardening.get("reference_topic") else None)
                 doc_df = bow_df.select("person_id", "features").join(
                     stm_cov_df.select(
                         "person_id", "source_cohort", "covariates"),
@@ -877,8 +877,8 @@ def main(argv: list[str] | None = None) -> int:
                     from dataclasses import replace as _dc_replace
 
                     stm_hardening = result.metadata.get("stm_hardening", {}) or {}
-                    theta_reference = (
-                        0 if stm_hardening.get("reference_topic") else None)
+                    theta_reference = (stm_hardening.get("reference_index", 0)
+                                       if stm_hardening.get("reference_topic") else None)
                     k_thresh = int(corpus.get("min_patient_count", 20))
 
                     # Self-contained STMDocument RDD (same assembly as the
@@ -973,8 +973,8 @@ def main(argv: list[str] | None = None) -> int:
                     from dataclasses import replace as _dc_replace
 
                     stm_hardening = result.metadata.get("stm_hardening", {}) or {}
-                    pg_reference = (
-                        0 if stm_hardening.get("reference_topic") else None)
+                    pg_reference = (stm_hardening.get("reference_index", 0)
+                                    if stm_hardening.get("reference_topic") else None)
 
                     # Self-contained STMDocument RDD (same assembly as the
                     # eta_scale / theta_histogram blocks: bow features +
@@ -1264,7 +1264,7 @@ def main(argv: list[str] | None = None) -> int:
                         stm_hardening = result.metadata.get("stm_hardening", {}) or {}
                         mps = int(result.metadata.get("min_pair_support")
                                   or stm_hardening.get("min_pair_support", 1))
-                        reference_id = 0 if stm_hardening.get("reference_topic") else None
+                        reference_id = (stm_hardening.get("reference_index", 0) if stm_hardening.get("reference_topic") else None)
                         R, ident = topic_correlation_identified(Sigma_corr, n_pairs, mps)
 
                         # eta_scale / eta_scale_diag were computed by the HOISTED

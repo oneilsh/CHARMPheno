@@ -58,6 +58,7 @@ nav:
       - STM covariates: design/stm-covariates.md
       - Spectral initialization: design/spectral-init.md
       - DAG-gated LDA: design/dag-gated.md
+  - Development history: development-history.md
   - Changelog: changelog.md
 
 markdown_extensions:

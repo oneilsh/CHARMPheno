@@ -17,6 +17,11 @@ d() { python "$HERE/differences.py" "$R" "$@" | tee -a "$OUT/summary.md"; }
 Rscript "$HERE/fit_r_stm.R" "$R" 20 500 Spectral
 Rscript "$HERE/fit_r_stm.R" "$OUT/r_lda" 20 500 LDA
 
+# Each section ran with the code of its date; a run without options takes the
+# stage's defaults of the day, so the earlier sections reproduce their numbers only at
+# their commit (the defaults have since changed: the corpus scale, #3; the free
+# covariance Sigma, #7). Their options still exist.
+
 # ---- 2026-11-30: the first run --------------------------------------------------
 # spark-vi vs R (spectral init); each line is one spark-vi fit, saved as
 # $R/sparkvi-<label>.npz
@@ -67,3 +72,35 @@ for spec in "s1 12 D=4000 V=1500 K=12 mean_len=120 sig2=4.0 seed=0" \
   python "$HERE/synthetic.py" fit "$OUT/$tag" "$k" legacy corpus legacy+cov corpus+cov \
       corpus+pin4 | tee -a "$OUT/summary.md"
 done
+
+# ---- 2026-12-01 (#7): Sigma a free covariance by default ---------------------------
+# compare.py sets only the options it is given, so these runs are the stage's defaults
+cmp "$R" --label i7-default
+cmp "$R" --label i7-default-seed1 --seed 1
+cmp "$R" --label i7-unit-diagonal --unit-diagonal
+cmp "$R" --label i7-full-batch --subsample 1.0 --iters 100
+cmp "$R/sparkvi-i7-default.npz" --candidate "$R/sparkvi-i7-default-seed1.npz" \
+    --label i7-seed0-vs-seed1
+python "$HERE/synthetic.py" fit "$OUT/s1" 12 corpus+unit corpus | tee -a "$OUT/summary.md"
+python "$HERE/synthetic.py" fit "$OUT/s2" 20 corpus+unit corpus | tee -a "$OUT/summary.md"
+
+# ---- 2026-12-01 (#9): R's starting Sigma, Gamma prior, reference topic, optimizer cap
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+d corpus base siginit1 ridge ref_first siginit1+ridge+ref_first tight tol5
+cmp "$R" --label i9-default
+cmp "$R" --label i9-siginit1 --sigma-init 1
+cmp "$R" --label i9-ridge --gamma-prior ridge
+cmp "$R" --label i9-ref0 --reference-index 0
+cmp "$R" --label i9-full-batch --subsample 1.0 --iters 100
+python "$HERE/estep_check.py" "$R/sparkvi-i7-default.npz" 1000 | tee -a "$OUT/summary.md"
+python "$HERE/synthetic.py" fit "$OUT/s1" 12 corpus corpus+siginit1+ridge+ref_first | tee -a "$OUT/summary.md"
+python "$HERE/synthetic.py" fit "$OUT/s2" 20 corpus corpus+siginit1+ridge+ref_first | tee -a "$OUT/summary.md"
+
+# ---- 2026-12-01 (#8): the anchor-candidate rule -----------------------------------
+python "$HERE/anchors.py" | tee -a "$OUT/summary.md"
+python "$HERE/corpora.py" make poliblog "$OUT/pb"
+python "$HERE/corpora.py" make ng "$OUT/ng"
+Rscript "$HERE/fit_r_corpus.R" "$OUT/pb" 20 "~ rating + s(day)"
+Rscript "$HERE/fit_r_corpus.R" "$OUT/ng" 20 "~ group"
+python "$HERE/corpora.py" fit "$OUT/pb" 20 rinit mean df5 | tee -a "$OUT/summary.md"
+python "$HERE/corpora.py" fit "$OUT/ng" 20 rinit mean df5 df20 df50 | tee -a "$OUT/summary.md"

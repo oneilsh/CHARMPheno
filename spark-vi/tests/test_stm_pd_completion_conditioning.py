@@ -162,7 +162,8 @@ def test_recovery_invariant_to_full_sigma_condition_number():
         # spurious |r|>1 entries a shorter fit had leaned on and slightly slows
         # convergence for one seed; by 100 iters all seeds settle within 1 topic.
         gp = fit_stm(docs, K=part.K, V=80, sigma_init=1.0, n_iter=100,
-                     seed=42, partition=part, reference_topic=False)
+                     seed=42, partition=part, reference_topic=False,
+                     estimate_sigma_diagonal=False)   # the unit-diagonal M-step under test
         beta = gp["lambda"] / gp["lambda"].sum(axis=1, keepdims=True)
         recs.append(planted_recovery(beta, planted))
         gps.append(gp)

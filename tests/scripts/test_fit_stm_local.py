@@ -113,7 +113,8 @@ def test_fit_stm_local_reference_topic_end_to_end(tmp_path):
     assert hardening["reference_topic"] is True
     assert hardening["spectral_init"] is False
     Gamma = load_result(out).global_params["Gamma"]
-    assert np.allclose(Gamma[:, 0], 0.0)               # reference column zeroed
+    ref = hardening["reference_index"]                # the last background topic (spark-vi 0.2.0)
+    assert np.allclose(Gamma[:, ref], 0.0)             # reference column zeroed
 
 
 @pytest.mark.slow
