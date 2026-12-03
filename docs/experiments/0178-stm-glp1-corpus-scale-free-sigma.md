@@ -1,7 +1,7 @@
 ---
 id: 178
 slug: stm-glp1-corpus-scale-free-sigma
-status: running
+status: done
 model_class: stm
 cohort: population_glp1
 cohort_def: population_glp1
@@ -72,3 +72,18 @@ the gated default (spark-vi #7 follow-up; ADR 0034 superseded in part) if all ho
 Otherwise the unit diagonal stays the gated default and the measured reason goes into
 spark-vi's STM design note. The 2.6× cost per iteration is recorded either way.
 
+**2026-12-03 — 600 iterations: all extension criteria met; free Σ becomes the gated
+default (ADR 0059).** Recovered M-step targets, iterations 500-600:
+
+1. Top-6 variance targets flat: 6 of 6 within 2 se (slopes per 100 iters / se: −0.02 / 0.49,
+   +5.3 / 3.5, +0.49 / 0.96, +0.92 / 1.4, −1.76 / 1.8, −1.07 / 0.82); levels 12-19, final
+   Σ / target 0.90-1.07. **Met.**
+2. Background median Σ_ii 2.10 -> 2.18 over 500-600 (+0.08 per 100; median target slope
+   +0.045). **Met** (narrowly).
+3. ELBO, last 50-iteration window: 0178 −8.67e6 vs 0177 −9.15e6 (5.3% ahead); 0177 has
+   stalled (−9.15e6 at 550 and 600), 0178 still rising. **Met.**
+
+Σ_var max overshot and came back: sglt2i 26.1 at 400 -> 19.5 at 600, glp1_ra 16.5 -> 13.6.
+Block medians at 600: background 2.18, glp1_ra 6.22, sglt2i 6.88. The largest-variance
+topics are sharp in both arms (top word 24-87% of the topic in 0178; 0177's sharpest
+53%). Minibatch noise in the target ~1.3% of level. Status: done. Insight 0107.

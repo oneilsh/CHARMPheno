@@ -1,7 +1,7 @@
 ---
 id: 177
 slug: stm-glp1-corpus-scale-unit-sigma
-status: running
+status: done
 model_class: stm
 cohort: population_glp1
 cohort_def: population_glp1
@@ -94,3 +94,6 @@ converged. Against 0164 (context, earlier CDR): foreground share of topic mass 4
 2.8%, Σ eigenvalue max 23.7 vs 22.7, eff_topics p50 12.6 vs 24.7. Read of the trend and
 the extension to 600 iterations: [0178](0178-stm-glp1-corpus-scale-free-sigma.md).
 
+**2026-12-03 — resumed to 600 iterations (reference arm of 0178's extension).** ELBO
+window means −9.39e6 (350), −9.22e6 (450), −9.15e6 (550 and 600): stalled. Σ_ii = 1
+throughout, by construction. Status: done; the decision is in 0178 / ADR 0059.

@@ -1,6 +1,6 @@
 # 0034 — STM Σ M-step becomes block-wise unit-diagonal (correlation matrix, no PD completion)
 
-**Status:** Accepted + Implemented (this branch, SDD arc)
+**Status:** Accepted + Implemented (this branch, SDD arc); superseded in part by [0059](0059-gated-stm-free-sigma-covariance-by-default.md) (no longer the default, 2026-12-03)
 **Date:** 2026-07-01
 
 ## Context
