@@ -1,7 +1,7 @@
 ---
 id: 180
 slug: stm-glp1-pairwise-gated-sigma
-status: planned
+status: done
 model_class: stm
 cohort: population_glp1
 cohort_def: population_glp1
@@ -38,3 +38,9 @@ Design, criteria and the other arm: [0179](0179-stm-glp1-factored-gated-sigma.md
 arm differs only in `gated_sigma: pairwise`, the gated Σ M-step 0177/0178 ran.
 
 ## Run log
+
+**2026-12-03 — 150 iterations.** Allowed-set Σ indefinite from iteration 44 (sglt2i) /
+59 (glp1_ra) to the end (final smallest eigenvalues −0.549 / −0.238; whole Σ −1.92);
+ELBO (last 20) −2.742e6, 0.9% behind 0179; foreground variances ~1.6× 0179's with
+erratic M-step targets. Figures and the read in
+[0179](0179-stm-glp1-factored-gated-sigma.md).

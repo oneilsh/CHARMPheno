@@ -44,3 +44,7 @@ oneilsh/spark-vi #20.
   (smallest eigenvalue ≈ −1.8 in both 0177 and 0178), and the per-document prior
   repair floors at λ_max·1e-10. #20 fixes the one crash this caused (an exactly
   singular Σ_AA); the conditioning question is not settled.
+  Addressed by spark-vi #21 (2026-12-03): gated fits take the factored
+  maximum-likelihood Σ M-step, PD on every allowed set by construction; on the
+  clinical corpus it stayed PD where the per-pair update went indefinite by iteration
+  44, at the same cost and a 0.9% better ELBO (exps 0179/0180, insight 0108).
