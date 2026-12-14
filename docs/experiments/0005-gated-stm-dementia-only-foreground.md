@@ -18,6 +18,9 @@ background_k: 30
 foreground: "dementia:10"
 group_var: source_cohort
 max_iter: 100
+# pinned 2026-12-14: the run used the driver defaults of the time (unit-diagonal Σ, start I); the driver now defers to spark-vi's free Σ
+sigma_init: 1.0
+estimate_sigma_diagonal: false
 ---
 
 # Gated STM: drop the majority (cancer) foreground block

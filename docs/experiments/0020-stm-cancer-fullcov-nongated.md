@@ -19,6 +19,8 @@ sigma_init: 1.0
 reference_topic: true
 spectral_init: true
 spectral_method: dense
+# pinned 2026-12-14: the run used the driver defaults of the time (unit-diagonal Σ, start I); the driver now defers to spark-vi's free Σ
+estimate_sigma_diagonal: false
 ---
 
 # STM cancer demo: first full-covariance Σ run — non-gated

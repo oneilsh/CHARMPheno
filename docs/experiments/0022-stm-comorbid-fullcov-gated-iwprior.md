@@ -25,6 +25,8 @@ spectral_method: dense
 min_pair_support: 10
 sigma_prior_scale: 2.0
 sigma_prior_count: 100.0
+# pinned 2026-12-14: the run used the driver defaults of the time (unit-diagonal Σ, start I); the driver now defers to spark-vi's free Σ
+estimate_sigma_diagonal: false
 ---
 
 # STM comorbid (cancer + dementia): gated full-Σ + inverse-Wishart prior (conditioning fix)

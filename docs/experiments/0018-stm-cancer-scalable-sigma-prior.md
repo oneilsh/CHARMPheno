@@ -21,6 +21,8 @@ spectral_init: true
 spectral_method: scalable
 sigma_prior_scale: 10.0
 sigma_prior_count: 2000.0
+# pinned 2026-12-14: the run used the driver defaults of the time (unit-diagonal Σ, start I); the driver now defers to spark-vi's free Σ
+estimate_sigma_diagonal: false
 ---
 
 # STM cancer demo: scalable spectral + Σ-prior top-up (the shrinkage fix for the one runaway topic)

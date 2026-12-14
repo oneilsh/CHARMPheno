@@ -2063,3 +2063,43 @@ class TestMaxIterOverride:
         for bad in (0, -1):
             with pytest.raises(SystemExit):
                 rx._apply_max_iter_override({"max_iter": 50}, bad)
+
+
+def _stm_eff(**extra):
+    eff = {
+        "source_table": "condition_era", "doc_unit": "patient",
+        "doc_min_length": 1, "K": 40, "max_iter": 2, "vocab_size": 100,
+        "min_df": 2, "min_patient_count": 20, "subsampling_rate": 1.0,
+        "tau0": 64.0, "kappa": 0.7, "save_interval": 5, "person_mod": 4,
+        "covariate_formula": "~ C(sex) + age", "categorical_cols": ["sex"],
+        "continuous_cols": ["age"],
+    }
+    eff.update(extra)
+    return eff
+
+
+def test_build_stm_args_leaves_sigma_model_to_spark_vi_when_unset(monkeypatch):
+    """No estimate_sigma_diagonal / sigma_init in effective -> neither flag is emitted,
+    so spark-vi's defaults (free covariance, its own start) apply."""
+    import run_experiment
+    monkeypatch.setattr(run_experiment, "_require_workspace_env",
+                        lambda: ("proj.ds", "billing"))
+    args = run_experiment.build_stm_args(_stm_eff(), out_dir="/tmp/out")
+    assert not any(a.endswith("estimate-sigma-diagonal") for a in args)
+    assert "--sigma-init" not in args
+
+
+def test_build_stm_args_emits_an_explicit_sigma_model(monkeypatch):
+    """An explicit choice is passed through, False included (the unit-diagonal
+    correlation, which past experiments pin)."""
+    import run_experiment
+    monkeypatch.setattr(run_experiment, "_require_workspace_env",
+                        lambda: ("proj.ds", "billing"))
+    off = run_experiment.build_stm_args(
+        _stm_eff(estimate_sigma_diagonal=False, sigma_init=1.0), out_dir="/tmp/out")
+    assert "--no-estimate-sigma-diagonal" in off
+    assert off[off.index("--sigma-init") + 1] == "1.0"
+    on = run_experiment.build_stm_args(
+        _stm_eff(estimate_sigma_diagonal=True), out_dir="/tmp/out")
+    assert "--estimate-sigma-diagonal" in on
+

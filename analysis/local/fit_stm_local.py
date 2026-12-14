@@ -136,10 +136,13 @@ def main(argv=None) -> int:
                    help="K-1 reference parameterization (default on, insight 0030; "
                         "--no-reference-topic to disable).")
     p.add_argument("--estimate-sigma-diagonal", action=argparse.BooleanOptionalAction,
-                   default=False,
-                   help="Estimate the block-wise Σ per-topic variance instead of "
-                        "pinning the diagonal to 1 (recovers the natural η-scale for "
-                        "generation; default off = ADR 0034 unit-diagonal).")
+                   default=None,
+                   help="Sigma model. Unset (default): spark-vi decides, a free "
+                        "covariance as R's stm unless --estimate-global-scale or a "
+                        "--sigma-diagonal-pin other than 1 asks for a correlation-based "
+                        "model. --no-estimate-sigma-diagonal: the unit-diagonal "
+                        "correlation (ADR 0034; this driver's default before spark-vi "
+                        "0.2.0).")
     p.add_argument("--estimate-global-scale", action=argparse.BooleanOptionalAction,
                    default=False,
                    help="Pooled global η-variance scale τ² (Σ=τ²·R); A1 softmax-temperature. "

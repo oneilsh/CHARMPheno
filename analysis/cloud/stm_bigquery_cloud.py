@@ -196,8 +196,10 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="Comma-separated categorical column names in the formula.")
     p.add_argument("--continuous-cols", required=True,
                    help="Comma-separated continuous column names in the formula.")
-    p.add_argument("--sigma-init", type=float, default=1.0,
-                   help="Initial diagonal Sigma for the topic-covariate prior.")
+    p.add_argument("--sigma-init", type=float, default=None,
+                   help="Initial diagonal Sigma for the topic-covariate prior. Unset "
+                        "(default): spark-vi's start, 20 for a non-gated free covariance "
+                        "(R's stm) and 1 otherwise.")
     p.add_argument("--sigma-ridge", type=float, default=1e-6,
                    help="Ridge regularisation added to Sigma diagonal.")
     p.add_argument("--min-pair-support", type=int, default=1,
@@ -210,10 +212,13 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="K-1 reference parameterization (default on, insight 0030; "
                         "--no-reference-topic to disable).")
     p.add_argument("--estimate-sigma-diagonal", action=argparse.BooleanOptionalAction,
-                   default=False,
-                   help="Estimate the block-wise Σ per-topic variance instead of "
-                        "pinning the diagonal to 1 (recovers the natural η-scale for "
-                        "generation; default off = ADR 0034 unit-diagonal).")
+                   default=None,
+                   help="Sigma model. Unset (default): spark-vi decides, a free "
+                        "covariance as R's stm unless --estimate-global-scale or a "
+                        "--sigma-diagonal-pin other than 1 asks for a correlation-based "
+                        "model. --no-estimate-sigma-diagonal: the unit-diagonal "
+                        "correlation (ADR 0034; this driver's default before spark-vi "
+                        "0.2.0).")
     p.add_argument("--estimate-global-scale", action=argparse.BooleanOptionalAction,
                    default=False,
                    help="Pooled global η-variance scale τ² (Σ=τ²·R); A1 softmax-temperature. "

@@ -119,3 +119,16 @@ def test_parse_args_sigma_diagonal_pin_set():
         "--sigma-diagonal-pin", "5.0",
     ])
     assert args.sigma_diagonal_pin == 5.0
+
+
+def test_parse_args_sigma_model_defaults_to_unset():
+    """--estimate-sigma-diagonal and --sigma-init default to None, which
+    OnlineSTMEstimator drops, so spark-vi picks the Sigma model (a free covariance)
+    and its start; explicit values still parse."""
+    from stm_bigquery_cloud import parse_args
+    args = parse_args(_REQUIRED_ARGS)
+    assert args.estimate_sigma_diagonal is None
+    assert args.sigma_init is None
+    args = parse_args(_REQUIRED_ARGS + ["--no-estimate-sigma-diagonal", "--sigma-init", "1"])
+    assert args.estimate_sigma_diagonal is False
+    assert args.sigma_init == 1.0

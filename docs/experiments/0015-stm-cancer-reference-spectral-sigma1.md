@@ -18,6 +18,8 @@ max_iter: 300
 sigma_init: 1.0
 reference_topic: true
 spectral_init: true
+# pinned 2026-12-14: the run used the driver defaults of the time (unit-diagonal Σ, start I); the driver now defers to spark-vi's free Σ
+estimate_sigma_diagonal: false
 ---
 
 # STM cancer demo: reference + spectral init at the default sigma_init=1 (the decisive test)

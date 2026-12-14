@@ -22,6 +22,8 @@ group_var: source_cohort
 max_iter: 200
 sigma_init: 1.0
 sigma_diagonal_pin: 12.0
+# pinned 2026-12-14: the run used the driver defaults of the time (unit-diagonal Σ, start I); the driver now defers to spark-vi's free Σ
+estimate_sigma_diagonal: false
 ---
 
 # Experiment 0042 — refit round 2: gated STM fit AT Sigma = 12*R (ratchet vs fixed point)

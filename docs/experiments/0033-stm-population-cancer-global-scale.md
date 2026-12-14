@@ -30,6 +30,8 @@ spectral_method: dense
 min_pair_support: 10
 estimate_global_scale: true
 global_scale_step_cap: 1.2
+# pinned 2026-12-14: the run used the driver defaults of the time (unit-diagonal Σ, start I); the driver now defers to spark-vi's free Σ
+estimate_sigma_diagonal: false
 ---
 
 # Experiment 0033 — Population-cancer gated STM with a pooled global variance scale (A1)

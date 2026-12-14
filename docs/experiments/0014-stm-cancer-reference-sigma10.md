@@ -17,6 +17,8 @@ K: 40
 max_iter: 300
 sigma_init: 10.0
 reference_topic: true
+# pinned 2026-12-14: the run used the driver defaults of the time (unit-diagonal Σ, start I); the driver now defers to spark-vi's free Σ
+estimate_sigma_diagonal: false
 ---
 
 # STM cancer demo: K−1 reference at sigma_init=10 (init-robustness sweep)

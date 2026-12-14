@@ -19,6 +19,9 @@ continuous_cols: [age]
 random_seed: 42
 cache_uri: hdfs:///user/dataproc/charm/covariates_cache
 print_topics_every: 10
+# pinned 2026-12-14: the run used the driver defaults of the time (unit-diagonal Σ, start I); the driver now defers to spark-vi's free Σ
+sigma_init: 1.0
+estimate_sigma_diagonal: false
 ---
 
 # Control: non-gated STM on the dementia arm alone (isolate model class vs. gating)

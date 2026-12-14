@@ -27,6 +27,8 @@ sigma_init: 1.0
 reference_topic: true
 spectral_init: false
 min_pair_support: 10
+# pinned 2026-12-14: the run used the driver defaults of the time (unit-diagonal Σ, start I); the driver now defers to spark-vi's free Σ
+estimate_sigma_diagonal: false
 ---
 
 # 0165 — STM on population_glp1 (exp 0044's configuration), random init

@@ -637,8 +637,13 @@ def build_stm_args(
         hardening.extend(["--spectral-min-doc-freq", str(effective["spectral_min_doc_freq"])])
     if effective.get("min_pair_support") is not None:
         hardening.extend(["--min-pair-support", str(effective["min_pair_support"])])
-    if effective.get("estimate_sigma_diagonal"):
-        hardening.append("--estimate-sigma-diagonal")
+    # Σ model: emit only an explicit choice; unset leaves spark-vi's default (a free
+    # covariance unless a correlation-based model is asked for).
+    esd = effective.get("estimate_sigma_diagonal")
+    if esd is not None:
+        hardening.append("--estimate-sigma-diagonal" if esd else "--no-estimate-sigma-diagonal")
+    if effective.get("sigma_init") is not None:
+        hardening += ["--sigma-init", str(effective["sigma_init"])]
     if effective.get("estimate_global_scale"):
         hardening.append("--estimate-global-scale")
     if "global_scale_step_cap" in effective:
@@ -654,7 +659,6 @@ def build_stm_args(
         "--covariate-formula", str(effective["covariate_formula"]),
         "--categorical-cols", ",".join(effective.get("categorical_cols", [])),
         "--continuous-cols", ",".join(effective.get("continuous_cols", [])),
-        "--sigma-init", str(effective.get("sigma_init", 1.0)),
         "--sigma-ridge", str(effective.get("sigma_ridge", 1e-6)),
         "--lbfgs-max-iter", str(effective.get("lbfgs_max_iter", 50)),
         "--lbfgs-tol", str(effective.get("lbfgs_tol", 1e-4)),

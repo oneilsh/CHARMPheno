@@ -39,7 +39,9 @@ top_n_codes_for_npmi: 20
 # STM uses random_seed (not 'seed'); null = nondeterministic, set in
 # experiment frontmatter for reproducibility.
 random_seed: null
-sigma_init: 1.0
+# sigma_init and estimate_sigma_diagonal are deliberately absent: unset, spark-vi picks
+# the Sigma model (a free covariance, as R's stm) and its start (20 for a non-gated
+# free fit, else 1). Set either in front matter to override.
 sigma_ridge: 1.0e-6
 lbfgs_max_iter: 50
 lbfgs_tol: 1.0e-4

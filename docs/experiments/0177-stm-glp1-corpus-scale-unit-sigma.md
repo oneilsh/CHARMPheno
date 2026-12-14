@@ -28,6 +28,8 @@ reference_topic: true
 spectral_init: true
 spectral_method: dense
 min_pair_support: 10
+# pinned 2026-12-14: the run used the driver defaults of the time (unit-diagonal Σ, start I); the driver now defers to spark-vi's free Σ
+estimate_sigma_diagonal: false
 ---
 
 # 0177 — STM on population_glp1, corpus-scale spectral start + new Hessian repair, unit-diagonal Σ (reference arm)
