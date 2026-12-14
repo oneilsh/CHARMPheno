@@ -7,6 +7,77 @@ CHARMPheno. Nothing here has been built yet. This is a plan and an inventory.
 
 ---
 
+## 0. Bootstrap: read this first
+
+**Reading the source repository.** CHARMPheno is `https://github.com/oneilsh/CHARMPheno`.
+This file lives on branch `claude/dismech-ribbon`. Everything cited as `main:path` lives
+on `main`. Read either branch without checking it out:
+
+```bash
+git clone https://github.com/oneilsh/CHARMPheno && cd CHARMPheno
+git fetch origin main claude/dismech-ribbon
+git show origin/main:analysis/cloud/mondo_usage_cloud.py | less
+git show origin/claude/dismech-ribbon:charmpheno/charmpheno/mondo/native_dag.py | less
+```
+
+CHARMPheno's `AGENTS.md` (on `claude/dismech-ribbon`) holds the conventions this work
+inherits: the egress floor, the cluster rules, and the docs discipline of experiments,
+insights, ADRs and reports. Read its "Operational invariants" and "Cluster practices"
+sections. **Do not edit CHARMPheno itself from the new session.** Copy what you harvest.
+
+**What the dashboard driver pulls in from CHARMPheno.** `main:analysis/cloud/mondo_usage_cloud.py`
+is not standalone. Its `main()` imports:
+
+- `charmpheno.omop.bigquery.load_omop_bigquery`;
+- `anchor_selection_cloud._download_cached` (the Mondo KG-TSV download and cache) and
+  `_read_bq` (BigQuery table reads), both from `main:analysis/cloud/anchor_selection_cloud.py`;
+- `mondo_to_omop_mapping` (the port).
+
+Its pure helpers (ladder pieces, disclosure, payload assembly, HPO parsing) have no
+CHARMPheno dependencies. The topic-model port `omop_mapping.py` imports
+`spark_vi.dag.ops.descendants` (a plain transitive closure). Replace that import, or
+copy the function; don't depend on spark-vi for it.
+
+**How it runs today.**
+
+- On the AoU Dataproc cluster as
+  `make -C analysis/cloud exp ID=<n>`, with `model_class: mondo_usage` in the experiment
+  front matter.
+- `main:scripts/run_experiment.py` maps that class to the driver and turns the front matter
+  into flags. See exp 0120's front matter in §2a for a working configuration.
+- Outputs go to the run directory. They are copied by hand into `mondo-usage-dashboard/`
+  after a disclosure check, then deployed to GitHub Pages at `/mondo-aou-usage/` by
+  `main:.github/workflows/dashboard.yml` (the "Add Mondo-usage dashboard" step).
+- The new repository needs its own run harness and Pages workflow. Port the minimal parts;
+  don't pull in the topic-model dashboard.
+
+**Suggested first steps in the new repository.**
+
+1. Write the new repo's `AGENTS.md`:
+   - egress floor;
+   - no patient data;
+   - cluster rules;
+   - docs discipline;
+   - pin the versions in §8.
+2. Port the mapping core into one package: the mondo2omop port, the ladder, and the three
+   guards from `native_dag.py`. Rungs and guards are switchable, and the identity tuple from
+   §4 is declared. Carry the tests over from both branches.
+3. Port the dashboard driver, its run harness, and the static page with its Pages workflow.
+   Reproduce exp 0120's aggregates with the guards **off**. That's the equivalence check.
+4. Turn the guards on and produce the before/after comparison (§7.1). This is the first new
+   result.
+5. In parallel, do the reading in §6 and settle §9.1 (the OHDSI relationship) with the
+   maintainer before the design goes further.
+
+**Not in this file.**
+
+- The colleagues' "Mondo AoU Paper Planning" notes are summarized in §7, not reproduced.
+  Ask the maintainer for the original.
+- The new repository's name and location are the maintainer's call.
+- Items marked *not yet verified* came from summaries; check them before relying on them.
+
+---
+
 ## 1. Why a separate paper (and repository)
 
 CHARMPheno's topic-model work (DAG-gated LDA over Mondo) needs a Mondo → OMOP mapping, and
