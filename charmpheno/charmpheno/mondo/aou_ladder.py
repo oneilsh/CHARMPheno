@@ -8,7 +8,7 @@ sized in aou-on-mondo's experiments 2026-12-15-1936-label-sizing, -2021-label-ru
      tokens stay `condition_era` counts;
   2. a term's own ICD code labels that term first (source-exact);
   3. otherwise the standard concept's exact Mondo terms, under the release guards
-     (guards-v4, with subtype capture);
+     (guards-v5: subtype capture, and the most-specific guard at the exact steps);
   4. codes with an exact HPO term (HPO 2026-06-23 xrefs) are phenotypes: they do not
      climb;
   5. everything else climbs to its nearest mapped SNOMED ancestor.
@@ -165,6 +165,8 @@ def build_aou_label_inputs(spark, *, cdr, billing, mondo_version="2026-06-02",
         "n_code_rows_outside_branch": int(n_outside),
         **{k: rep[k] for k in ("n_xref_excluded", "n_maps_to_excluded",
                                "n_subtype_capture_links", "n_multimap_dropped",
+                               "n_most_specific_standard_codes",
+                               "n_most_specific_source_codes",
                                "n_flagged_links_in_release")
            if k in rep},
     }
@@ -207,7 +209,8 @@ def format_aou_build_report(stats) -> str:
             f"{stats['n_hpo_claimed_codes']:,}) | coded terms {stats['n_coded_terms']:,}"
             f" -> subgraph {stats['n_nodes']:,} nodes ({stats['n_top']:,} top, "
             f"{stats['n_multi_parent']:,} multi-parent) | subtype-capture links "
-            f"{stats.get('n_subtype_capture_links', 0)}")
+            f"{stats.get('n_subtype_capture_links', 0)} | most-specific standard codes "
+            f"{stats.get('n_most_specific_standard_codes', 0)}")
 
 
 def load_condition_label_events(spark, *, cdr, billing, person_mod=None):

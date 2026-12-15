@@ -4,7 +4,7 @@ slug: aou-mondo-labels-model-of-record
 status: planned
 model_class: dag_gated
 # 0175 with the clinical paper's label space: labels from the vendored aou-on-mondo
-# ladder on condition_occurrence (source-exact first, guards-v4, HPO rung) and the
+# ladder on condition_occurrence (source-exact first, guards-v5, HPO rung) and the
 # measurement domain without bare-presence tokens. Plan 2026-12-15-aou-mondo-labels.
 cohort: population_mondo_all
 cohort_def: population_mondo_all
@@ -57,7 +57,7 @@ spark_conf:
   spark.executor.instances: 20
   spark.excludeOnFailure.timeout: 10m
   spark.cleaner.periodicGC.interval: "5min"
-mondo_ladder: aou            # aou-on-mondo e6cdbf1 (guards-v4), vendored
+mondo_ladder: aou            # aou-on-mondo 9b0ecb2 (guards-v5), vendored
 hpo_version: 2026-06-23      # the HPO rung's xrefs
 measurement_presence: false  # drop the "measured" tokens (physical measurements, range-less labs)
 ---
@@ -78,8 +78,11 @@ repository):
 1. labels come from `condition_occurrence`; tokens stay `condition_era` counts;
 2. a term's own ICD code labels that term first (source-exact). This removes
    over-specific subtype labels such as moyamoya disease 1 from a general code;
-3. otherwise the standard concept's exact terms, under guards-v4. guards-v4 adds
-   subtype capture: 27 links where a general SNOMED concept sat on a subtype;
+3. otherwise the standard concept's exact terms, under guards-v5. guards-v4 added
+   subtype capture: 27 links where a general SNOMED concept sat on a subtype.
+   guards-v5 adds the most-specific guard: a code that reaches a Mondo term and that
+   term's ancestor keeps only the term (44 OHDSI standard concepts on the v9
+   vocabulary; aou-on-mondo experiment `2026-12-15-2149-mapping-stats`, run 2);
 4. codes with an exact HPO term do not climb. This removes about 1.02M climbed
    symptom-into-disorder labels for 13 nodes at support 100;
 5. everything else climbs.
@@ -102,8 +105,8 @@ moves (a new corpus), and the conversion sidecar rebuilds under the aou identity
 
 0181 **replaces 0175 as the model of record** if all of these hold:
 
-1. **Build sanity:** the `[aou-ladder]` receipt names guards-v4 and 27 subtype-capture
-   links, and the kept node set is within ±10% of 0175's 3,229.
+1. **Build sanity:** the `[aou-ladder]` receipt names guards-v5, 27 subtype-capture
+   links and 44 most-specific standard codes, and the kept node set is within ±10% of 0175's 3,229.
 2. **Starvation:** blocks with supportFraction > 0.9 / > 0.5 before the drop are no
    more than 0175's + 5% (195 / 195).
 3. **Coherence:** median NPMI per exported domain (pair minimum 20), paired by Mondo id,
@@ -132,6 +135,12 @@ L=$RUNS_DIR/0181-aou-mondo-labels-model-of-record/job_log.md
 nohup bash scripts/jobs/exp_0181.sh > "$L" 2>&1 &
 sleep 5; ls -la "$L"; tail -f "$L"
 ```
+
+## Run log
+
+- 2026-12-15: before the first run, the vendored mapping moved from guards-v4 (e6cdbf1)
+  to guards-v5 (9b0ecb2), so the run uses the released mapping. Criterion 1 updated to
+  match (written before any run).
 
 ## Results
 

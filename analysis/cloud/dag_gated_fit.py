@@ -1471,7 +1471,7 @@ def parse_args(argv=None):
     p.add_argument("--mondo-ladder", choices=("aou", "native"), default="aou",
                    help="The code ladder the labels come from. 'aou' (default since "
                         "2026-12-15, plan 2026-12-15-aou-mondo-labels): the vendored "
-                        "aou-on-mondo ladder (source-exact first, guards-v4, HPO rung), "
+                        "aou-on-mondo ladder (source-exact first, guards-v5, HPO rung), "
                         "labels from condition_occurrence. 'native': CHARMPheno's own "
                         "ladder on condition_era (native-mondo-v7; exp 0175 and before; a "
                         "re-readout of such a run reads 'native' from its manifest).")

@@ -14,10 +14,14 @@ never a database handle, so its decisions can be tested and reported on directly
   4. `subtype_capture_rows` (guards-v4): a general SNOMED concept that Mondo lists as a
      subtype's `same_as`, while the subtype's Mondo ancestor has its own ICD code mapping
      to it, goes back to the ancestor.
+  5. `nested_term_pairs` (guards-v5): when one code reaches a Mondo term and that term's
+     Mondo ancestor at an exact rung, the ancestor is dropped for that code. The climb
+     already reduces its ties the same way (`ladder.reduce_tie_map`).
 
 The build applies them in this order (`aou_mondo.build`): xref exclusions, hierarchy
 scores (computed on the mapping before the curated link exclusions, so scores do not
-depend on the review), curated 'Maps to' exclusions, subtype capture, multi-map guard.
+depend on the review), curated 'Maps to' exclusions, subtype capture, multi-map guard,
+most-specific terms.
 
 Two kinds of curated entry, because there are two kinds of error:
 
@@ -360,3 +364,34 @@ def subtype_capture_rows(rows, parent_adj):
     kept = [r for r in rows if (r[0], r[3]) not in captured]
     dropped = [r for r in rows if (r[0], r[3]) in captured]
     return kept, dropped, captured
+
+
+def nested_term_pairs(pairs, parent_adj) -> dict:
+    """The MOST-SPECIFIC rule for the exact rungs (guards-v5). Pure.
+
+    `pairs` are `(key, mondo_id)`: a code (a source concept at step 1, an OHDSI standard
+    concept at step 2) and a term it reaches. When a code reaches a term t and also a
+    strict Mondo ancestor a of t, the pair (key, a) is redundant (a person labelled t has
+    a through the Mondo hierarchy) and makes the mapping say the code is both the
+    specific and the general disease. The climb has always dropped such ancestors from
+    its ties (`ladder.reduce_tie_map`); this applies the same rule to the exact rungs, so
+    no code is ever mapped to a term together with that term's ancestor. On CDR v9 it
+    touches 44 OHDSI standard concepts at step 2 and none at step 1 (experiment
+    2026-12-15-2149-mapping-stats, run 2).
+
+    Returns `{(key, ancestor): descendant}` for each pair to drop, naming one more
+    specific term the code keeps (the lowest id)."""
+    from aou_mondo.graph import AncestorMemo
+    groups: dict = {}
+    for k, t in pairs:
+        groups.setdefault(k, set()).add(str(t))
+    anc = AncestorMemo(parent_adj)
+    drop: dict = {}
+    for k, terms in groups.items():
+        if len(terms) < 2:
+            continue
+        for t in sorted(terms):
+            below = sorted(s for s in terms if s != t and anc.is_ancestor(t, s))
+            if below:
+                drop[(k, t)] = below[0]
+    return drop

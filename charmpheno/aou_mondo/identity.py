@@ -35,13 +35,20 @@ guards-v4 (2026-12-15): the subtype-capture guard is ON by default
     experiment 2026-12-15-2021-label-rules). `GUARD_SETTINGS["guards_v3_equivalent"]`
     reproduces v3. `Rungs.climb_disorders_only` stays an option, off by default (a
     near no-op on CDR v9).
+guards-v5 (2026-12-15): the most-specific guard is ON by default (`Guards.most_specific`,
+    `guards.nested_term_pairs`): at the two exact rungs, a code that reaches a Mondo term
+    and that term's Mondo ancestor keeps only the more specific term, as the climb's tie
+    reduction already did. So no code is mapped to a term together with its ancestor. On
+    CDR v9 it touches 44 OHDSI standard concepts at step 2 and no source code (experiment
+    2026-12-15-2149-mapping-stats, run 2). `GUARD_SETTINGS["guards_v4_equivalent"]`
+    reproduces v4.
 """
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
 PACKAGE_VERSION = "0.1.0"
-GUARD_VERSION = "guards-v4"
+GUARD_VERSION = "guards-v5"
 
 # The shared basis with the clinical paper (AGENTS.md "Version pins"). Changing one is
 # an ADR.

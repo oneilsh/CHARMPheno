@@ -130,5 +130,5 @@ def test_build_on_a_synthetic_world(spark):
     assert src == {(900, DIS)}
     assert std == {(10, DIS), (11, DIS)}            # 11 climbs to the disorder
     assert set(inp.dag) == {DIS, ROOT} and OTHER not in inp.dag   # 99 is not carried
-    assert inp.stats["identity"]["guard_version"] == "guards-v4"
+    assert inp.stats["identity"]["guard_version"] == "guards-v5"
     assert "subtype_capture" in inp.stats["identity"]["guards"]
