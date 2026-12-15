@@ -112,9 +112,13 @@ _SNOMED_BASE = dict(
 # named `spark_vi.readout.labels`, which moved to `charmpheno.readout.labels`; the
 # one-line docstring fix moves `assembly_src`, so all four hashes moved at once.
 # Docstring only; no corpus change.
-_SNOMED_KEY = "8981166ca254f205"
-_SNOMED_EVER_KEY = "a11469b472bd451a"              # gate_attestation=ever
-_SNOMED_LOOKBACK_KEY = "b68ea974ac34e722"      # lookback windowing + strip both
+# RE-PINNED 2026-12-15 (CACHE DROP, plan 2026-12-15-aou-mondo-labels): the measurement
+# loader gained `measurement_presence` (`bigquery.py`, folded through
+# corpus_code_version), so all four hashes moved at once. Default True keeps every
+# corpus's content; only `measurement_presence=False` changes a corpus.
+_SNOMED_KEY = "24fb0cf178a818dc"
+_SNOMED_EVER_KEY = "073b845c48ac6e33"              # gate_attestation=ever
+_SNOMED_LOOKBACK_KEY = "515c641419252a38"      # lookback windowing + strip both
 
 
 def test_existing_snomed_keys_are_byte_identical():
@@ -157,7 +161,11 @@ _MD_BASE = dict(_SNOMED_BASE, multidomain=True, extra_domains=("drug",),
 # as `mondo_bundle_src`. The SNOMED pins do not move (the fold is Mondo-only).
 # Re-pinned 2026-11-24 (CACHE DROP, ADR 0054): the `case_finding_assembly.py`
 # docstring fix (`spark_vi.readout.labels` -> `charmpheno.readout.labels`).
-_MONDO_NATIVE_KEY = "163ae51348cab77e"
+# Re-pinned 2026-12-15 (CACHE DROP, plan 2026-12-15-aou-mondo-labels): the label seams
+# for the aou-on-mondo ladder (`multi_domain.py`: `label_raw`; `bundle_assembly.py`:
+# the gate keeps the source concept) move `multi_domain_src` and `mondo_bundle_src`.
+# A native corpus is unchanged in content; the SNOMED pins do not move.
+_MONDO_NATIVE_KEY = "0963b65ce30e2a8b"
 
 
 def test_the_native_mondo_key_is_byte_identical():
@@ -630,6 +638,39 @@ def test_mondo_load_or_build_misses_once_then_hits(spark, tmp_path, capsys,
 
 
 
+
+@pytest.mark.slow
+def test_aou_ladder_spec_builds_labels_from_occurrence(spark, tmp_path, monkeypatch):
+    """`mondo_ladder: aou` (plan 2026-12-15-aou-mondo-labels): the seam builds the aou
+    inputs (with the HPO release), hands the assembler the occurrence label frame and
+    the source-aware provider, and keys apart from the native corpus."""
+    from charmpheno.mondo import aou_ladder as al
+    spec = dict(_MONDO_SPEC, mondo_ladder="aou", hpo_version="2026-06-23")
+    built = _md_bundle(spark)
+    sentinel = object()
+    monkeypatch.setattr(al, "load_condition_label_events",
+                        lambda spark_, **kw: sentinel)
+    monkeypatch.setattr(al, "format_aou_build_report", lambda s: "aou build")
+    seen = {}
+
+    def _build(spark_, **kw):
+        seen["build"] = kw
+        return al.AouLabelInputs(dag=dict(_DAG), code_map_sdf=object(),
+                                 source_map_sdf=object(), node_ids=sorted(_DAG),
+                                 names=dict(_NAME_BY_ID), stats={"n_nodes": 3})
+
+    def _assemble(spark_, **kw):
+        seen["assemble"] = kw
+        return built
+
+    gpc.multidomain_load_or_build(spark, spec, cache_uri=f"file://{tmp_path}/c",
+                                  _build_inputs=_build, _assemble=_assemble)
+    assert seen["build"]["hpo_version"] == "2026-06-23"
+    assert seen["assemble"]["label_raw"] is sentinel
+    assert seen["assemble"]["label_date_col"] == al.LABEL_DATE_COL
+    assert gpc.multidomain_cache_key(spec) != gpc.multidomain_cache_key(_MONDO_SPEC)
+
+
 # --------------------------------------------------------------------------- #
 # The re-readout: same key, load-or-BUILD, and the drift gate.                 #
 # --------------------------------------------------------------------------- #
@@ -975,3 +1016,22 @@ def test_readout_aborts_when_the_rebuilt_corpus_drifted(patched_spark, tmp_path,
     assert "DRIFTED since the fit" in out
     assert "domain 1: the fit's lambda is V=5 wide" in out
     assert not (run / "results_readout.json").exists()
+
+
+def test_the_aou_ladder_is_folded_only_on_its_path():
+    """`mondo_ladder="aou"` (plan 2026-12-15-aou-mondo-labels) folds the ladder's
+    identity: a different identity is a different corpus, and the native key does not
+    see the new fields."""
+    k = ccache.compute_bundle_cache_key
+    a = k(**dict(_MD_BASE, mondo_ladder="aou", aou_mondo="guards=guards-v4"))
+    b = k(**dict(_MD_BASE, mondo_ladder="aou", aou_mondo="guards=guards-v5"))
+    assert a != b and a != _MONDO_NATIVE_KEY
+    assert k(**dict(_MD_BASE, mondo_ladder="native", aou_mondo="ignored")) \
+        == _MONDO_NATIVE_KEY
+
+
+def test_measurement_presence_is_folded_only_when_dropped():
+    k = ccache.compute_bundle_cache_key
+    assert k(**dict(_MD_BASE, measurement_presence=True)) == _MONDO_NATIVE_KEY
+    assert k(**dict(_MD_BASE, measurement_presence=False)) != _MONDO_NATIVE_KEY
+

@@ -1,0 +1,138 @@
+---
+id: 181
+slug: aou-mondo-labels-model-of-record
+status: planned
+model_class: dag_gated
+# 0175 with the clinical paper's label space: labels from the vendored aou-on-mondo
+# ladder on condition_occurrence (source-exact first, guards-v4, HPO rung) and the
+# measurement domain without bare-presence tokens. Plan 2026-12-15-aou-mondo-labels.
+cohort: population_mondo_all
+cohort_def: population_mondo_all
+disease: rare_priority
+dag_source: mondo_native
+mondo_branch: ""
+mondo_version: 2026-06-02
+mondo_cache_dir: data/mondo
+min_docs_per_node: 100   # spec 2026-10-30: replaces min_positives 100
+extra_domains: measurement,drug
+gate_attestation: ever   # the node set and the gate read gate_labels (all-ever)
+label_mask_mode: closure
+strip_mode: both
+window_mode: lookback
+lookback_days: 1825
+label_window_days: 365
+prior_obs_days: 0
+person_mod: 1
+doc_min_length: 10
+holdout_frac: 0.2
+vocab_size: 5000
+min_df: 20
+min_patient_count: 20
+n_bg: 200
+tpn: 1
+max_iter: 150   # 0168: 60; ~2.5x the production iterations after the leaves-first rounds
+doc_concentration: 0.5
+topic_concentration: inv_vocab   # eta_m = 1 / V_m per domain (0174: unset = 1/K)
+optimize_doc_concentration: false
+gate_warm: 4   # 0169/0171: 2
+gate_seed_mode: balanced
+gate_seed_leaves: true
+subsampling_rate: 0.1
+tau0: 64.0
+kappa: 0.51
+cavi_max_iter: 100
+cavi_tol: 0.001
+num_partitions: 96
+seed: 42
+trace_flat_every: 5   # print starved node topics every 5 iterations
+drop_unsupported: true
+drop_max_support_fraction: 0.9   # the stable core (0171/0172: starved blocks sit at ~0.999)
+cache_uri: hdfs:///user/dataproc/charm/case_finding_cache
+spark_conf:
+  # 0163's geometry, unchanged.
+  spark.executor.cores: 2
+  spark.executor.memory: 8g
+  spark.executor.memoryOverhead: 3g
+  spark.dynamicAllocation.enabled: "false"
+  spark.executor.instances: 20
+  spark.excludeOnFailure.timeout: 10m
+  spark.cleaner.periodicGC.interval: "5min"
+mondo_ladder: aou            # aou-on-mondo e6cdbf1 (guards-v4), vendored
+hpo_version: 2026-06-23      # the HPO rung's xrefs
+measurement_presence: false  # drop the "measured" tokens (physical measurements, range-less labs)
+---
+
+# 0181 — The clinical paper's label space: aou-on-mondo labels, measurements cleaned
+
+**Status:** planned. **Date:** 2026-12-15. **Follows:** [0175](0175-eta-inv-vocab-per-domain.md).
+**Plan:** [2026-12-15-aou-mondo-labels](../superpowers/plans/2026-12-15-aou-mondo-labels-plan.md).
+
+## Why
+
+0175's labels came from CHARMPheno's own code ladder: standard-exact then climb, on
+`condition_era`, guards as of October. The mapping now lives in aou-on-mondo. Four
+model-free experiments there settled the clinical paper's label rule (experiments
+`2026-12-15-1936-label-sizing`, `-2021-label-rules` and `-2055-hpo-claims` in that
+repository):
+
+1. labels come from `condition_occurrence`; tokens stay `condition_era` counts;
+2. a term's own ICD code labels that term first (source-exact). This removes
+   over-specific subtype labels such as moyamoya disease 1 from a general code;
+3. otherwise the standard concept's exact terms, under guards-v4. guards-v4 adds
+   subtype capture: 27 links where a general SNOMED concept sat on a subtype;
+4. codes with an exact HPO term do not climb. This removes about 1.02M climbed
+   symptom-into-disorder labels for 13 nodes at support 100;
+5. everything else climbs.
+
+The measurement domain also drops its bare-presence state. That is the AoU enrollment
+physical measurements ("enrolled", not clinical) and the site-dependent range-less lab
+rows (insight 0099). Results stay: low / normal / high and the coded states.
+
+## Design
+
+0175's front matter, with three changes:
+- `mondo_ladder: aou`;
+- `hpo_version: 2026-06-23`;
+- `measurement_presence: false`.
+
+Same v9 CDR, cohort, split, seed, η = 1/V_m, node threshold and preset. The bundle key
+moves (a new corpus), and the conversion sidecar rebuilds under the aou identity.
+
+## Decision criteria (fixed before the run)
+
+0181 **replaces 0175 as the model of record** if all of these hold:
+
+1. **Build sanity:** the `[aou-ladder]` receipt names guards-v4 and 27 subtype-capture
+   links, and the kept node set is within ±10% of 0175's 3,229.
+2. **Starvation:** blocks with supportFraction > 0.9 / > 0.5 before the drop are no
+   more than 0175's + 5% (195 / 195).
+3. **Coherence:** median NPMI per exported domain (pair minimum 20), paired by Mondo id,
+   no more than 0.01 below 0175's.
+4. **Detection and new diagnoses** (stacked, ribbon nodes, paired by Mondo id):
+   AUC / AP no more than 0.005 below 0175's; median per-node new-diagnosis AUC delta
+   ≥ −0.001.
+
+The labels are expected to be cleaner (fewer, more specific). If a criterion fails,
+the failure is recorded as an insight, and the maintainer decides between label
+correctness and the failed metric. The label rule is the paper's methods either way.
+
+**Risks:** the HPO release downloads from purl.obolibrary.org on the master. If the
+cluster cannot reach it, copy `hp.obo` (release 2026-06-23) into `data/hpo/` as
+`2026-06-23_hp.obo`.
+
+## Run
+
+On a warm v9 cluster:
+
+```bash
+cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
+export RUNS_DIR=/home/dataproc/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+mkdir -p $RUNS_DIR/0181-aou-mondo-labels-model-of-record
+L=$RUNS_DIR/0181-aou-mondo-labels-model-of-record/job_log.md
+nohup bash scripts/jobs/exp_0181.sh > "$L" 2>&1 &
+sleep 5; ls -la "$L"; tail -f "$L"
+```
+
+## Results
+
+(pending)

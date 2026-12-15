@@ -76,7 +76,9 @@ def compute_bundle_cache_key(*, source_table=None, person_mod, vocab_size, min_d
                              doc_spec=DEFAULT_DOC_SPEC,
                              episode_sampling=None,
                              gate_frontier_mode=None,
-                             gate_attestation=None) -> str:
+                             gate_attestation=None,
+                             mondo_ladder="native", aou_mondo="",
+                             measurement_presence=True) -> str:
     """Stable 16-hex hash of the inputs that determine the assembled bundle.
 
     Folds cohort_defs_version(), corpus_code_version() (the loaders, measurement
@@ -134,6 +136,12 @@ def compute_bundle_cache_key(*, source_table=None, person_mod, vocab_size, min_d
     `gate_attestation` (label redesign R2, spec 2026-10-13) marks a bundle whose TRAIN
     split carries the all-ever attestation (`gate_labels`, `ever`). Folded ONLY when
     not the default label-year gate.
+
+    `mondo_ladder="aou"` (plan 2026-12-15-aou-mondo-labels) marks labels built from the
+    vendored aou-on-mondo ladder on `condition_occurrence`; `aou_mondo` is its identity
+    (`charmpheno.mondo.aou_ladder.aou_key_identity`: package and guard version, vendored
+    commit, HPO release, rungs, label table) and the sources of the two CHARMPheno
+    modules that run it are folded too. Folded ONLY on that path.
     """
     from charmpheno.omop import condition_dag, case_finding_assembly
     from charmpheno.omop.cohorts import cohort_defs_version
@@ -198,6 +206,11 @@ def compute_bundle_cache_key(*, source_table=None, person_mod, vocab_size, min_d
         payload["gate_frontier_mode"] = str(gate_frontier_mode)
     if gate_attestation and str(gate_attestation) != "label":
         payload["gate_attestation"] = str(gate_attestation)
+    # The measurement domain without its bare-presence tokens (plan
+    # 2026-12-15-aou-mondo-labels, WP6). Folded ONLY when dropped, so every existing
+    # key keeps its value.
+    if not measurement_presence:
+        payload["measurement_presence"] = False
     # Same discipline for the multi-domain / Mondo identity: folded ONLY when that
     # path is in use, so a SNOMED key computed before this existed is unchanged.
     if multidomain:
@@ -245,6 +258,12 @@ def compute_bundle_cache_key(*, source_table=None, person_mod, vocab_size, min_d
             # labels and the code ladder (review 2026-11-13 D4: they lived in the
             # fit driver, which no key folds).
             payload["mondo_bundle_src"] = _module_source_hash(bundle_assembly)
+            if str(mondo_ladder or "native") != "native":
+                from charmpheno.mondo import aou_ladder, aou_vocab
+                payload["mondo_ladder"] = str(mondo_ladder)
+                payload["aou_mondo"] = str(aou_mondo)
+                payload["aou_ladder_src"] = _module_source_hash(aou_ladder)
+                payload["aou_vocab_src"] = _module_source_hash(aou_vocab)
     s = json.dumps(payload, sort_keys=True)
     return hashlib.sha256(s.encode("utf-8")).hexdigest()[:16]
 

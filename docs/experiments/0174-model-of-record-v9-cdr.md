@@ -57,6 +57,9 @@ spark_conf:
   spark.executor.instances: 20
   spark.excludeOnFailure.timeout: 10m
   spark.cleaner.periodicGC.interval: "5min"
+# pinned 2026-12-15: ran on CHARMPheno's native ladder (condition_era labels); the driver now defaults to the aou-on-mondo ladder
+mondo_ladder: native
+measurement_presence: true   # pinned 2026-12-15: the run kept the bare-presence measurement tokens
 ---
 
 # 0174 — The model of record on the v9 workspace (0173's configuration)

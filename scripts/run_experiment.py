@@ -792,6 +792,15 @@ def build_dag_gated_args(
         args.extend(["--mondo-version", str(effective["mondo_version"])])
     if effective.get("mondo_cache_dir"):
         args.extend(["--mondo-cache-dir", str(effective["mondo_cache_dir"])])
+    # the label ladder (plan 2026-12-15-aou-mondo-labels): unset = the driver's
+    # default (aou); past experiments pin `mondo_ladder: native`
+    if effective.get("mondo_ladder"):
+        args.extend(["--mondo-ladder", str(effective["mondo_ladder"])])
+    if effective.get("hpo_version"):
+        args.extend(["--hpo-version", str(effective["hpo_version"])])
+    mp = effective.get("measurement_presence")
+    if mp is not None:
+        args.append("--measurement-presence" if mp else "--no-measurement-presence")
     # Label redesign R2 (spec 2026-10-13): all-ever topic gate. Absent/'label' keeps
     # every bundle key byte-identical.
     if effective.get("gate_attestation") and str(effective["gate_attestation"]) != "label":

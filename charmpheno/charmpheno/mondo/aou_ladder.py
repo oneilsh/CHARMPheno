@@ -106,7 +106,7 @@ def build_aou_label_inputs(spark, *, cdr, billing, mondo_version="2026-06-02",
     vocab = _vocab or SparkVocab(spark, read)
     mondo = _mondo or load_mondo(mondo_version, mondo_cache_dir)
     obo = _hpo_obo if _hpo_obo is not None else load_hpo_obo(hpo_version, hpo_cache_dir)
-    b = build_mapping(mondo, vocab, rungs=COUNT_SPACES["source_climb_hpo"],
+    b = build_mapping(mondo, vocab, rungs=COUNT_SPACES[LABEL_RUNGS],
                       guards=Guards(), hpo_sssom=xrefs_to_sssom(obo),
                       climb_universe=label_table)
     src_rows, std_rows = ladder_code_maps(b.ladder)
@@ -171,6 +171,32 @@ def build_aou_label_inputs(spark, *, cdr, billing, mondo_version="2026-06-02",
     return AouLabelInputs(dag=dag, code_map_sdf=sdf(std_rows, "std_cid"),
                           source_map_sdf=sdf(src_rows, "src_cid"),
                           node_ids=sorted(dag), names=names, stats=stats)
+
+
+LABEL_RUNGS = "source_climb_hpo"
+
+
+def vendored_commit() -> str:
+    """The aou-on-mondo commit `charmpheno/aou_mondo/` was pulled from
+    (`VENDORED_FROM`), or "unknown"."""
+    from pathlib import Path
+    import aou_mondo
+    f = Path(aou_mondo.__file__).parent / "VENDORED_FROM"
+    try:
+        return f.read_text().split()[2]
+    except (OSError, IndexError):
+        return "unknown"
+
+
+def aou_key_identity(*, hpo_version, label_table="condition_occurrence") -> str:
+    """What the bundle key folds for this path, known before any build: the mapping's
+    package and guard version, the vendored commit, the HPO release, the rungs and the
+    label table. (The Mondo release, CDR and branch are folded by the key already; the
+    vocabulary version is the CDR's.)"""
+    from aou_mondo.identity import GUARD_VERSION, PACKAGE_VERSION
+    return (f"aou_mondo={PACKAGE_VERSION}|guards={GUARD_VERSION}|vendored="
+            f"{vendored_commit()}|hpo={hpo_version}|rungs={LABEL_RUNGS}|"
+            f"labels={label_table}")
 
 
 def format_aou_build_report(stats) -> str:

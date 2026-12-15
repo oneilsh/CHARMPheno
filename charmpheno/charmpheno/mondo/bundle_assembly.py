@@ -40,7 +40,12 @@ def gate_ever_attested(docs, events, provider):
     from charmpheno.omop.case_finding_assembly import GATE_LABELS_COL, LABELS_COL
     roster = docs.select("person_id", "doc_id").distinct().withColumn(
         "source_cohort", F.element_at(F.split(F.col("doc_id"), ":"), 1))
-    ev = events.select("person_id", "concept_id").join(
+    # the source concept rides along when the events carry it (labels from
+    # condition_occurrence, plan 2026-12-15-aou-mondo-labels), so the gate and the
+    # labels resolve codes the same way
+    cols = ["person_id", "concept_id"] + (
+        ["src_concept_id"] if "src_concept_id" in events.columns else [])
+    ev = events.select(*cols).join(
         roster.select("person_id", "source_cohort").distinct(), "person_id")
     att = provider(ev)
     dt = att.schema[LABELS_COL].dataType.simpleString()

@@ -455,6 +455,21 @@ def code_map_from_manifest(spark, corpus_manifest):
             f"conversion sidecar: dag_source={dag_source!r} has no driver-side "
             "code map. E4 is defined over the native Mondo label space "
             "(`mondo_native`); the anchor-Mondo and SNOMED label spaces were removed.")
+    if str(cm.get("mondo_ladder") or "native") == "aou":
+        # The aou-on-mondo ladder (plan 2026-12-15-aou-mondo-labels): the sidecar
+        # converts STANDARD concepts, so it takes the standard-keyed map (rungs 2 and
+        # 4); source-exact labels need the source concept, which the sidecar's
+        # condition_era read does not carry.
+        from charmpheno.mondo.aou_ladder import aou_key_identity, build_aou_label_inputs
+        hpo = cm.get("hpo_version") or "2026-06-23"
+        built = build_aou_label_inputs(
+            spark, cdr=cm["cdr"], billing=cm["billing"],
+            mondo_version=cm.get("mondo_version") or "",
+            mondo_cache_dir=cm.get("mondo_cache_dir") or "data/mondo",
+            hpo_version=hpo, branch_root=(cm.get("mondo_branch") or None))
+        return (normalize_code_map(built.code_map_sdf, concept_col="std_cid",
+                                   node_col="node_cid"),
+                f"aou:{aou_key_identity(hpo_version=hpo)}:{len(built.node_ids)}")
     from charmpheno.mondo.native_dag import (MONDO_NATIVE_VERSION,
                                              build_mondo_native_fit_inputs)
     built = build_mondo_native_fit_inputs(

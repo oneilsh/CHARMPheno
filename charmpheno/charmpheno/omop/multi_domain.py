@@ -289,7 +289,8 @@ def assemble_multidomain_case_finding_corpus(
         vocab_size, min_df, min_patient_count, doc_min_length=0,
         strip_mode="test_only", lookback_days=365, label_window_days=365,
         label_dag=None, names=None, attested_provider=None, index_mode="disease",
-        index_df=None, doc_spec=None):
+        index_df=None, doc_spec=None, label_raw=None, label_date_col=None,
+        measurement_presence=True):
     """End-to-end BQ assembly of the multi-domain case-finding bundle (LOOKBACK
     mode). Domain 0 is conditions (the label source); ``extra_domains`` are read
     single-domain and windowed against the SAME condition-derived index.
@@ -318,6 +319,14 @@ def assemble_multidomain_case_finding_corpus(
       REQUIRES one.
     - `doc_spec`: the document unit. `None` defaults to
       `PatientCohortDocSpec(min_doc_length=doc_min_length)`.
+    - `label_raw` + `label_date_col` (plan 2026-12-15-aou-mondo-labels): a
+      driver-supplied raw LABEL frame (`condition_occurrence` with its source concept,
+      `charmpheno.mondo.aou_ladder.load_condition_label_events`) windowed against the
+      SAME index in place of domain 0's forward window. Domain 0 stays the feature
+      source and the index's anchor; only what the provider attests changes.
+
+    `measurement_presence=False` drops the measurement domain's bare-presence
+    ("measured") tokens (`bigquery._load_measurement`).
     """
     from charmpheno.omop import load_omop_bigquery
     from charmpheno.omop.cohorts import (
@@ -342,7 +351,8 @@ def assemble_multidomain_case_finding_corpus(
     for dom in extra_domains:
         d = load_omop_bigquery(
             spark=spark, cdr_dataset=cdr, billing_project=billing,
-            person_sample_mod=person_mod, concept_types=(dom,))
+            person_sample_mod=person_mod, concept_types=(dom,),
+            measurement_presence=measurement_presence)
         domain_raws.append(d)
         date_cols.append(_EXTRA_DOMAIN_DATE)
 
@@ -384,6 +394,13 @@ def assemble_multidomain_case_finding_corpus(
     feature_frames, cond_label = lookback_feature_frames(
         domain_raws, index_df, date_cols,
         lookback_days=lookback_days, label_window_days=label_window_days)
+    if label_raw is not None:
+        if not label_date_col:
+            raise ValueError("label_raw needs label_date_col")
+        from charmpheno.omop.cohorts import lookback_feature_label_events
+        _, cond_label = lookback_feature_label_events(
+            label_raw, index_df, date_col=label_date_col,
+            lookback_days=lookback_days, label_window_days=label_window_days)
 
     if label_dag is None:
         label_dag, names = snomed_label_dag(spark, disease=disease, cdr=cdr,

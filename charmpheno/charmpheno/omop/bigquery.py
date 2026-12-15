@@ -166,7 +166,7 @@ def _measurement_label_col(state_col):
     return lab
 
 
-def _load_measurement(_read, *, person_sample_mod):
+def _load_measurement(_read, *, person_sample_mod, keep_presence=True):
     """Load the ``measurement`` table as canonical OMOP rows with value-aware
     synthetic tokens (concept_id * TOKEN_BASE + state; see ``measurement_tokens``).
     Own path (two concept joins: the measurement name AND the value-concept name)
@@ -174,7 +174,13 @@ def _load_measurement(_read, *, person_sample_mod):
     domains. Emits one row per measurement (burstiness is handled downstream by
     per-document binary tokenization). Ported from the hybrid-domain branch — the
     ONE measurement piece the multi-domain PC MVP needs; the rest of that branch's
-    bigquery.py divergence is not pulled."""
+    bigquery.py divergence is not pulled.
+
+    `keep_presence=False` (plan 2026-12-15-aou-mondo-labels, WP6) drops the bare-presence
+    state ("measured"): rows with no reference range and no allowlisted coded value.
+    That is the AoU enrollment physical measurements (no range: the token says
+    "enrolled") and the site-dependent range-less lab rows (insight 0099). Results
+    (low / normal / high, coded states) stay."""
     from charmpheno.omop import measurement_tokens as mt
 
     m = _read("measurement").select(
@@ -196,6 +202,8 @@ def _load_measurement(_read, *, person_sample_mod):
     m = m.join(value_concept, on="value_as_concept_id", how="left")
 
     state = _measurement_state_col()
+    if not keep_presence:
+        m = m.where(state != F.lit(mt.STATE_PRESENCE))
     # Synthetic token = concept_id * TOKEN_BASE + state (cast long: real
     # measurement_concept_ids * 100 exceed int32).
     token = (F.col("concept_id").cast("long") * F.lit(mt.TOKEN_BASE) + state)
@@ -223,6 +231,7 @@ def load_omop_bigquery(
     source_table: str = "condition_occurrence",
     cohort: str | None = None,
     prior_obs_days: int | None = None,
+    measurement_presence: bool = True,
 ) -> DataFrame:
     """Load OMOP-shaped data from a BigQuery CDR dataset.
 
@@ -382,7 +391,8 @@ def load_omop_bigquery(
     if concept_types == ("measurement",):
         if cohort is not None:
             raise ValueError("cohort filtering is not supported for measurement")
-        return _load_measurement(_read, person_sample_mod=person_sample_mod)
+        return _load_measurement(_read, person_sample_mod=person_sample_mod,
+                                 keep_presence=measurement_presence)
     if "measurement" in concept_types:
         raise ValueError(
             "measurement uses value-aware synthetic tokens and cannot be fused with "

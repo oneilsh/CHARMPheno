@@ -1236,6 +1236,10 @@ def multidomain_corpus_spec(args, extra_domains) -> dict:
         "mondo_version": args.mondo_version,
         "mondo_branch": args.mondo_branch or "",
         "mondo_cache_dir": args.mondo_cache_dir,
+        "mondo_ladder": getattr(args, "mondo_ladder", "native"),
+        "measurement_presence": bool(getattr(args, "measurement_presence", True)),
+        **({"hpo_version": args.hpo_version}
+           if getattr(args, "mondo_ladder", "native") == "aou" else {}),
         "label_set": "", "label_set_path": "",
         "dag_collapse": False,
         # The doc unit (R5.3), a cache-key input.
@@ -1277,14 +1281,22 @@ def _multidomain_params(spec):
     _refuse_removed_spec_options(spec)
     assembly = {k: spec[k] for k in _SPEC_ASSEMBLY_KEYS}
     assembly["extra_domains"] = tuple(spec.get("extra_domains") or ())
+    # a manifest without the field (0175 and before) kept the presence tokens
+    mp = bool(spec.get("measurement_presence", True))
+    assembly["measurement_presence"] = mp
     key_extra = {"multidomain": True,
-                 "doc_spec": str(spec.get("doc_spec") or doc_spec_identity())}
+                 "doc_spec": str(spec.get("doc_spec") or doc_spec_identity()),
+                 "measurement_presence": mp}
     if spec.get("gate_attestation") and str(spec["gate_attestation"]) != "label":
         key_extra["gate_attestation"] = str(spec["gate_attestation"])
     from charmpheno.mondo.native_dag import MONDO_NATIVE_VERSION
     key_extra.update(mondo=True, mondo_version=spec["mondo_version"],
                      mondo_branch=spec.get("mondo_branch") or "")
     key_extra.update(mondo_native=True, mondo_native_version=MONDO_NATIVE_VERSION)
+    if str(spec.get("mondo_ladder") or "native") == "aou":
+        from charmpheno.mondo.aou_ladder import aou_key_identity
+        key_extra.update(mondo_ladder="aou", aou_mondo=aou_key_identity(
+            hpo_version=spec.get("hpo_version") or "2026-06-23"))
     return assembly, key_extra
 
 
@@ -1324,26 +1336,47 @@ def mondo_assemble_fn(spec, *, on_inputs=None, _build_inputs=None, _assemble=Non
         from charmpheno.mondo.native_dag import (
             build_mondo_native_fit_inputs, format_native_build_report,
             format_native_mapping_report, make_mondo_native_attested_provider)
-        build = _build_inputs or build_mondo_native_fit_inputs
         assemble = _assemble or assemble_multidomain_case_finding_corpus
         branch = spec.get("mondo_branch") or ""
+        aou = str(spec.get("mondo_ladder") or "native") == "aou"
+        label_kw: dict = {}
+        label_events = None
         with _phase(f"build the Mondo code ladder + label subgraph "
-                    f"(branch={branch or 'ALL'})"):
-            inputs = build(
-                spark, cdr=spec["cdr"], billing=spec["billing"],
-                mondo_version=spec["mondo_version"],
-                mondo_cache_dir=spec.get("mondo_cache_dir") or "data/mondo",
-                branch_root=(branch or None))
-            provider = make_mondo_native_attested_provider(
-                inputs.code_map_sdf, doc_spec=PatientCohortDocSpec())
-            # BOTH lines before any fit: the subgraph's size is measured here.
-            print(format_native_mapping_report(inputs.stats), flush=True)
-            print(format_native_build_report(inputs.stats), flush=True)
+                    f"(ladder={'aou' if aou else 'native'}, branch={branch or 'ALL'})"):
+            common = dict(cdr=spec["cdr"], billing=spec["billing"],
+                          mondo_version=spec["mondo_version"],
+                          mondo_cache_dir=spec.get("mondo_cache_dir") or "data/mondo",
+                          branch_root=(branch or None))
+            if aou:
+                from charmpheno.mondo.aou_ladder import (
+                    LABEL_DATE_COL, build_aou_label_inputs, format_aou_build_report,
+                    load_condition_label_events, make_ladder_attested_provider)
+                build = _build_inputs or build_aou_label_inputs
+                inputs = build(spark, hpo_version=spec.get("hpo_version") or "2026-06-23",
+                               **common)
+                provider = make_ladder_attested_provider(
+                    inputs.code_map_sdf, inputs.source_map_sdf,
+                    doc_spec=PatientCohortDocSpec())
+                print(format_aou_build_report(inputs.stats), flush=True)
+                # labels (and the all-ever gate) from condition_occurrence, with the
+                # source concept; tokens stay condition_era (domain 0)
+                label_events = load_condition_label_events(
+                    spark, cdr=spec["cdr"], billing=spec["billing"],
+                    person_mod=assembly_params["person_mod"])
+                label_kw = dict(label_raw=label_events, label_date_col=LABEL_DATE_COL)
+            else:
+                build = _build_inputs or build_mondo_native_fit_inputs
+                inputs = build(spark, **common)
+                provider = make_mondo_native_attested_provider(
+                    inputs.code_map_sdf, doc_spec=PatientCohortDocSpec())
+                # BOTH lines before any fit: the subgraph's size is measured here.
+                print(format_native_mapping_report(inputs.stats), flush=True)
+                print(format_native_build_report(inputs.stats), flush=True)
             if on_inputs is not None:
                 on_inputs(stats=inputs.stats)
         bundle = assemble(spark, label_dag=inputs.dag, names=inputs.names,
                           attested_provider=provider, index_df=None,
-                          doc_spec=None, **assembly_params)
+                          doc_spec=None, **label_kw, **assembly_params)
         from charmpheno.mondo.bundle_assembly import (attach_gate_ever,
                                                       native_code_map_of)
         if spec.get("gate_attestation") == "ever":
@@ -1351,7 +1384,8 @@ def mondo_assemble_fn(spec, *, on_inputs=None, _build_inputs=None, _assemble=Non
                 bundle = attach_gate_ever(
                     spark, bundle, provider=provider,
                     cdr=spec["cdr"], billing=spec["billing"],
-                    person_mod=assembly_params["person_mod"])
+                    person_mod=assembly_params["person_mod"],
+                    _events=label_events)
         # WP-C' (exp 0136): the `(std_cid, Mondo term)` code ladder rides the bundle
         # as an ATTRIBUTE, is persisted in the cache meta, and is landed on the
         # fitted node set by the driver (`landed_code_map` -> <run>/code_map.tsv).
@@ -1434,6 +1468,23 @@ def parse_args(argv=None):
                         "depend on it.")
     p.add_argument("--mondo-version", default="2026-06-02")
     p.add_argument("--mondo-cache-dir", default="data/mondo")
+    p.add_argument("--mondo-ladder", choices=("aou", "native"), default="aou",
+                   help="The code ladder the labels come from. 'aou' (default since "
+                        "2026-12-15, plan 2026-12-15-aou-mondo-labels): the vendored "
+                        "aou-on-mondo ladder (source-exact first, guards-v4, HPO rung), "
+                        "labels from condition_occurrence. 'native': CHARMPheno's own "
+                        "ladder on condition_era (native-mondo-v7; exp 0175 and before; a "
+                        "re-readout of such a run reads 'native' from its manifest).")
+    p.add_argument("--measurement-presence", action=argparse.BooleanOptionalAction,
+                   default=False,
+                   help="Keep the measurement domain's bare-presence ('measured') "
+                        "tokens: physical measurements and range-less labs (insight "
+                        "0099). Default off since 2026-12-15 (plan "
+                        "2026-12-15-aou-mondo-labels); a manifest without the field "
+                        "(0175 and before) kept them.")
+    p.add_argument("--hpo-version", default="2026-06-23",
+                   help="HPO release for the HPO rung (aou ladder): the last with "
+                        "inline SNOMED xrefs.")
     # The fit knobs. Default None = the recommended preset's value
     # (RECOMMENDED_PARAMS); a value given overrides it. Fit-only: no cache key moves.
     p.add_argument("--n-bg", type=int, default=None,

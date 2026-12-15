@@ -123,3 +123,18 @@ def test_load_measurement_person_sampling(spark):
     # keep only person_id % 2 == 0 -> persons 2,4,6 (person 7 dropped for concept 0)
     out = _load_measurement(lambda t: frames[t], person_sample_mod=2)
     assert {r["person_id"] for r in out.collect()} == {2, 4, 6}
+
+
+def test_load_measurement_can_drop_the_presence_state(spark):
+    """`keep_presence=False` (plan 2026-12-15-aou-mondo-labels, WP6): the bare-presence
+    rows (no range, no allowlisted coded value: persons 5 and 6 here) are dropped;
+    every result state stays."""
+    from charmpheno.omop.bigquery import _load_measurement
+    from charmpheno.omop import measurement_tokens as mt
+    frames = {"measurement": _measurement_frame(spark),
+              "concept": _concept_frame(spark)}
+    out = _load_measurement(lambda t: frames[t], person_sample_mod=None,
+                            keep_presence=False)
+    got = {r["person_id"]: mt.decode_token(int(r["concept_id"]))[1] for r in out.collect()}
+    assert set(got) == {1, 2, 3, 4}
+    assert mt.STATE_PRESENCE not in got.values()
