@@ -24,6 +24,13 @@ variational inference, distributed on Spark/Dataproc. Three layers:
   request, then pull. A pull that changes `spark_vi/dag/ops.py` is a cache drop.
 - `charmpheno/` — the clinical specialization (OMOP semantics, concept vocab,
   export, metrics). May depend on `spark-vi`; the reverse is forbidden.
+  **Vendored since 2026-12-15:** `charmpheno/aou_mondo/` is the Mondo -> OMOP mapping
+  from github.com/oneilsh/aou-on-mondo, pinned to one commit
+  (`charmpheno/aou_mondo/VENDORED_FROM`), refreshed with `scripts/pull_aou_mondo.py`. It
+  ships inside `charmpheno.zip`. **Do not edit it in place:** change it in aou-on-mondo
+  and pull. The DAG-gated labels key their caches on its identity tuple and commit, so
+  a pull that changes either is a cache drop (plan
+  `docs/superpowers/plans/2026-12-15-aou-mondo-labels-plan.md`).
 - `analysis/cloud/` — the runnable Dataproc drivers (fit, readout, diagnostics)
   and their `Makefile`.
 

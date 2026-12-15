@@ -53,5 +53,5 @@ build:
 # not depend on `build` (poetry), which a fresh Dataproc cluster does not have.
 zip: clean
 	mkdir -p dist
-	zip -r dist/charmpheno.zip charmpheno -x "*.pyc" -x "*/__pycache__/*" -x "*.egg-info/*"
+	zip -r dist/charmpheno.zip charmpheno aou_mondo -x "*.pyc" -x "*/__pycache__/*" -x "*.egg-info/*"
 	@echo "Wrote dist/charmpheno.zip"

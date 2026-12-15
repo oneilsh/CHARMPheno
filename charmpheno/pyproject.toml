@@ -5,7 +5,7 @@ description = "Computational phenotyping on PySpark using Bayesian topic models"
 authors = ["CHARMPheno contributors"]
 license = "MIT"
 readme = "README.md"
-packages = [{include = "charmpheno"}]
+packages = [{include = "charmpheno"}, {include = "aou_mondo"}]   # aou_mondo: vendored, scripts/pull_aou_mondo.py
 
 [tool.poetry.dependencies]
 python = ">=3.10,<3.13"
