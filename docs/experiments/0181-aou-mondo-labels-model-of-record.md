@@ -1,7 +1,7 @@
 ---
 id: 181
 slug: aou-mondo-labels-model-of-record
-status: planned
+status: running
 model_class: dag_gated
 # 0175 with the clinical paper's label space: labels from the vendored aou-on-mondo
 # ladder on condition_occurrence (source-exact first, guards-v5, HPO rung) and the
@@ -64,7 +64,7 @@ measurement_presence: false  # drop the "measured" tokens (physical measurements
 
 # 0181 — The clinical paper's label space: aou-on-mondo labels, measurements cleaned
 
-**Status:** planned. **Date:** 2026-12-15. **Follows:** [0175](0175-eta-inv-vocab-per-domain.md).
+**Status:** running. **Date:** 2026-12-15. **Follows:** [0175](0175-eta-inv-vocab-per-domain.md).
 **Plan:** [2026-12-15-aou-mondo-labels](../superpowers/plans/2026-12-15-aou-mondo-labels-plan.md).
 
 ## Why
@@ -141,6 +141,14 @@ sleep 5; ls -la "$L"; tail -f "$L"
 - 2026-12-15: before the first run, the vendored mapping moved from guards-v4 (e6cdbf1)
   to guards-v5 (9b0ecb2), so the run uses the released mapping. Criterion 1 updated to
   match (written before any run).
+- 2026-12-15/16, job 1 (d752d8b4): the fit finished (7,453 s; receipt guards-v5;
+  kept 2,919 nodes, 63 dropped as unsupported). The ribbon readout then stopped at the
+  drift gate: `corpus_spec_from_manifest` dropped `mondo_ladder`, `hpo_version` and
+  `measurement_presence`, so the readout rebuilt a native-ladder, presence-kept corpus.
+  NPMI had already run on that corpus, before the gate, so its numbers are void. Fixed
+  in the readout (the three fields are read back; a test checks the key round-trips);
+  `scripts/jobs/exp_0181_resume.sh` redoes NPMI and the readouts. 0175 also had no
+  ribbon readout to compare with; the resume job runs it.
 
 ## Results
 

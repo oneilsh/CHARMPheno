@@ -745,7 +745,15 @@ def corpus_spec_from_manifest(manifest: dict, *, doc_min_length=None, billing=No
                                   if preindex_closure is not None
                                   else _pick("preindex_closure", False))
                              if mondo else False),
+        # Plan 2026-12-15-aou-mondo-labels (exp 0181): the label ladder and the
+        # measurement presence tokens. Both are cache-key inputs; the defaults are
+        # what every manifest written before the fields existed means (the native
+        # ladder, presence tokens kept), so an old run recomputes its own key.
+        "mondo_ladder": str(_pick("mondo_ladder", "native") or "native"),
+        "measurement_presence": bool(_pick("measurement_presence", True)),
     }
+    if spec["mondo_ladder"] == "aou":
+        spec["hpo_version"] = str(_pick("hpo_version", "2026-06-23"))
     return spec
 
 

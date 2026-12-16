@@ -121,3 +121,23 @@ def test_re_readout_recovers_the_ever_gate_from_the_manifest():
     old = gpr.corpus_spec_from_manifest({"corpus_manifest": dict(
         gpc.multidomain_corpus_spec(_args(), extra_domains=()))})
     assert gpc.multidomain_cache_key(old) != gpc.multidomain_cache_key(spec)
+
+
+def test_re_readout_recovers_the_aou_ladder_and_presence_from_the_manifest():
+    """Exp 0181's readout rebuilt a native-ladder, presence-kept corpus because the
+    manifest read-back dropped these fields; the drift gate refused to score it."""
+    import dag_gated_readout as gpr
+    spec = gpc.multidomain_corpus_spec(
+        _args(gate_attestation="ever", mondo_ladder="aou", hpo_version="2026-06-23",
+              measurement_presence=False), extra_domains=("measurement",))
+    rec = gpr.corpus_spec_from_manifest({"corpus_manifest": dict(spec)})
+    assert rec["mondo_ladder"] == "aou" and rec["measurement_presence"] is False
+    assert rec["hpo_version"] == "2026-06-23"
+    assert gpc.multidomain_cache_key(rec) == gpc.multidomain_cache_key(spec)
+    # a manifest from before the fields existed still recomputes its own key
+    old_spec = gpc.multidomain_corpus_spec(_args(gate_attestation="ever"),
+                                           extra_domains=("measurement",))
+    old_cm = {k: v for k, v in old_spec.items()
+              if k not in ("mondo_ladder", "measurement_presence", "hpo_version")}
+    old = gpr.corpus_spec_from_manifest({"corpus_manifest": old_cm})
+    assert gpc.multidomain_cache_key(old) == gpc.multidomain_cache_key(old_spec)
