@@ -141,3 +141,25 @@ def test_re_readout_recovers_the_aou_ladder_and_presence_from_the_manifest():
               if k not in ("mondo_ladder", "measurement_presence", "hpo_version")}
     old = gpr.corpus_spec_from_manifest({"corpus_manifest": old_cm})
     assert gpc.multidomain_cache_key(old) == gpc.multidomain_cache_key(old_spec)
+
+
+@pytest.mark.slow
+def test_materialize_frame_round_trips_vectors_and_arrays(spark, tmp_path):
+    """The readout's scored frames (a topic vector, label and mask arrays) survive the
+    parquet round trip that cuts their lineage (exp 0181)."""
+    import dag_gated_readout as gpr
+    from pyspark.ml.linalg import DenseVector, VectorUDT
+    from pyspark.sql import types as T
+    schema = T.StructType([T.StructField("id", T.LongType()),
+                           T.StructField("theta", VectorUDT()),
+                           T.StructField("label", T.ArrayType(T.IntegerType())),
+                           T.StructField("mask", T.ArrayType(T.BooleanType()))])
+    df = spark.createDataFrame(
+        [(1, DenseVector([0.25, 0.75]), [1, 0], [True, False]),
+         (2, DenseVector([0.5, 0.5]), [0, 1], [True, True])],
+        schema).cache()
+    out = gpr.materialize_frame(spark, df, str(tmp_path / "scored"))
+    rows = sorted(out.collect(), key=lambda r: r.id)
+    assert [list(r.theta) for r in rows] == [[0.25, 0.75], [0.5, 0.5]]
+    assert rows[1].label == [0, 1] and rows[0].mask == [True, False]
+    assert "parquet" in out._jdf.queryExecution().optimizedPlan().toString().lower()

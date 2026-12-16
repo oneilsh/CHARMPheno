@@ -149,6 +149,14 @@ sleep 5; ls -la "$L"; tail -f "$L"
   in the readout (the three fields are read back; a test checks the key round-trips);
   `scripts/jobs/exp_0181_resume.sh` redoes NPMI and the readouts. 0175 also had no
   ribbon readout to compare with; the resume job runs it.
+- 2026-12-16, resume attempts on a 4-worker cluster: the 0181 ribbon readout lost
+  executors to JVM heap exhaustion (`OutOfMemoryError: Java heap space` while caching
+  the scored frames, ~455 MB partitions); with 7–8 workers the hierarchy step took
+  756 s instead of 2,923 s. The readout then failed after scoring (6,615 s) with
+  "Attempted to use Broadcast after it was destroyed": executors lost late in the solve
+  forced Spark to recompute cached blocks from the CAVI transform after its broadcast
+  was cleaned. Fixed by `--materialize-scored` (default on): the scored frames are
+  written to HDFS once and re-read, so a lost executor costs a re-read.
 
 ## Results
 

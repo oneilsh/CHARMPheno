@@ -526,6 +526,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "corpus instead. Every exp-0110 (mondo_native) run records "
                         "it, so an override there can only contradict the manifest "
                         "and is rejected (exit 2).")
+    p.add_argument("--materialize-scored", choices=["on", "off"], default="on",
+                   help="Write the scored frames to HDFS (next to the bundle cache, "
+                        "readout_scratch/<run>) and read them back, so a lost executor "
+                        "re-reads them instead of recomputing the transform (exp 0181).")
     p.add_argument("--cache-write", choices=["on", "off"], default="on",
                    help="write a rebuilt bundle through to --cache-uri (default on, "
                         "so the next readout of this run is a HIT). 'off' keeps the "
@@ -1013,6 +1017,19 @@ def run_readout(train_scored, test_scored, manifest, *, recall_targets, fdr_targ
     return results
 
 
+
+def materialize_frame(spark, df, path):
+    """Write `df` to parquet at `path` (overwrite) and return it re-read and persisted
+    (memory and disk), unpersisting the cached original. The returned frame's lineage
+    is the parquet scan, so losing an executor costs a re-read, never a recompute of
+    whatever produced `df` (exp 0181: a recompute after its broadcast was cleaned)."""
+    from pyspark import StorageLevel
+    df.write.mode("overwrite").parquet(path)
+    out = spark.read.parquet(path).persist(StorageLevel.MEMORY_AND_DISK)
+    df.unpersist()
+    return out
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     configure_logging()
@@ -1308,6 +1325,25 @@ def main(argv=None) -> int:
                 _cprint(f"[readout]   frames widened to the readout node space: "
                       f"C={_C_ro} (fit C={C}), mask mode={_mm}, train docs={_n_tr} "
                       f"test docs={_n_te}", flush=True)
+
+        # Exp 0181 (2026-12-16): the scored frames are cached transforms whose lineage
+        # is the CAVI inference, a Python UDF holding a broadcast. When executors die
+        # late in the solve, Spark recomputes lost cache blocks from that lineage, after
+        # the broadcast has been cleaned up ("Attempted to use Broadcast after it was
+        # destroyed"), and the readout fails. Writing them to HDFS once cuts the lineage:
+        # a lost block is re-read from parquet, and the CAVI pass runs exactly once.
+        _scratch = (f"{str(cache_uri).rstrip('/').rsplit('/', 1)[0]}/readout_scratch/"
+                    f"{run_dir.name}" if cache_uri and args.materialize_scored == "on"
+                    else None)
+        if _scratch and not args.raw_baseline:
+            with _phase("materialize the scored frames to HDFS"):
+                test_scored = materialize_frame(spark, test_scored, f"{_scratch}/test")
+                if not args.prevalence_check:
+                    train_scored = materialize_frame(spark, train_scored,
+                                                     f"{_scratch}/train")
+                _cprint(f"[readout]   scored frames written to {_scratch} and re-read "
+                        f"(a lost executor re-reads them; nothing recomputes the "
+                        f"transform)", flush=True)
 
         if args.prevalence_check:
             if _rdag is None:
