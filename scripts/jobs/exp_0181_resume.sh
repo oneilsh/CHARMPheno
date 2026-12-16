@@ -15,7 +15,8 @@ R175=$(ls -d "$RUNS_DIR"/0175-* 2>/dev/null | head -1)
 [ -n "$R" ] && [ -n "$R175" ] || { echo "FAILED: need both the 0175 and 0181 runs under $RUNS_DIR"; exit 1; }
 # EXTRA_SPARK_CONF: more space-separated k=v for the readouts, e.g. a larger
 # spark.executor.memoryOverhead after executors are killed (exit 143). SKIP_NPMI=1 skips
-# criterion 3 when an earlier resume already wrote it.
+# criterion 3 when an earlier resume already wrote it; SKIP_READOUT_181=1 skips the 0181
+# ribbon readout when one already finished.
 SPARKCONF="spark.eventLog.enabled=false ${EXTRA_SPARK_CONF:-}"
 READOUT_ARGS="--readout-l2 100 --readout-stacked --readout-hierarchy mondo --readout-nodes $RIBBON --prev-history"
 
@@ -24,8 +25,10 @@ echo "### criterion 3: npmi 181 (pair minimum 20; rebuilds the aou corpus), then
 make -C analysis/cloud dag-gated-readout ID=181 "DGR_SPARK_CONF=$SPARKCONF" DGR_ARGS="--npmi --npmi-top 10 --npmi-domains 0,2 --npmi-min-pair-count 20 --acq-tag top10" || { echo "FAILED: npmi 181"; exit 1; }
 [ -f "$R175"/npmi_top10.json ] && python3 analysis/cloud/topic_npmi.py compare "$R175" "$R" top10 | grep -E "^#|^domain"
 fi
+if [ -z "${SKIP_READOUT_181:-}" ]; then
 echo "### ribbon readout 181 (stacked, top-m 100)"
 make -C analysis/cloud dag-gated-readout ID=181 "DGR_SPARK_CONF=$SPARKCONF" DGR_ARGS="$READOUT_ARGS" || { echo "FAILED: readout 181"; exit 1; }
+fi
 if [ ! -e "$R175"/prevalence_check_stacked_nodes.json ]; then
   echo "### ribbon readout 175 (stacked, top-m 100), for criterion 4"
   make -C analysis/cloud dag-gated-readout ID=175 "DGR_SPARK_CONF=$SPARKCONF" DGR_ARGS="$READOUT_ARGS" || { echo "FAILED: readout 175"; exit 1; }
