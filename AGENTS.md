@@ -192,6 +192,25 @@ External references for the Online HDP port:
   and reference outputs, but its `chunk.collect()` driver-side E-step is the
   anti-pattern we explicitly diverge from.
 
+## Wording: name things precisely
+
+This project uses many vocabularies, and loose words make it hard to follow, for
+readers and for the maintainer. This applies to docs, reports, comments, commit
+messages and chat:
+
+- **Don't write "own code(s)", "a term's own ...", or "owns".** Name the relation:
+  "a code in the Mondo label's cross-references (`same_as`)", "the ICD-10-CM code
+  that Mondo lists for this label".
+- **Don't write a bare "term".** Say which kind:
+  - "Mondo label" for a Mondo disease class used as a label;
+  - "HPO phenotype" for an HPO class;
+  - "OHDSI standard concept" for an OMOP standard concept;
+  - "source code" for the code as recorded (usually ICD-10-CM).
+- **Say which vocabulary a code is from** (ICD-10-CM, SNOMED, HPO), and whether it is
+  a source code or an OHDSI standard concept.
+- **Don't invent shorthand.** If a short name is needed, define it once where it is
+  first used.
+
 ## Rendering: agent chat output is plain text
 
 Agent responses render as plain text in this user's IDE. **LaTeX does not
