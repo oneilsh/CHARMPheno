@@ -13,17 +13,22 @@ RIBBON=${RIBBON:-$PWD/analysis/cloud/label_sets/dismech_ribbon.tsv}
 R=$(ls -d "$RUNS_DIR"/0181-* 2>/dev/null | head -1)
 R175=$(ls -d "$RUNS_DIR"/0175-* 2>/dev/null | head -1)
 [ -n "$R" ] && [ -n "$R175" ] || { echo "FAILED: need both the 0175 and 0181 runs under $RUNS_DIR"; exit 1; }
-SPARK="DGR_SPARK_CONF=spark.eventLog.enabled=false"
+# EXTRA_SPARK_CONF: more space-separated k=v for the readouts, e.g. a larger
+# spark.executor.memoryOverhead after executors are killed (exit 143). SKIP_NPMI=1 skips
+# criterion 3 when an earlier resume already wrote it.
+SPARKCONF="spark.eventLog.enabled=false ${EXTRA_SPARK_CONF:-}"
 READOUT_ARGS="--readout-l2 100 --readout-stacked --readout-hierarchy mondo --readout-nodes $RIBBON --prev-history"
 
+if [ -z "${SKIP_NPMI:-}" ]; then
 echo "### criterion 3: npmi 181 (pair minimum 20; rebuilds the aou corpus), then 0175 (A) vs 0181 (B)"
-make -C analysis/cloud dag-gated-readout ID=181 $SPARK DGR_ARGS="--npmi --npmi-top 10 --npmi-domains 0,2 --npmi-min-pair-count 20 --acq-tag top10" || { echo "FAILED: npmi 181"; exit 1; }
+make -C analysis/cloud dag-gated-readout ID=181 "DGR_SPARK_CONF=$SPARKCONF" DGR_ARGS="--npmi --npmi-top 10 --npmi-domains 0,2 --npmi-min-pair-count 20 --acq-tag top10" || { echo "FAILED: npmi 181"; exit 1; }
 [ -f "$R175"/npmi_top10.json ] && python3 analysis/cloud/topic_npmi.py compare "$R175" "$R" top10 | grep -E "^#|^domain"
+fi
 echo "### ribbon readout 181 (stacked, top-m 100)"
-make -C analysis/cloud dag-gated-readout ID=181 $SPARK DGR_ARGS="$READOUT_ARGS" || { echo "FAILED: readout 181"; exit 1; }
+make -C analysis/cloud dag-gated-readout ID=181 "DGR_SPARK_CONF=$SPARKCONF" DGR_ARGS="$READOUT_ARGS" || { echo "FAILED: readout 181"; exit 1; }
 if [ ! -e "$R175"/prevalence_check_stacked_nodes.json ]; then
   echo "### ribbon readout 175 (stacked, top-m 100), for criterion 4"
-  make -C analysis/cloud dag-gated-readout ID=175 $SPARK DGR_ARGS="$READOUT_ARGS" || { echo "FAILED: readout 175"; exit 1; }
+  make -C analysis/cloud dag-gated-readout ID=175 "DGR_SPARK_CONF=$SPARKCONF" DGR_ARGS="$READOUT_ARGS" || { echo "FAILED: readout 175"; exit 1; }
 fi
 echo "### criterion 4: stacked detection and ranking, 0175 then 0181"
 for X in "$R175" "$R"; do echo "# $(basename "$X")"; grep -h -m1 -A6 -F "[stacked readout: gated_pc_stacked_nodes]" "$X"/readout_log.md | cut -c1-200; grep -h -m1 "ranking (within parent cohort" "$X"/readout_log.md | cut -c1-200; done
