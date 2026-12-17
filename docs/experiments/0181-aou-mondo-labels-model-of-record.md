@@ -163,7 +163,48 @@ sleep 5; ls -la "$L"; tail -f "$L"
   was built on job 1's cluster's HDFS and died with it. The resume job now builds the
   0181 and 0175 sidecars first, and `FROM_SAVED_HEADS_181=1` reruns only the check from
   the saved heads, on the ribbon subset.
+- 2026-12-17, resume 6 (new 8-worker cluster): sidecars built; 0181's new-diagnosis
+  check rerun from its saved heads; the 0175 ribbon readout (8,545 s) and the
+  comparisons completed. A "broadcast destroy fell back to unpersist" message in the
+  0175 readout is a warning (the broadcast had already been cleaned), not a failure.
 
 ## Results
 
-(pending)
+Fit (job 1): 7,453 s; 276,411 training documents (0175: 296,311). The `[aou-ladder]`
+receipt names guards-v5 with `most_specific` on. Node set: 6,684 given, 2,919 kept,
+3,611 pruned, 154 spliced; 63 dropped as unsupported, leaving 2,856 (K = 3,056).
+
+| criterion | 0175 | 0181 | threshold | result |
+|---|--:|--:|---|---|
+| 1. kept nodes | 3,229 | 2,919 (−9.6%) | ±10% | pass (narrowly) |
+| 2. flat blocks > 0.9 / > 0.5 | 195 / 195 | 63 / 64 | ≤ 205 / 205 | pass |
+| 3. median NPMI per domain | | | ≥ −0.01 | pending (NPMI from resume 1) |
+| 4a. stacked detection AUC / AP | 0.8202 / 0.9938 | 0.8240 / 0.9920 | ≥ −0.005 | pass |
+| 4b. new-diagnosis median per-node AUC delta (whole-history prior, stacked, 827 shared ribbon nodes) | | −0.0056 | ≥ −0.001 | **fail** |
+
+Also, on the ribbon (stacked):
+- ranking within the parent cohort: macro AUC 0.7315 → 0.7389, AP 0.4559 → 0.4757
+  (995 → 953 nodes);
+- new diagnoses, whole-history prior, macro AUC 0.7046 → 0.6935; 0181 wins 350 of
+  827 nodes. By incident positives the change is about zero below 300 positives
+  (+0.008, +0.001, +0.000) and negative above (−0.008 for 300–1,000, −0.011 above
+  1,000);
+- the flat arm (no closure product) is unchanged: 0.6056 → 0.6017, median −0.0001.
+
+Detection is read on fewer test persons (68,939 vs 73,903; positive share 0.965 vs
+0.974): dropping the measurement presence tokens leaves more documents under the
+minimum length of 10.
+
+## Interpretation (preliminary, before NPMI)
+
+The cleaner labels cost nothing on detection and ranking within the parent cohort,
+and cut starvation by two thirds (195 → 63 flat blocks). They miss the new-diagnosis
+criterion by 0.0046, and the loss sits in the nodes with the most incident positives.
+
+The two runs do not score the same outcome. Under 0181's rule a node's positives are
+those whose condition_occurrence records reach it by source-exact first, with HPO
+phenotypes stopped; under 0175's, condition_era records by standard-exact and climb.
+The incident cases of a broad node therefore differ between the runs, and a lower AUC
+on 0181's more specific targets is not by itself a worse model. Per the decision rule,
+the maintainer decides between label correctness and the failed criterion; the label
+rule is the paper's methods either way.
