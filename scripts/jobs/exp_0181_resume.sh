@@ -16,7 +16,8 @@ R175=$(ls -d "$RUNS_DIR"/0175-* 2>/dev/null | head -1)
 # EXTRA_SPARK_CONF: more space-separated k=v for the readouts, e.g. a larger
 # spark.executor.memoryOverhead after executors are killed (exit 143). SKIP_NPMI=1 skips
 # criterion 3 when an earlier resume already wrote it; SKIP_READOUT_181=1 skips the 0181
-# ribbon readout when one already finished.
+# ribbon readout when one already finished; FROM_SAVED_HEADS_181=1 reruns only its
+# new-diagnosis check from the saved heads.
 SPARKCONF="spark.eventLog.enabled=false ${EXTRA_SPARK_CONF:-}"
 READOUT_ARGS="--readout-l2 100 --readout-stacked --readout-hierarchy mondo --readout-nodes $RIBBON --prev-history"
 
@@ -24,6 +25,16 @@ if [ -z "${SKIP_NPMI:-}" ]; then
 echo "### criterion 3: npmi 181 (pair minimum 20; rebuilds the aou corpus), then 0175 (A) vs 0181 (B)"
 make -C analysis/cloud dag-gated-readout ID=181 "DGR_SPARK_CONF=$SPARKCONF" DGR_ARGS="--npmi --npmi-top 10 --npmi-domains 0,2 --npmi-min-pair-count 20 --acq-tag top10" || { echo "FAILED: npmi 181"; exit 1; }
 [ -f "$R175"/npmi_top10.json ] && python3 analysis/cloud/topic_npmi.py compare "$R175" "$R" top10 | grep -E "^#|^domain"
+fi
+echo "### conversion sidecars (a HIT if this cluster already has them; the new-diagnosis check reads them)"
+make -C analysis/cloud build-conversion-sidecar ID=181 || { echo "FAILED: sidecar 181"; exit 1; }
+make -C analysis/cloud build-conversion-sidecar ID=175 || { echo "FAILED: sidecar 175"; exit 1; }
+if [ -n "${FROM_SAVED_HEADS_181:-}" ]; then
+  # The 0181 ribbon heads were solved and saved (readout_heads_gated_pc_stacked_nodes.npz);
+  # only the new-diagnosis check is missing. Score the test split and rerun the check.
+  echo "### new-diagnosis check 181 from the saved stacked_nodes heads"
+  make -C analysis/cloud dag-gated-readout ID=181 "DGR_SPARK_CONF=$SPARKCONF" DGR_ARGS="--prevalence-check --prev-history --readout-hierarchy mondo --readout-nodes $RIBBON --acq-heads stacked_nodes --acq-tag stacked_nodes" || { echo "FAILED: check 181"; exit 1; }
+  SKIP_READOUT_181=1
 fi
 if [ -z "${SKIP_READOUT_181:-}" ]; then
 echo "### ribbon readout 181 (stacked, top-m 100)"

@@ -1362,10 +1362,23 @@ def main(argv=None) -> int:
                         f"test docs={_te_r.count()}", flush=True)
                 test_scored.unpersist()
                 test_scored = _te_r
+            # With --readout-nodes, report on the same node subset as the solve that
+            # wrote the heads (exp 0181: re-running a ribbon run's check from its saved
+            # heads, after the in-run check lost its sidecar with the cluster).
+            _pc_keep = None
+            if args.readout_nodes:
+                from dismech_ribbon import load_label_set
+                _pids, _pident, _ = load_label_set(args.readout_nodes)
+                _pc_keep = readout_node_keep(
+                    _rdag.parent_int, _rdag.int2cid,
+                    [int(str(x).split(":", 1)[1]) for x in _pids], _C_ro)
+                _cprint(f"[readout]   node subset {_pident}: {sum(_pc_keep)} of "
+                        f"{_C_ro} readout heads reported", flush=True)
             with _phase("prevalence check (insight 0100)"):
                 run_prevalence_check(
                     test_scored, run_dir, C=_C_ro, parent_int=_parent_ro,
                     heads_tag=args.acq_heads, tag=args.acq_tag,
+                    node_subset=_pc_keep,
                     history=(dict(readout_int2cid=_rdag.int2cid, parent_adj=_padj,
                                   sidecar_uri=args.prev_sidecar_uri)
                              if args.prev_history else None))

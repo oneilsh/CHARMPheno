@@ -157,6 +157,12 @@ sleep 5; ls -la "$L"; tail -f "$L"
   forced Spark to recompute cached blocks from the CAVI transform after its broadcast
   was cleaned. Fixed by `--materialize-scored` (default on): the scored frames are
   written to HDFS once and re-read, so a lost executor costs a re-read.
+- 2026-12-16, resume 5 (8 workers): the 0181 ribbon heads solved and saved
+  (`readout_heads_gated_pc_stacked_nodes.npz`, `results_readout_stacked_nodes.json`).
+  The new-diagnosis check after them failed: it reads the conversion sidecar, which
+  was built on job 1's cluster's HDFS and died with it. The resume job now builds the
+  0181 and 0175 sidecars first, and `FROM_SAVED_HEADS_181=1` reruns only the check from
+  the saved heads, on the ribbon subset.
 
 ## Results
 
