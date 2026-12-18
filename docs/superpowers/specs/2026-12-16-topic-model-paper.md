@@ -3,8 +3,7 @@
 **Date:** 2026-12-16
 **Status:** draft for discussion (maintainer, 2026-12-16). No plan yet. The paper
 repository is not spun out yet.
-**Follows:** the model of record (exp 0175, to be replaced by 0181 if it passes its
-criteria). Also aou-on-mondo's label rule (guards-v5) and spark-vi 0.2.0 (concept DOI
+**Follows:** the model of record, exp 0181 (adopted 2026-12-18; insight 0109). Also aou-on-mondo's label rule (guards-v5) and spark-vi 0.2.0 (concept DOI
 10.5281/zenodo.24720788).
 **Touches:** nothing in code yet. Experiments and readouts follow in a plan.
 
@@ -43,7 +42,7 @@ random seeds (R6).
 ### Reference configuration
 
 - **R1.** One reference configuration, frozen before the sensitivity runs: the model
-  of record (0181's configuration if it passes its criteria, else 0175's), with
+  of record (0181's configuration), with
   aou-on-mondo's label rule at a named mapping identity.
 - **R2.** One topic per Mondo label node, fixed and argued in the methods, not swept
   (insights 0094, 0095: it is the most readable choice, and it keeps the gate's gain).

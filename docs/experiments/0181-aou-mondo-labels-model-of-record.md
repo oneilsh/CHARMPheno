@@ -1,7 +1,7 @@
 ---
 id: 181
 slug: aou-mondo-labels-model-of-record
-status: running
+status: done
 model_class: dag_gated
 # 0175 with the clinical paper's label space: labels from the vendored aou-on-mondo
 # ladder on condition_occurrence (source-exact first, guards-v5, HPO rung) and the
@@ -64,7 +64,7 @@ measurement_presence: false  # drop the "measured" tokens (physical measurements
 
 # 0181 — The clinical paper's label space: aou-on-mondo labels, measurements cleaned
 
-**Status:** running. **Date:** 2026-12-15. **Follows:** [0175](0175-eta-inv-vocab-per-domain.md).
+**Status:** done. **Date:** 2026-12-15. **Follows:** [0175](0175-eta-inv-vocab-per-domain.md).
 **Plan:** [2026-12-15-aou-mondo-labels](../superpowers/plans/2026-12-15-aou-mondo-labels-plan.md).
 
 ## Why
@@ -220,3 +220,10 @@ The incident cases of a broad node therefore differ between the runs, and a lowe
 on 0181's more specific targets is not by itself a worse model. Per the decision rule,
 the maintainer decides between label correctness and the failed criterion; the label
 rule is the paper's methods either way.
+
+## Decision
+
+2026-12-18 (maintainer): **0181 replaces 0175 as the model of record.** Criteria 1, 2
+and 4a pass; 4b (new diagnoses) misses by 0.0046 and 3 (condition NPMI) by 0.0006. The
+maintainer chose label correctness over the two misses, which score targets the label
+rule redefines (insight 0109).

@@ -64,6 +64,7 @@ measurement_presence: true   # pinned 2026-12-15: the run kept the bare-presence
 # 0175 — η = 1/V_m per domain: a model-of-record candidate
 
 **Status:** done (adopted as the model of record by the maintainer although it failed criterion 1; see Decision). **Date:** 2026-11-23, results 2026-11-24. **Follows:** [0174](0174-model-of-record-v9-cdr.md).
+**Superseded as the model of record** by [0181](0181-aou-mondo-labels-model-of-record.md) on 2026-12-18 (insight 0109).
 
 ## Why
 
