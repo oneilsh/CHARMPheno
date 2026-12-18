@@ -57,7 +57,7 @@ def primary_rows(path):
     opener = gzip.open if path.endswith(".gz") else open
     with opener(path, "rt", newline="") as fh:
         for r in csv.DictReader(fh, delimiter="\t"):
-            rank = 2 if r["mane_select"] else (1 if r["is_canonical"] == "true" else 0)
+            rank = 2 if r["mane_select_name"] else (1 if r["is_canonical_transcript"] == "true" else 0)
             cur = best.get(r["vid"])
             if cur is None or rank > cur[0]:
                 best[r["vid"]] = (rank, r)
@@ -90,7 +90,7 @@ def main(extract, constraint, gene_out):
         p = fnum(r["gvs_all_af"], 0.0)
         maxaf = fnum(r["gvs_max_af"], 0.0)
         comps = [c.strip() for c in r["clinvar_classification"].lower().split(",") if c.strip()]
-        stars = [int(s) for s in r["clinvar_stars"].split(",") if s.strip().isdigit()]
+        stars = [int(s) for s in r["clinvar_rcv_num_stars"].split(",") if s.strip().isdigit()]
         is_plp = bool(comps) and all(c in PLP for c in comps) and max(stars, default=0) >= 1
         is_lof = r["LoF"] == "HC" and not r["LoF_flags"] and maxaf < 1e-3
         if not sym or not (is_lof or is_plp):

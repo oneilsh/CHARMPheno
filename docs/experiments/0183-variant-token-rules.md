@@ -64,6 +64,11 @@ data. The per-person sizing from `cb_variant_to_person` comes after.
 
 ## Run log
 
+- 2026-12-18 16:39 UTC, ad6726f0: failed with `KeyError: 'mane_select'`. The rules
+  script used draft column names. The 0182 extract keeps the VAT's names
+  (`is_canonical_transcript`, `mane_select_name`, `clinvar_rcv_num_stars`). Fixed; the
+  test input is now built with 0182's own awk filter.
+
 ## Results
 
 Pending.
