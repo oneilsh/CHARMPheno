@@ -66,6 +66,9 @@ input: rows, columns, partitions, fields and size on GCS.
   with Hail 0.2.134 on a synthetic MT: it found 20 of 21 variants (the absent one
   correctly missed) and 279 carrier genotypes, matching a direct count.
 
+- 2026-12-18, 726cf707, Hail cluster (8 executors at the end): `FILTERED=0.01` done in
+  148 s.
+
 ## Results
 
 | variant list | variants | genes | chunks of 20k | dry-run total | price |
@@ -77,6 +80,33 @@ input: rows, columns, partitions, fields and size on GCS.
 **Each chunk is priced as a full scan** (about 20,480 GB per chunk). The table is
 clustered on `vid`, but 20,000 variants from thousands of genes touch nearly every block,
 so pruning is lost. Chunking multiplies the cost and saves nothing.
+
+**Hail filtered read** (the extraction's access pattern):
+
+| measure | value |
+|---|--:|
+| variants sampled (1% of merged_all) | 7,419 |
+| found in the exome MT | 7,380 (99.5%) |
+| carrier genotypes | 36,611 |
+| time | 148 s |
+| extrapolated, all 738,146 variants | about 4.1 h, about $9.79 at $2.39/h |
+
+The extrapolation is linear in variant count. It is probably pessimistic: the fixed
+startup cost is spread over 100× more work in a full run, and neighbouring variants
+share partitions.
+
+**Carrier density:** 36,611 carrier genotypes over 7,380 variants is about 5 per variant.
+Scaled up, that is about 3.7M carrier genotypes, or about 6.8 variant-level tokens per WGS
+participant under the merged_all rule (no LOEUF filter). This is consistent with 0183's
+allele-frequency estimate.
+
+## Decision
+
+The extraction uses **Hail on the exome split MT** (about 4 h of cluster time, about $10)
+instead of a full BigQuery scan (about $128):
+- it is about 13× cheaper;
+- it gives genotypes, so zygosity comes for free;
+- 99.5% of the token variants are in the exome MT.
 
 ## Interpretation
 
