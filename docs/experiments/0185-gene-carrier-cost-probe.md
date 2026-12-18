@@ -48,6 +48,24 @@ input: rows, columns, partitions, fields and size on GCS.
   reads every genotype in those partitions, so it is an upper bound for an extraction
   that keeps only the token variants' rows. Rerun on a Hail cluster with `NO_BQ=1 HAIL=1`.
 
+- 2026-12-18, 9cf2312c, Hail cluster (8 × n2-standard-4):
+  - The `gsutil du -s` listing held the driver for about 40 minutes with no Spark tasks.
+    It has been removed from the probe.
+  - The exome split MT has 126,050 partitions, 51,471,563 rows, 535,662 columns and
+    1.52 TB on GCS.
+  - Entry fields: GT, GQ, AD, FT, PS, RGQ. Row fields include `variant_qc` and `info`
+    (AC, AF, AN, `homozygote_count`).
+  - The 64-partition full-genotype sample read 9.93B genotypes in 111 s, which
+    extrapolates to about 60.6 h for a full pass. The recorded parallelism (2) was taken
+    at startup, before dynamic allocation scaled up, so this number is unreliable.
+  - A full pass is not the extraction's access pattern anyway.
+- 2026-12-18: added `FILTERED=<fraction>`. It times an index-seeking read
+  (`hl.filter_intervals` with point intervals, then an exact allele match) of a random
+  fraction of the merged_all variants, and extrapolates by variant count. It also
+  reports the share found in the exome MT and the executors registered. Tested locally
+  with Hail 0.2.134 on a synthetic MT: it found 20 of 21 variants (the absent one
+  correctly missed) and 279 carrier genotypes, matching a direct count.
+
 ## Results
 
 | variant list | variants | genes | chunks of 20k | dry-run total | price |

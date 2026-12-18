@@ -81,17 +81,67 @@ def bq_dry(lists, chunk):
     print(f"- reference, a full scan of person_ids: {full / 1e9:,.1f} GB (~${full / 1e12 * 6.25:,.2f})")
 
 
-def hail_probe(sample_parts):
-    import time
+def _hail_init():
     import hail as hl
     proj = os.environ.get("GOOGLE_PROJECT", "")
-    path = os.environ.get("WGS_EXOME_SPLIT_HAIL_PATH",
-                          "gs://vwb-aou-datasets-controlled/v9/wgs/short_read/snpindel/exome/splitMT/hail.mt")
     try:
-        hl.init(quiet=True, gcs_requester_pays_configuration=proj)
+        hl.init(quiet=True, gcs_requester_pays_configuration=proj, idempotent=True)
     except Exception as e:
         print(f"- hl.init with requester pays failed ({type(e).__name__}); retrying plain", flush=True)
         hl.init(quiet=True, idempotent=True)
+    return hl
+
+
+def _exome_path():
+    return os.environ.get("WGS_EXOME_SPLIT_HAIL_PATH",
+                          "gs://vwb-aou-datasets-controlled/v9/wgs/short_read/snpindel/exome/splitMT/hail.mt")
+
+
+def _executors(hl):
+    """Executors registered right now (excludes the driver)."""
+    try:
+        return hl.spark_context()._jsc.sc().getExecutorMemoryStatus().size() - 1
+    except Exception:
+        return -1
+
+
+def hail_filtered_probe(vids, fraction, seed=7):
+    """Time an index-seeking read of a random `fraction` of the token variants and
+    extrapolate by variant count. This is the extraction's real access pattern: only the
+    token loci are decoded, not whole partitions."""
+    import random
+    import time
+    hl = _hail_init()
+    mt = hl.read_matrix_table(_exome_path())
+    rnd = random.Random(seed)
+    sample = sorted(v for v in vids if rnd.random() < fraction)
+    parsed = []
+    for v in sample:
+        c, pos, ref, alt = v.split("-", 3)
+        parsed.append((("chr" + c) if not c.startswith("chr") else c, int(pos), ref, alt))
+    ivs = [hl.Interval(hl.Locus(c, p, "GRCh38"), hl.Locus(c, p, "GRCh38"), includes_end=True)
+           for c, p, _, _ in parsed]
+    keys = hl.literal({(f"{c}:{p}", r, a) for c, p, r, a in parsed})
+    t0 = time.time()
+    sub = hl.filter_intervals(mt, ivs)
+    sub = sub.filter_rows(keys.contains((hl.str(sub.locus), sub.alleles[0], sub.alleles[1])))
+    sub = sub.annotate_rows(n_car=hl.agg.count_where(sub.GT.is_non_ref()))
+    rows = sub.rows()
+    res = rows.aggregate(hl.struct(rows=hl.agg.count(), carriers=hl.agg.sum(rows.n_car)))
+    dt = time.time() - t0
+    ex = _executors(hl)
+    est = dt * len(vids) / max(len(sample), 1)
+    print(f"- filtered read: {len(sample):,} of {len(vids):,} variants sampled ({fraction:g}); "
+          f"{res.rows:,} found in the exome MT ({100 * res.rows / max(len(sample), 1):.1f}%); "
+          f"{res.carriers:,} carrier genotypes; {dt:.0f}s with {ex} executors at the end", flush=True)
+    print(f"- extrapolated extraction of all {len(vids):,} variants: ~{est / 3600:.2f} h "
+          f"(~${est / 3600 * 2.39:,.2f} at $2.39/h)", flush=True)
+
+
+def hail_probe(sample_parts):
+    import time
+    hl = _hail_init()
+    path = _exome_path()
     sc = hl.spark_context()
     cores = sc.defaultParallelism
     mt = hl.read_matrix_table(path)
@@ -101,8 +151,6 @@ def hail_probe(sample_parts):
     n_cols = mt.cols().count()
     print(f"- exome split MT: partitions {n_parts:,}, rows {n_rows:,}, cols {n_cols:,}; "
           f"row count took {t_rows:.0f}s; cluster default parallelism {cores}", flush=True)
-    du = subprocess.run(f"gsutil -u {proj} du -s {path}", shell=True, capture_output=True, text=True)
-    print(f"- size on GCS: {du.stdout.strip() or du.stderr.strip()[:300]}", flush=True)
     # Timing: read every genotype in a spread sample of partitions (an upper bound for an
     # extraction that keeps only the token variants' rows).
     k = min(sample_parts, n_parts)
@@ -129,6 +177,8 @@ if __name__ == "__main__":
     ap.add_argument("--no-bq", action="store_true")
     ap.add_argument("--hail", action="store_true")
     ap.add_argument("--sample-partitions", type=int, default=64)
+    ap.add_argument("--filtered", type=float, default=0.0,
+                    help="time an index-seeking read of this fraction of merged_all")
     a = ap.parse_args()
     print("# 0185 probe\n\n## BigQuery carrier lookup, dry-run only\n")
     lists = variant_lists(a.extract, a.constraint)
@@ -140,3 +190,6 @@ if __name__ == "__main__":
     if a.hail:
         print("\n## Hail exome MatrixTable\n")
         hail_probe(a.sample_partitions)
+    if a.filtered:
+        print("\n## Hail filtered read (the extraction's access pattern)\n")
+        hail_filtered_probe(sorted(lists["merged_all"][0]), a.filtered)
