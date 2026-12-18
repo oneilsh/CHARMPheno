@@ -6,7 +6,7 @@ model_class: none   # data extraction for the gene domain
 cdr: v9
 source: WGS exome split MT (Hail) + 0182 extract + gnomAD v4.1 constraint
 variants: merged_all = (LOFTEE HC, unflagged) or (ClinVar P/LP, all classes, >= 1 star), AoU max subpop AF < 1e-3; merged_con (LoF part in LOEUF < 0.6 genes) flagged per variant
-output: gs://dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/gene_carriers/v9/merged_all  # patient-level; in-boundary only
+output: gs://dataproc-staging-wb-astute-amaranth-4999/gene_carriers/v9/merged_all  # patient-level; in-boundary only
 script: scripts/jobs/exp_0186.sh
 ---
 
@@ -42,6 +42,12 @@ subset, flagged per variant, so both 0184/0183 arms can be built from this one e
   absent from the MT, and skipped written contigs on rerun.
 
 ## Run log
+
+- 2026-12-18, a47ad8bf: the first write failed, `404 The specified bucket does not exist`.
+  The mount folder `dataproc-staging-bayesian-phenotyping-for-rare-disease-v9` is backed
+  by the bucket `dataproc-staging-wb-astute-amaranth-4999`. The folder name is the
+  workbench display name, not the bucket name. `OUT` now defaults to the real bucket.
+  Nothing had been read or written.
 
 ## Results
 

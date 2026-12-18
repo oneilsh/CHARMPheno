@@ -8,7 +8,7 @@
 #   nohup bash scripts/jobs/exp_0186.sh > /dev/null 2>&1 &
 set -o pipefail
 : "${RUNS_DIR:?export RUNS_DIR=<the workspace mount>/runs first}"
-OUT=${OUT:-gs://dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/gene_carriers/v9/merged_all}
+OUT=${OUT:-gs://dataproc-staging-wb-astute-amaranth-4999/gene_carriers/v9/merged_all}
 SRC="$RUNS_DIR/0182-vat-lof-plp-extract/lof_plp.tsv.gz"
 RUN="$RUNS_DIR/0186-gene-carrier-extraction"
 [ -e "$SRC" ] || { echo "FAILED: missing $SRC"; exit 1; }
