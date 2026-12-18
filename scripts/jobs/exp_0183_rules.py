@@ -100,12 +100,12 @@ def main(extract, constraint, gene_out):
         b = loeuf_bin(loeuf.get(sym))
         if is_lof:
             var_counts[("lof_rare", b)] += 1
-            tokens[("lof_rare", b)] += 2 * p
+            tokens[('lof_rare', b)] += 2 * p
             gene[sym]["lof_rare"] += 2 * p
             gene[sym]["n_lof"] += 1
         if is_plp:
             var_counts[("plp", "any")] += 1
-            tokens[("plp", "any")] += 2 * p
+            tokens[('plp', 'any')] += 2 * p
             gene[sym]["plp"] += 2 * p
             gene[sym]["n_plp"] += 1
 
@@ -119,9 +119,9 @@ def main(extract, constraint, gene_out):
     print("| LOEUF | variants | genes | genes also with ClinVar P/LP | expected tokens per person |")
     print("|---|--:|--:|--:|--:|")
     for b in bins:
-        print(f"| {b} | {var_counts[('lof_rare', b)]:,} | {len(g_lof[b]):,} | {len(g_lof[b] & g_plp):,} | {tokens[("lof_rare", b)]:.3f} |")
+        print(f"| {b} | {var_counts[('lof_rare', b)]:,} | {len(g_lof[b]):,} | {len(g_lof[b] & g_plp):,} | {tokens[('lof_rare', b)]:.3f} |")
     print(f"\n## ClinVar P/LP (all classes P/LP, >= 1 star, any AF)\n")
-    print(f"- variants {var_counts[('plp', 'any')]:,}; genes {len(g_plp):,}; expected tokens per person {tokens[("plp", "any")]:.3f}")
+    print(f"- variants {var_counts[('plp', 'any')]:,}; genes {len(g_plp):,}; expected tokens per person {tokens[('plp', 'any')]:.3f}")
     print("\n## genes by expected LoF carriers in the WGS cohort (2 * sum AF * persons)\n")
     print("| LOEUF | <20 | 20-100 | 100-1000 | >=1000 |")
     print("|---|--:|--:|--:|--:|")
