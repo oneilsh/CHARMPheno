@@ -1,7 +1,7 @@
 ---
 id: 186
 slug: gene-carrier-extraction
-status: planned
+status: running
 model_class: none   # data extraction for the gene domain
 cdr: v9
 source: WGS exome split MT (Hail) + 0182 extract + gnomAD v4.1 constraint
@@ -12,7 +12,7 @@ script: scripts/jobs/exp_0186.sh
 
 # 0186 — Extract gene-token carrier genotypes (Hail, exome MT)
 
-**Status:** planned. **Date:** 2026-12-18. **Follows:** [0185](0185-gene-carrier-cost-probe.md).
+**Status:** running. **Date:** 2026-12-18. **Follows:** [0185](0185-gene-carrier-cost-probe.md).
 
 ## Why
 
@@ -48,6 +48,11 @@ subset, flagged per variant, so both 0184/0183 arms can be built from this one e
   by the bucket `dataproc-staging-wb-astute-amaranth-4999`. The folder name is the
   workbench display name, not the bucket name. `OUT` now defaults to the real bucket.
   Nothing had been read or written.
+
+- 2026-12-18 20:51 UTC, f0f1637d: started on the Hail cluster (8 × n2-standard-4).
+  738,146 variants (con: 174,393). chr1 (74,471 variants) took 3,276 s. At that rate the
+  whole run is about 9 h (about $22), about twice the 0185 estimate: writing every
+  carrier genotype row costs more than 0185's count-only aggregate.
 
 ## Results
 
