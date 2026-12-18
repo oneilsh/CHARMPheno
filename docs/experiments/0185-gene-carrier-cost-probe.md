@@ -1,7 +1,7 @@
 ---
 id: 185
 slug: gene-carrier-cost-probe
-status: planned
+status: done
 model_class: none   # cost probe; nothing is extracted
 cdr: v9
 token: merged gene token (0184); arms merged_all (no LOEUF filter) and merged_con (LoF part limited to LOEUF < 0.6)
@@ -10,7 +10,7 @@ script: scripts/jobs/exp_0185.sh   # HAIL=1 on a Dataproc cluster adds the Matri
 
 # 0185 — Cost of genome-wide gene-carrier pairs
 
-**Status:** planned. **Date:** 2026-12-18. **Follows:** [0184](0184-gene-token-positive-controls.md).
+**Status:** done. **Date:** 2026-12-18. **Follows:** [0184](0184-gene-token-positive-controls.md).
 
 ## Why
 
@@ -39,6 +39,30 @@ input: rows, columns, partitions, fields and size on GCS.
 
 ## Run log
 
+- 2026-12-18, 5822ef4e, cluster master: the BigQuery part finished. The Hail part
+  failed with `ModuleNotFoundError: No module named 'hail'`: this cluster's Python has no
+  Hail.
+
 ## Results
 
-Pending.
+| variant list | variants | genes | chunks of 20k | dry-run total | price |
+|---|--:|--:|--:|--:|--:|
+| merged_all | 738,146 | 17,354 | 37 | 757,926 GB | about $4,737 |
+| merged_con | 174,393 | 6,797 | 9 | 184,360 GB | about $1,152 |
+| full scan of `person_ids` (reference) | | | | 20,456 GB | about $128 |
+
+**Each chunk is priced as a full scan** (about 20,480 GB per chunk). The table is
+clustered on `vid`, but 20,000 variants from thousands of genes touch nearly every block,
+so pruning is lost. Chunking multiplies the cost and saves nothing.
+
+## Interpretation
+
+- **The BigQuery route costs one full scan, about $128, if done in a single query.** That
+  is a join against a variant-list table, written to a destination table in the
+  workspace dataset.
+- **The cost does not depend on how many variants are in the list.** So the scan should
+  cover the whole 0182 extract (1,186,543 variants). Any later token rule, LOEUF arm or
+  AF cut can then be applied to the stored (vid, person) pairs without another scan.
+- **There is no zygosity on this route.**
+- **The Hail route needs Hail on the cluster.** It would cost cluster hours instead of
+  bytes billed, and would give zygosity. Its input size and wall time are still unknown.
