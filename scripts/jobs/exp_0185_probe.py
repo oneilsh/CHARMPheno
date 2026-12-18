@@ -81,21 +81,44 @@ def bq_dry(lists, chunk):
     print(f"- reference, a full scan of person_ids: {full / 1e9:,.1f} GB (~${full / 1e12 * 6.25:,.2f})")
 
 
-def hail_probe():
+def hail_probe(sample_parts):
+    import time
     import hail as hl
-    proj = os.environ["GOOGLE_PROJECT"]
+    proj = os.environ.get("GOOGLE_PROJECT", "")
     path = os.environ.get("WGS_EXOME_SPLIT_HAIL_PATH",
                           "gs://vwb-aou-datasets-controlled/v9/wgs/short_read/snpindel/exome/splitMT/hail.mt")
     try:
         hl.init(quiet=True, gcs_requester_pays_configuration=proj)
-    except Exception:
-        hl.init(quiet=True)
+    except Exception as e:
+        print(f"- hl.init with requester pays failed ({type(e).__name__}); retrying plain", flush=True)
+        hl.init(quiet=True, idempotent=True)
+    sc = hl.spark_context()
+    cores = sc.defaultParallelism
     mt = hl.read_matrix_table(path)
     mt.describe()
-    print(f"- exome split MT: partitions {mt.n_partitions():,}")
-    print(f"- rows {mt.rows().count():,}  cols {mt.cols().count():,}")
+    n_parts = mt.n_partitions()
+    t0 = time.time(); n_rows = mt.rows().count(); t_rows = time.time() - t0
+    n_cols = mt.cols().count()
+    print(f"- exome split MT: partitions {n_parts:,}, rows {n_rows:,}, cols {n_cols:,}; "
+          f"row count took {t_rows:.0f}s; cluster default parallelism {cores}", flush=True)
     du = subprocess.run(f"gsutil -u {proj} du -s {path}", shell=True, capture_output=True, text=True)
-    print(f"- size on GCS: {du.stdout.strip() or du.stderr.strip()[:300]}")
+    print(f"- size on GCS: {du.stdout.strip() or du.stderr.strip()[:300]}", flush=True)
+    # Timing: read every genotype in a spread sample of partitions (an upper bound for an
+    # extraction that keeps only the token variants' rows).
+    k = min(sample_parts, n_parts)
+    idx = sorted({int(i * n_parts / k) for i in range(k)})
+    sub = mt._filter_partitions(idx)
+    t0 = time.time()
+    agg = sub.aggregate_entries(hl.struct(n=hl.agg.count(),
+                                          nonref=hl.agg.count_where(sub.GT.is_non_ref())))
+    dt = time.time() - t0
+    waves_sample = -(-len(idx) // cores)
+    per_wave = dt / waves_sample
+    est = per_wave * -(-n_parts // cores)
+    print(f"- sample: {len(idx)} partitions, {agg.n:,} genotypes read in {dt:.0f}s "
+          f"({waves_sample} wave(s) of {cores} tasks)", flush=True)
+    print(f"- extrapolated full genotype pass on this cluster: ~{est / 3600:.1f} h "
+          f"({-(-n_parts // cores):,} waves x {per_wave:.0f}s)", flush=True)
 
 
 if __name__ == "__main__":
@@ -105,6 +128,7 @@ if __name__ == "__main__":
     ap.add_argument("--chunk", type=int, default=20000)
     ap.add_argument("--no-bq", action="store_true")
     ap.add_argument("--hail", action="store_true")
+    ap.add_argument("--sample-partitions", type=int, default=64)
     a = ap.parse_args()
     print("# 0185 probe\n\n## BigQuery carrier lookup, dry-run only\n")
     lists = variant_lists(a.extract, a.constraint)
@@ -115,4 +139,4 @@ if __name__ == "__main__":
         bq_dry(lists, a.chunk)
     if a.hail:
         print("\n## Hail exome MatrixTable\n")
-        hail_probe()
+        hail_probe(a.sample_partitions)

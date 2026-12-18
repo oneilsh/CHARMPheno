@@ -42,6 +42,11 @@ input: rows, columns, partitions, fields and size on GCS.
 - 2026-12-18, 5822ef4e, cluster master: the BigQuery part finished. The Hail part
   failed with `ModuleNotFoundError: No module named 'hail'`: this cluster's Python has no
   Hail.
+- 2026-12-18: the maintainer prefers cluster hours (about $2.39/h for an 8-worker
+  cluster) to a $128 scan. The probe gains a timed genotype pass over a spread sample of
+  exome MT partitions (default 64), extrapolated to a full pass on the same cluster. It
+  reads every genotype in those partitions, so it is an upper bound for an extraction
+  that keeps only the token variants' rows. Rerun on a Hail cluster with `NO_BQ=1 HAIL=1`.
 
 ## Results
 
