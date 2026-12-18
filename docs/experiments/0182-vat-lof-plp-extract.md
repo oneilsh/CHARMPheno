@@ -1,7 +1,7 @@
 ---
 id: 182
 slug: vat-lof-plp-extract
-status: running
+status: done
 model_class: none   # data scouting: no fit
 cdr: v9
 source: gs://vwb-aou-datasets-controlled/v9/wgs/short_read/snpindel/vat/vat_complete.bgz.tsv.gz
@@ -12,7 +12,7 @@ script: scripts/jobs/exp_0182.sh
 
 # 0182 — Candidate variants for a gene-level variant domain (VAT extract)
 
-**Status:** running. **Date:** 2026-12-18. **Follows:** the variant-data scouting of
+**Status:** done. **Date:** 2026-12-18. **Follows:** the variant-data scouting of
 2026-12-18 (chat; summarized under Background).
 
 ## Why
@@ -104,8 +104,62 @@ the workspace run dir.
 
 ## Run log
 
-- 2026-12-18: launched on the plain workbench VM.
+- 2026-12-18: launched on the plain workbench VM (same region as the bucket, so no
+  transfer charge). Finished 16:04 UTC, rc 0; outputs copied to the run dir.
 
 ## Results
 
-Pending.
+All counts are variants or genes, never persons.
+
+- **Rows:** 3,428,040 (variant, transcript) rows kept.
+- **Variants:** 1,186,543 distinct; 1,102,529 have a canonical or MANE row.
+- **Contigs:** 24.
+
+| variant class | variants |
+|---|--:|
+| LOFTEE HC only | 1,121,458 |
+| LOFTEE HC and ClinVar P/LP (strict) | 37,145 |
+| ClinVar P/LP (strict) only | 16,854 |
+| ClinVar P/LP (mixed list) only | 9,007 |
+| LOFTEE HC and ClinVar P/LP (mixed) | 2,079 |
+
+| class | distinct genes (HGNC id) |
+|---|--:|
+| ClinVar P/LP strict | 7,261 |
+| ClinVar P/LP mixed | 4,099 |
+| LOFTEE HC | 20,892 |
+| union | 21,768 |
+
+| AoU maximum subpopulation AF | variants |
+|---|--:|
+| < 1e-4 | 1,109,845 |
+| 1e-4 to 1e-3 | 63,931 |
+| 1e-3 to 1e-2 | 10,619 |
+| 1e-2 to 0.05 | 2,089 |
+| ≥ 0.05 (P/LP kept at any AF) | 59 |
+
+LOFTEE flags on HC rows (rows, not variants):
+- none: 1,896,390
+- NON_CAN_SPLICE: 672,830
+- PHYLOCSF_WEAK: 355,366
+- SINGLE_EXON: 18,599
+- other: under 14k each
+
+## Interpretation
+
+- **Almost everything is ultra-rare.** 94% of variants have a maximum subpopulation AF
+  below 1e-4, mostly singletons and doubletons. As variant-level tokens they would fall
+  under `min_df`. Collapsing to the gene is necessary, not optional.
+- **High-confidence LoF reaches 20,892 genes, nearly every protein-coding gene.** Most
+  of those genes tolerate heterozygous loss of function. Gene tokens from LOFTEE HC
+  alone would be mostly noise unless a gene filter is added, either:
+  - genes with a disease association (Monarch gene-to-disease, keyed by Mondo ID), or
+  - LoF-constrained genes (gnomAD LOEUF), which is not in the VAT.
+- **ClinVar P/LP (strict) is about 54k variants in 7,261 genes.** That is a cleaner core,
+  restricted to what ClinVar has seen.
+- **LOFTEE flags.** NON_CAN_SPLICE and PHYLOCSF_WEAK are the common soft flags. The usual
+  conservative rule keeps only unflagged HC.
+- **Next: per-person token counts.** Those need carrier lookups. Rare variants are spread
+  over the whole `vid` range, so a batched `cb_variant_to_person` lookup may prune poorly.
+  Dry-run first, with a byte cap. The alternative is the exome MatrixTable with Hail on
+  Dataproc, which also gives zygosity.
