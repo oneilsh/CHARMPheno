@@ -178,7 +178,7 @@ receipt names guards-v5 with `most_specific` on. Node set: 6,684 given, 2,919 ke
 |---|--:|--:|---|---|
 | 1. kept nodes | 3,229 | 2,919 (−9.6%) | ±10% | pass (narrowly) |
 | 2. flat blocks > 0.9 / > 0.5 | 195 / 195 | 63 / 64 | ≤ 205 / 205 | pass |
-| 3. median NPMI per domain | | | ≥ −0.01 | pending (NPMI from resume 1) |
+| 3. median NPMI per node, paired by Mondo id (gated): conditions; measurements | 0.1941; 0.2913 | 0.1835; 0.2815 | ≥ −0.01 | conditions −0.0106 (**fail by 0.0006**); measurements −0.0098 (pass) |
 | 4a. stacked detection AUC / AP | 0.8202 / 0.9938 | 0.8240 / 0.9920 | ≥ −0.005 | pass |
 | 4b. new-diagnosis median per-node AUC delta (whole-history prior, stacked, 827 shared ribbon nodes) | | −0.0056 | ≥ −0.001 | **fail** |
 
@@ -191,15 +191,27 @@ Also, on the ribbon (stacked):
   1,000);
 - the flat arm (no closure product) is unchanged: 0.6056 → 0.6017, median −0.0001.
 
+NPMI (top 10, train split, pair minimum 20; 2,339 and 2,517 paired nodes): the median
+of the per-node differences is −0.0048 (conditions) and −0.0057 (measurements), with
+0181 better on 44% and 43% of nodes. Over all documents rather than the gated ones
+(`npmi_all`, 2,710 nodes) the drop is larger: −0.0141 and −0.0182. Read as in 0175
+(the difference of the paired medians), conditions miss the threshold by 0.0006.
+
 Detection is read on fewer test persons (68,939 vs 73,903; positive share 0.965 vs
 0.974): dropping the measurement presence tokens leaves more documents under the
 minimum length of 10.
 
-## Interpretation (preliminary, before NPMI)
+## Interpretation
 
 The cleaner labels cost nothing on detection and ranking within the parent cohort,
 and cut starvation by two thirds (195 → 63 flat blocks). They miss the new-diagnosis
-criterion by 0.0046, and the loss sits in the nodes with the most incident positives.
+criterion by 0.0046, with the loss in the nodes with the most incident positives, and
+miss coherence on conditions by 0.0006 (measurements pass).
+
+Both misses are small and both compare different things. Coherence: the gated NPMI of
+a block is computed on the documents its gate admits, and the gates now follow the
+new labels; the measurement vocabulary also lost its presence tokens, which are
+frequent and co-occur with the labs they accompany.
 
 The two runs do not score the same outcome. Under 0181's rule a node's positives are
 those whose condition_occurrence records reach it by source-exact first, with HPO
