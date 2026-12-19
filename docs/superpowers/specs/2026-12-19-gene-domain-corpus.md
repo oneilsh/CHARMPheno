@@ -1,7 +1,8 @@
 # A gene domain in the case-finding corpus
 
 **Date:** 2026-12-19
-**Status:** draft for review (maintainer). No plan yet.
+**Status:** draft for review (maintainer). Plan:
+[2026-12-19-gene-domain-plan](../plans/2026-12-19-gene-domain-plan.md).
 **Follows:** experiments 0182–0186 and the handoff
 [2026-12-18-variant-domain-handoff](../../reports/2026-12-18-variant-domain-handoff.md).
 The model of record it extends is exp 0181.
@@ -97,7 +98,7 @@ This is a new module and is source-hashed. It contains
 2. It keeps the carrier genotypes that pass QC: `GQ >= min_gq` (default 20), and `FT`
    null or `PASS`.
 3. It keeps variants for the arm: all of them for `merged_all`; for `merged_con`, the
-   ones with `con` true, or `plp` true.
+   ones with `con` true (0186 already sets `con = plp or (lof and LOEUF < 0.6)`).
 4. It maps each variant to its gene id. A variant with no HGNC id is dropped and counted
    in the receipt.
 5. It takes distinct `(person_id, gene)` pairs.
