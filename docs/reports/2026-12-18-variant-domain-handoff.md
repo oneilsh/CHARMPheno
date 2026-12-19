@@ -110,7 +110,8 @@ bucket.
    genes per participant); 0.78% homozygous; 2.2% GQ < 20; 0.08% failed FT. Carry into
    the spec: drop GQ < 20 / failed-FT genotypes, and check the > 20-token participants
    against AoU sample QC (or cap tokens per participant).
-2. **Gene-domain corpus change (spec, then plan).** A static domain: `(person_id, gene)`
+2. **Gene-domain corpus change (spec, then plan).** Spec drafted 2026-12-19:
+   [2026-12-19-gene-domain-corpus](../superpowers/specs/2026-12-19-gene-domain-corpus.md). A static domain: `(person_id, gene)`
    joined to the index, dated `index_date − 1` so it sits inside the lookback window.
    - Gene token ids are HGNC numbers.
    - People without WGS stay in: no gene tokens simply means no gene evidence in LDA.
