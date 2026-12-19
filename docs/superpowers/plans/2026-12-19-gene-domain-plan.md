@@ -18,7 +18,7 @@ to the cluster before WP7.
 | WP | what | commit |
 |---|---|---|
 | 0 | facts to check on the VM (HGNC format, flagged-sample list) | none (results go in the plan) |
-| 1 | gene loader `charmpheno.omop.gene_tokens` + unit tests | 1 |
+| 1 | gene loader `charmpheno.omop.gene_tokens` + unit tests (**done**) | 1 |
 | 2 | assembler: per-domain length floor + static-domain seam | 2 (**cache drop**) |
 | 3 | bundle key: fold the gene identity + `gene_tokens` source; re-pin tripwires | 2 (**cache drop**) |
 | 4 | fit driver: manifest fields, loader call in the miss-only assembler | 3 |
@@ -68,8 +68,13 @@ The answers are recorded in this plan before WP1 is merged.
   - `aux/relatedness/relatedness_flagged_samples.tsv` is not used. Relatives are a
     problem for association tests, not for topic-model tokens.
 - **Decision for WP1:**
-  - `flagged_samples_uri` defaults to `aux/qc/flagged_samples.tsv`. The read is
-    requester-pays, billed to the workspace project.
+  - The release bucket is read with `gsutil -u` (requester pays). The Spark GCS
+    connector on the fit cluster is not set up for requester pays. So WP7 first copies
+    the list once into the staging bucket, next to the extract:
+    `gsutil -u $GOOGLE_PROJECT cp .../aux/qc/flagged_samples.tsv
+    gs://dataproc-staging-wb-astute-amaranth-4999/gene_carriers/v9/flagged_samples.tsv`.
+    The manifest's `gene_flagged_samples_uri` points at the copy, and the loader takes
+    it as `flagged_samples_uri`.
   - A flagged participant loses their gene tokens, and stays in the corpus.
   - The 20-gene cap stays as a backstop.
   - The receipt reports pooled counts: flagged participants, participants over the cap,
