@@ -1,7 +1,7 @@
 ---
 id: 186
 slug: gene-carrier-extraction
-status: running
+status: done
 model_class: none   # data extraction for the gene domain
 cdr: v9
 source: WGS exome split MT (Hail) + 0182 extract + gnomAD v4.1 constraint
@@ -12,7 +12,7 @@ script: scripts/jobs/exp_0186.sh
 
 # 0186 — Extract gene-token carrier genotypes (Hail, exome MT)
 
-**Status:** running. **Date:** 2026-12-18. **Follows:** [0185](0185-gene-carrier-cost-probe.md).
+**Status:** done. **Date:** 2026-12-18. **Follows:** [0185](0185-gene-carrier-cost-probe.md).
 
 ## Why
 
@@ -53,7 +53,57 @@ subset, flagged per variant, so both 0184/0183 arms can be built from this one e
   738,146 variants (con: 174,393). chr1 (74,471 variants) took 3,276 s. At that rate the
   whole run is about 9 h (about $22), about twice the 0185 estimate: writing every
   carrier genotype row costs more than 0185's count-only aggregate.
+- 2026-12-19 06:09 UTC: DONE. All 24 contigs written (24 `contig=` folders in the bucket).
+  Wall time 9 h 18 min (about $22). Per-contig time tracked variant count, about 44 s per
+  1,000 variants.
 
 ## Results
 
-Pending.
+Pooled; counts < 20 masked. Denominator: 535,662 WGS participants.
+
+**Variants and genotypes**
+
+| | count |
+|---|--:|
+| token variants | 738,146 |
+| with ≥ 1 carrier | 733,933 (99.4%) |
+| carrier genotypes | 3,691,723 |
+| homozygous | 28,619 (0.78%) |
+| GQ < 20 | 82,013 (2.2%) |
+| FT set and not PASS | 3,061 (0.08%) |
+
+**Gene tokens per participant (distinct genes)**
+
+| | merged_all | merged_con |
+|---|--:|--:|
+| mean | 6.69 | 1.73 |
+| 0 tokens | 869 | 98,591 |
+| 1 | 5,276 | 164,712 |
+| 2 | 16,332 | 139,006 |
+| 3–5 | 165,325 | 128,120 |
+| 6–10 | 305,125 | 5,077 |
+| 11–20 | 42,532 | 63 |
+| > 20 | 203 | 93 |
+| genes with a carrier | 17,324 | 6,781 |
+| genes with ≥ 20 carriers | 14,991 | 4,926 |
+
+## Reading
+
+- **Density matches the plan.** 0185 expected about 6.8 variant-level tokens per person;
+  the extract gives 6.89 variant-level (3.69M / 535,662) and 6.69 distinct genes. The
+  constrained arm gives 1.73. That is above the 0.72 0183 projected, because 0183's figure
+  counted constrained LoF alone, and merged_con also carries every rare ClinVar P/LP.
+  Nearly every participant (all but 869) has at least one merged_all token; 82% have one
+  in the constrained arm.
+- **Genotype QC is a small question.** GQ < 20 is 2.2% and failed FT is 0.08%. Dropping
+  both changes density little; the corpus spec can just filter them.
+- **Homozygous tokens are rare** (28,619 genotypes, under 0.8%), so a separate biallelic
+  token would be thin at the gene level. It stays a later option.
+- **Vocabulary is wide but supported.** 14,991 genes (merged_all) and 4,926 (merged_con)
+  clear the 20-carrier floor, so most of the vocabulary can be reported without masking.
+- **Outlier participants to check.** The merged_con tail is not monotone: 93 participants
+  have > 20 constrained-gene tokens but only 63 have 11–20. With a 1.73 mean that tail
+  looks like sample artefacts (contamination or a bad call set), not biology; merged_all
+  has 203 participants above 20. The corpus build should check these against AoU sample
+  QC flags, or cap tokens per participant, before fitting.
+

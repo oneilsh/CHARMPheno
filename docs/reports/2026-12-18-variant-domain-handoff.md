@@ -37,7 +37,7 @@ could test whether a topic's top genes cluster on the genome (cytoband or 1 Mb).
 | [0183](../experiments/0183-variant-token-rules.md) | token-rule counts with gnomAD LOEUF | constrained LoF: 3,721 genes, about 0.7 tokens per person; tolerant genes about 5.6 |
 | [0184](../experiments/0184-gene-token-positive-controls.md) | go/no-go on positive-control genes × SNOMED conditions | **GO**: 6 pairs 2–33× enriched, p ≤ 1e-35; negative-control median 1.02 |
 | [0185](../experiments/0185-gene-carrier-cost-probe.md) | cost of genome-wide carrier pairs | chunked BigQuery is a full scan per chunk; one scan about $128; Hail filtered read about 4 h / $10, so **Hail chosen** |
-| [0186](../experiments/0186-gene-carrier-extraction.md) | Hail extraction of carrier genotypes (738,146 variants) | **running**, started 2026-12-18 20:51 UTC; chr1 took 55 min, so about 9 h in total |
+| [0186](../experiments/0186-gene-carrier-extraction.md) | Hail extraction of carrier genotypes (738,146 variants) | **done** 2026-12-19 (9 h 18 min, about $22): 3.69M carrier genotypes; 6.69 gene tokens per participant (merged_all), 1.73 (merged_con) |
 
 ## Where things are
 
@@ -106,11 +106,10 @@ bucket.
 
 ## Next steps
 
-1. **When 0186 finishes:** record its summary in the experiment doc. Check that:
-   - tokens per participant match 0185's estimate (about 6.8 variant-level for
-     merged_all);
-   - the homozygous share is plausible;
-   - the GQ/FT QC shares look reasonable.
+1. **Done (2026-12-19):** 0186 recorded. Density matched (6.89 variant-level, 6.69
+   genes per participant); 0.78% homozygous; 2.2% GQ < 20; 0.08% failed FT. Carry into
+   the spec: drop GQ < 20 / failed-FT genotypes, and check the > 20-token participants
+   against AoU sample QC (or cap tokens per participant).
 2. **Gene-domain corpus change (spec, then plan).** A static domain: `(person_id, gene)`
    joined to the index, dated `index_date − 1` so it sits inside the lookback window.
    - Gene token ids are HGNC numbers.
