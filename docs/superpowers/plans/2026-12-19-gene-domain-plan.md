@@ -46,15 +46,21 @@ A short command for the user. It reads only the 0186 outputs and public files:
 
 The answers are recorded in this plan before WP1 is merged.
 
-**Answers (2026-12-19, VM):**
+**Answers (2026-12-19, VM). WP0 is done.**
 - `hgnc_id` is the bare number (`14825`), with no `HGNC:` prefix. 2,249 of 738,146
   variants (0.3%) have none. They are dropped and counted, and no gnomAD symbol
   fallback is needed. The loader still accepts a prefixed form.
 - Booleans are written `True` / `False`. Empty `loeuf` means no constraint value.
 - The release root `v9/wgs/short_read/snpindel/` holds `acaf_threshold/`, `aux/`,
   `clinvar/`, `exome/`, `vat/` and `vds/`.
-- **There is a flagged-sample list:** `aux/qc/flagged_samples.tsv`. Its header and row
-  count are pending.
+- **There is a flagged-sample list:** `aux/qc/flagged_samples.tsv`. It has 1,012 rows,
+  with the same columns as `all_samples.tsv`: `s` (the research id, which is
+  `person_id`), the predicted ancestry, the QC metrics, the `fail_*_residual` flags and
+  `qc_metrics_filters`.
+  - By predicted ancestry: afr 322, eur 293, amr 277, sas 60, eas 43, mid < 20.
+  - Every row is a flagged sample, so the loader reads only `s`.
+  - 1,012 is more than 0186's tail of 203 participants with more than 20 genes. Whether
+    the tail is inside the list is measured in the receipt (the overlap count).
   - `aux/qc/all_samples.tsv` holds per-sample QC metrics and the outlier flags
     (`fail_snp_count_residual`, `fail_singleton_residual`, ...,
     `qc_metrics_filters`), keyed on `s` (the research id). `fail_singleton_residual` is
