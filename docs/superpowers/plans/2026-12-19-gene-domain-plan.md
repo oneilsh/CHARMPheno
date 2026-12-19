@@ -46,6 +46,15 @@ A short command for the user. It reads only the 0186 outputs and public files:
 
 The answers are recorded in this plan before WP1 is merged.
 
+**Answers (2026-12-19, VM):**
+- `hgnc_id` is the bare number (`14825`), with no `HGNC:` prefix. 2,249 of 738,146
+  variants (0.3%) have none. They are dropped and counted, and no gnomAD symbol
+  fallback is needed. The loader still accepts a prefixed form.
+- Booleans are written `True` / `False`. Empty `loeuf` means no constraint value.
+- The release root `v9/wgs/short_read/snpindel/` holds `acaf_threshold/`, `aux/`,
+  `clinvar/`, `exome/`, `vat/` and `vds/`. A flagged-sample list, if there is one, would
+  be under `aux/`. Its listing is pending.
+
 ## WP1. Gene loader (`charmpheno/charmpheno/omop/gene_tokens.py`)
 
 This is a new module. It is pure Spark SQL with no UDFs.
