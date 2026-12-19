@@ -380,3 +380,33 @@ Before declaring work complete:
 - Docstrings for new math functions explain *why*, not just *what*.
 - No data files, secrets, or large binaries staged; no patient-level data;
   aggregate outputs within the egress floor.
+
+## End-of-milestone protocol (context hygiene)
+
+Context fills fast in this repo (long docs, big diffs, cluster logs), and the
+maintainer often steps away between rounds with idle compaction off. Make
+checkpoints routine, never a surprise.
+
+**When:** after a significant unit of work: a work package done, a test suite
+green, a cluster run recorded, a spec or plan written, or before a pause.
+
+1. **Rewrite `STATE.md`** (repo root). Overwrite it; don't append. Keep it
+   **under ~60 lines**. It is a pointer file, not a second record. Durable content
+   belongs in its usual home: decisions in the plan or an ADR, findings in the
+   experiment doc, the long map in a `docs/reports/` handoff. `STATE.md` holds:
+   - the active spec / plan / experiment (links), and which work package is next;
+   - decisions made this round, and approaches rejected, one line each with why;
+   - edge cases or traps found (one line each, pointing to where they're written up);
+   - files modified this round, and the last pushed commit;
+   - anything running on the cluster: its run directory and how to check it;
+   - **the exact next step**: the command or first edit, so a fresh session can
+     start from `STATE.md` alone.
+2. **Commit and push `STATE.md`** with the work, so it survives the container.
+3. **End the response with:** "Good checkpoint to run `/compact` (or `/clear` if
+   moving to a new task)." After a `/clear`, the next session starts by reading
+   `STATE.md`.
+
+To save context between checkpoints:
+- grep, or read line ranges, rather than whole files;
+- don't re-read a file you just wrote;
+- ask the maintainer for the tail of a log, not the whole log.
