@@ -52,8 +52,24 @@ The answers are recorded in this plan before WP1 is merged.
   fallback is needed. The loader still accepts a prefixed form.
 - Booleans are written `True` / `False`. Empty `loeuf` means no constraint value.
 - The release root `v9/wgs/short_read/snpindel/` holds `acaf_threshold/`, `aux/`,
-  `clinvar/`, `exome/`, `vat/` and `vds/`. A flagged-sample list, if there is one, would
-  be under `aux/`. Its listing is pending.
+  `clinvar/`, `exome/`, `vat/` and `vds/`.
+- **There is a flagged-sample list:** `aux/qc/flagged_samples.tsv`. Its header and row
+  count are pending.
+  - `aux/qc/all_samples.tsv` holds per-sample QC metrics and the outlier flags
+    (`fail_snp_count_residual`, `fail_singleton_residual`, ...,
+    `qc_metrics_filters`), keyed on `s` (the research id). `fail_singleton_residual` is
+    the flag that matches 0186's tail: too many very rare variants.
+  - `aux/relatedness/relatedness_flagged_samples.tsv` is not used. Relatives are a
+    problem for association tests, not for topic-model tokens.
+- **Decision for WP1:**
+  - `flagged_samples_uri` defaults to `aux/qc/flagged_samples.tsv`. The read is
+    requester-pays, billed to the workspace project.
+  - A flagged participant loses their gene tokens, and stays in the corpus.
+  - The 20-gene cap stays as a backstop.
+  - The receipt reports pooled counts: flagged participants, participants over the cap,
+    and the overlap of the two. This shows whether the cap still matters once the
+    flagged list is applied.
+  - `flagged_samples_uri` and the file's modification time are folded into the key.
 
 ## WP1. Gene loader (`charmpheno/charmpheno/omop/gene_tokens.py`)
 
