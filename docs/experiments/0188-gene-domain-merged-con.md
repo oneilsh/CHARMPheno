@@ -1,7 +1,7 @@
 ---
 id: 188
 slug: gene-domain-merged-con
-status: planned
+status: done
 model_class: dag_gated
 cohort: population_mondo_all
 cohort_def: population_mondo_all
@@ -66,7 +66,7 @@ gene_flagged_samples_uri: gs://dataproc-staging-wb-astute-amaranth-4999/gene_car
 
 # 0188 — E1 fit with the merged_con gene domain
 
-**Status:** planned. **Date:** 2026-12-21. **Control:** [0181](0181-aou-mondo-labels-model-of-record.md).
+**Status:** done. **Date:** 2026-12-21. **Control:** [0181](0181-aou-mondo-labels-model-of-record.md).
 **Plan:** [Gene domain WP7](../superpowers/plans/2026-12-19-gene-domain-plan.md#wp7-cluster-runs).
 **Spec:** [Gene-domain corpus](../superpowers/specs/2026-12-19-gene-domain-corpus.md#the-experiments-this-enables).
 
@@ -135,7 +135,105 @@ comparisons and keeps the detailed stage logs in the workspace run directories.
 ## Run log
 
 - 2026-12-21. Planned.
+- 2026-12-21. Ran. Fit 6,487 s on 12 executors. The job's `NON-GENE BUNDLE: MATCHES 0181` compared ledger fields that count before the length floor, so it missed a +12% document-set shift. Readouts vs 0181 are confounded. Superseded by [0189](0189-total-floor-baseline.md) / [0190](0190-gene-domain-total-floor.md) (ADR 0061).
 
 ## Results
 
-Pending.
+Fit: 6,487.0 s on 12 executors (0181: 7,452.6 s on 20). Bundle: case-finding-cache
+MISS (keys moved by the cache drop). Corpus V = condition 5000 + measurement 5000 +
+drug 1781 + gene 3729; eta inv_vocab per domain [0.0002, 0.0002, 0.0005615, 0.0002682].
+Gene λ: 3105 × 3729 (11,578,545 entries; the spec estimated about 15M).
+
+**Gene receipt (pooled).** Arm merged_con; 429,168 participants; 879,178
+person-gene rows; 6,654 genes (3,729 after the vocabulary cut, min_df 20 /
+min_patient_count 20). Genotypes 3,691,723 in, 3,607,323 after QC. Flagged
+participants 1,009; over the gene cap 84; both 72. Variants without an HGNC id 2,249.
+min_gq 20; max_genes_per_person 20.
+
+### The document-set shift (the confound)
+
+| | 0181 | 0188 |
+|---|--:|--:|
+| node-set training documents (fit) | 276,411 | 310,208 (+33,797, +12%) |
+| readout test persons | 68,939 | 77,372 (+8,433) |
+| test prevalence (cases) | 0.965 | 0.954 |
+| bundle ledger train_fg_docs / test_fg_docs | 309,514 / 77,090 | 309,514 / 77,090 (identical) |
+
+Cause: domains merge by full outer join and the gene domain had floor 0, so persons
+whose clinical bags were all under 10 tokens re-entered as gene-only documents. The
+ledger counts before the length floor, so the job's bundle check passed anyway.
+
+### Node set and model
+
+| | 0181 | 0188 |
+|---|--:|--:|
+| nodes kept by minDocsPerNode=100 (before drop) | 2,919 | 2,941 |
+| pruned / spliced | 3,611 / 154 | 3,586 / 157 |
+| flat blocks (supportFraction > 0.9 / > 0.5) | 63 / 64 | 36 / 37 |
+| kept after drop (K) | 2,856 (3,056) | 2,905 (3,105) |
+| census signature / stratum | 2,764 (97%) / 91 | 2,846 (98%) / 58 |
+
+Trace (0188): starved node topics 50.6% at iteration 1, 0% at iterations 60–80,
+1.3% at iteration 140; node topics hold about 72% of λ mass.
+
+### NPMI (gated, top 10, pair min 20), paired by Mondo id, 0181 (A) vs 0188 (B)
+
+- Domain 0 (conditions): 2,376 nodes, A 0.1848, B 0.1970, median B−A +0.0105, B better on 1,667 / 2,376.
+- Domain 2: 2,613 nodes, A 0.2834, B 0.2912, median B−A +0.0088, B better on 1,641 / 2,613.
+- npmi_all: +0.0194 and +0.0202.
+
+### Readouts vs 0181 (confounded by the document-set shift; not a gene verdict)
+
+| | 0181 | 0188 |
+|---|--:|--:|
+| stacked detection AUC / AP | 0.8240 / 0.9920 | 0.8131 / 0.9887 |
+| ranking within parent cohort, macro AUC / AP | 0.7389 / 0.4757 (953 nodes) | 0.7289 / 0.4644 (973 nodes) |
+| new diagnoses, history_stacked, 850 shared nodes | A 0.6929 | B 0.6814; median B−A −0.0116; B wins 195 / 850; flat across incident-positive strata (−0.008 to −0.014) |
+| new diagnoses, history_flat | A 0.6004 | B 0.5916; median B−A −0.0081; B wins 238 / 850 |
+
+Acceptance as written: 4a fails (AUC −0.011 < −0.005), 4b fails (−0.0116 < −0.001);
+criterion 3 (NPMI) passes and improves. The uniform loss of about 0.01 across strata
+fits the +12% thin documents in the scored test set, so genes cannot be judged from it.
+
+### Positive controls (model weights, top gene words per node topic)
+
+| node | top genes |
+|---|---|
+| polycystic kidney disease | PKD1 0.76, PKD2 0.18 |
+| autosomal dominant polycystic kidney disease | PKD1 0.64, PKD2 0.32 |
+| familial hypercholesterolemia | LDLR 0.70, APOE 0.10, APOB 0.008 |
+| hypercholesterolemia, familial, 1 | CPT2 0.27, LDLR 0.26 (partial) |
+| hypertrophic cardiomyopathy | MYBPC3 0.64, MYH7 0.22, TNNT2 0.045 |
+| dilated cardiomyopathy | TTN 0.63 |
+| Marfan syndrome | FBN1 0.88 |
+| Marfan and Marfan-related disorder | SMAD3 0.34, TGFB3 0.11, TGFBR2 (Loeys-Dietz genes) |
+| hemophilia A | F8 0.62 |
+| ovarian cancer | BRCA1 0.64, BRCA2 0.20, CHEK2, RAD51D |
+| female breast carcinoma | PALB2 0.13, BRCA1, BRCA2, ATM, CHEK2, TP53 |
+| breast carcinoma | BRCA2 0.86 |
+| breast cancer / invasive ductal / lobular in situ / invasive breast carcinoma | noise genes (thin gene mass; the signal sits at breast carcinoma and female breast carcinoma) |
+| G6PD deficiency | noise (evidence 52; X-linked, common variant likely not tokenized) |
+
+### Finding
+
+The gene-only documents both rescued starved nodes and caused the confound.
+Low-evidence node topics (evidence about 4–5, the prior floor; for example
+actinomycosis, tympanosclerosis, trichotillomania, splenic infarction, inherited
+primary ovarian failure) carry one gene at weight 0.3–0.5 and nothing else: they
+memorized gene-only documents. One sharp gene row makes `supportFraction` (the
+minimum over domains) small, so the drop kept them (K 2,905 vs 2,856). Background
+topics each concentrate gene mass on two or three common recessive-carrier genes
+(for example HPDL / PROC / WNT10A; DNHD1 / EXOSC3) with generic clinical content.
+The positive controls show the model does learn real gene–disease structure
+(PKD1 → polycystic kidney disease, LDLR → familial hypercholesterolemia, FBN1 → Marfan).
+
+### Decisions that followed
+
+Eligibility on the total of counting-domain tokens, attach-only static domains and a
+drop rule over counting domains ([ADR 0061](../decisions/0061-document-eligibility-on-total-tokens.md),
+[spec](../superpowers/specs/2026-12-21-document-eligibility-and-drop-rule-design.md)).
+Reruns: [0189](0189-total-floor-baseline.md) (no genes, new rule) and
+[0190](0190-gene-domain-total-floor.md) (genes, paired with 0189). Gene token
+semantics (zygosity, recessive-carrier drop via Monarch inheritance) are deferred
+until 0190 shows whether the background carving costs anything. Genes on or off
+becomes an evaluated deviation from the reference model, decided from 0190 vs 0189.

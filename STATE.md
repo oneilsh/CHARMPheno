@@ -4,34 +4,38 @@ Last update: 2026-12-21. Branch: `claude/dismech-ribbon`.
 
 ## Active work
 
-- Spec: [gene-domain corpus](docs/superpowers/specs/2026-12-19-gene-domain-corpus.md).
-- Plan: [gene-domain plan](docs/superpowers/plans/2026-12-19-gene-domain-plan.md).
-- WP2–WP6 edits are in the working tree; **not committed**. No push was attempted.
+- Spec: [document eligibility and drop rule](docs/superpowers/specs/2026-12-21-document-eligibility-and-drop-rule-design.md); decision [ADR 0061](docs/decisions/0061-document-eligibility-on-total-tokens.md).
+- Built and committed: `doc_floor_mode` (`per_domain` default | `total`) through the assembler, fit driver, readout and `run_experiment.py`; genes attach-only; the drop reads counting domains only.
+- Experiments: [0188](docs/experiments/0188-gene-domain-merged-con.md) done (readouts confounded by a +12% document-set shift); [0189](docs/experiments/0189-total-floor-baseline.md) (no genes, total floor) and [0190](docs/experiments/0190-gene-domain-total-floor.md) (genes, paired with 0189) planned.
 
-## Decisions and cache identity
+## Decisions
 
-- Static `(person_id, concept_id)` frames enter at index − 1. Gene bags override the per-domain minimum document length with 0.
-- Gene identity includes arm, carrier URI and modification times, QC, flagged-list URI, vocabulary spec, and `gene_tokens.py` source.
-- Native Mondo pin moved `0963b65ce30e2a8b` → `001258319f3fb2d8`; all three SNOMED pins stayed identical. Conversion sidecar is unchanged.
-- Gene names use `(domain, feature_id)`; older two-column name CSVs remain readable.
-- No `--py-files` change: `gene_tokens.py` uses Spark SQL without Python executor functions, and the charmpheno zip is present on fit submit paths.
+- Eligibility on total counting-domain tokens, floor 10; genes never create documents (ADR 0061).
+- Genes on/off is an evaluated deviation from the reference model, decided from 0190 vs 0189.
+- Gene token semantics (zygosity, recessive-carrier drop via Monarch) deferred until 0190 shows whether background carving costs anything.
+- Rejected: a frozen or shared gene background (per-disease genotype associations may live there).
 
-## Traps and environment
+## Traps
 
-- The Poetry virtualenv points to removed Homebrew Python 3.13.1; `make test` aborts before collecting tests.
-- Local Spark cannot bind the Py4J socket in this sandbox (`Operation not permitted`). The pre-edit source was saved at `/private/tmp/charmpheno_multi_domain_pre_wp2.py`; fixture output could not be captured. Spark tests remain unverified.
-- `.git` is read-only in this sandbox: `git add` fails creating `index.lock`. Requested commits cannot be made here.
-- Untracked `.worktrees/` predated these edits; leave it alone.
-- `charmpheno/tests/test_eval_metrics.py` has six baseline failures in the project environment (reported by maintainer). This environment instead skipped six cases.
+- **Cache drop at 004a42d8**: `_MONDO_NATIVE_KEY` `001258319f3fb2d8` → `4bd12ffcace25b34`; every multi-domain bundle rebuilds (expect `case-finding-cache MISS`).
+- 0188's job check "NON-GENE BUNDLE: MATCHES 0181" compared ledger fields that count before the length floor and passed despite +12% documents. The new jobs use [scripts/jobs/paired_doc_set.py](scripts/jobs/paired_doc_set.py) (fit log `node set: N docs`, readout `(N persons)`).
+- 0190 refuses to start until 0189's `job_log.md` has `### DONE 0189`.
 
-## Verification
+## Cluster
 
-- Pure changed tests: 55 passed, 11 deselected (`test_case_finding_cache_mondo.py`, `test_resolve_vocab_names.py`, and `test_gate_schedule_args.py`, excluding slow cases).
-- `test_multi_domain.py` unit tier: 1 passed, 8 deselected. Slow tier stopped at Spark fixture setup due blocked socket.
-- Syntax compilation passed for changed Python source.
+Nothing running. Run dirs: `$RUNS_DIR/0189-total-floor-baseline`, `$RUNS_DIR/0190-gene-domain-total-floor` (0181 and 0189 are the bases).
 
 ## Exact next step
 
-1. In a writable Git and Spark-capable environment, capture the e1d93bd8 synthetic fixture output and compare it with this working tree; run `test_multi_domain.py -m ''` and `tests/scripts/test_case_finding_cache_mondo.py -m ''`.
-2. Review the diff and split it into the four requested commits (WP2+WP3, WP4, WP5, WP6), each ending with the requested Co-Authored-By trailer. Do not push.
-3. Run `make test` in a repaired Poetry environment; compare any `test_eval_metrics.py` failures by test id against the six known baseline failures.
+Launch 0189 on the cluster:
+
+```bash
+cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
+export RUNS_DIR=/home/dataproc/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+mkdir -p "$RUNS_DIR/0189-total-floor-baseline"
+L="$RUNS_DIR/0189-total-floor-baseline/job_log.md"
+nohup bash scripts/jobs/exp_0189.sh > "$L" 2>&1 &
+sleep 5; ls -la "$L"; tail -f "$L"
+```
+
+When it prints `### DONE 0189`, launch 0190 the same way with `exp_0190.sh` and the `0190-gene-domain-total-floor` directory. If 0190 prints `DOCUMENT SET: DIFFERS FROM 0189`, stop: the readout is confounded.
