@@ -42,6 +42,17 @@ disagree, and a change to a rule updates this page in the same commit.
 
 ## The fit and the readout
 
+### Static per-person domains
+
+An undated per-person fact enters the multi-domain corpus through the assembler's
+`static_domains` seam. The assembler joins it to the shared index, dates it one
+day before `index_date`, and applies the same lookback, person-level split, and
+TRAIN-only vocabulary fit as dated domains. A static domain may override the
+document-length floor; the gene domain uses zero so a short gene bag survives.
+Static-domain vocabulary ids must not equal label-DAG node ids. Labels and the
+gate still come only from the condition domain's attestation. Gene tokens are
+evidence, not diagnoses or labels.
+
 6. **The gate is train-only.** The fit admits node u's topic block on a training
    document only when u is in the closure of its landed labels (the label year's
    `labels` by default; the all-ever `gate_labels`, added to the train split only,

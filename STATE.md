@@ -1,58 +1,37 @@
 # STATE
 
-Checkpoint file (AGENTS.md, "End-of-milestone protocol"). Overwritten each milestone.
-Last update: 2026-12-19.
+Last update: 2026-12-21. Branch: `claude/dismech-ribbon`.
 
-## Active work: a gene domain in the case-finding corpus
+## Active work
 
-- Spec: [docs/superpowers/specs/2026-12-19-gene-domain-corpus.md](docs/superpowers/specs/2026-12-19-gene-domain-corpus.md)
-- Plan: [docs/superpowers/plans/2026-12-19-gene-domain-plan.md](docs/superpowers/plans/2026-12-19-gene-domain-plan.md)
-  (WP0 and WP1 done; **WP2 + WP3 next**, one cache-drop commit)
-- Background: [docs/reports/2026-12-18-variant-domain-handoff.md](docs/reports/2026-12-18-variant-domain-handoff.md),
-  experiments 0182–0186 (0186 = the carrier extract, done).
-- Branch: `claude/dismech-ribbon`.
+- Spec: [gene-domain corpus](docs/superpowers/specs/2026-12-19-gene-domain-corpus.md).
+- Plan: [gene-domain plan](docs/superpowers/plans/2026-12-19-gene-domain-plan.md).
+- WP2–WP6 edits are in the working tree; **not committed**. No push was attempted.
 
-## Decisions this round
+## Decisions and cache identity
 
-- Gene tokens enter through a generic static-domain seam in `multi_domain.py`, dated
-  index − 1. A gene-specific assembler path was rejected: each later static domain
-  would need another cache drop.
-- Each domain gets its own optional `min_doc_length`. The gene domain uses 0.
-- Outlier participants lose their gene tokens but stay in the corpus. Two rules: the
-  v9 flagged-sample list (1,012 rows), and a cap of 20 genes counted on merged_all.
-- Relatedness flags are not used (they matter for association tests, not tokens).
-- The flagged list is copied once into the staging bucket. The fit cluster's Spark
-  can't read the requester-pays release bucket.
-- E1 = merged_con first. NPMI is skipped for the gene domain.
+- Static `(person_id, concept_id)` frames enter at index − 1. Gene bags override the per-domain minimum document length with 0.
+- Gene identity includes arm, carrier URI and modification times, QC, flagged-list URI, vocabulary spec, and `gene_tokens.py` source.
+- Native Mondo pin moved `0963b65ce30e2a8b` → `001258319f3fb2d8`; all three SNOMED pins stayed identical. Conversion sidecar is unchanged.
+- Gene names use `(domain, feature_id)`; older two-column name CSVs remain readable.
+- No `--py-files` change: `gene_tokens.py` uses Spark SQL without Python executor functions, and the charmpheno zip is present on fit submit paths.
 
-## Traps found
+## Traps and environment
 
-- `min_doc_length` is applied **per domain** in `to_bow_dataframe`. Gene bags of about
-  6 tokens would be dropped silently (spec R2). Drug and measurement bags are affected
-  the same way today (spec O3, not addressed).
-- The readout name CSV is keyed on feature id across all domains. HGNC numbers can
-  collide with small OMOP ids (plan WP5).
+- The Poetry virtualenv points to removed Homebrew Python 3.13.1; `make test` aborts before collecting tests.
+- Local Spark cannot bind the Py4J socket in this sandbox (`Operation not permitted`). The pre-edit source was saved at `/private/tmp/charmpheno_multi_domain_pre_wp2.py`; fixture output could not be captured. Spark tests remain unverified.
+- `.git` is read-only in this sandbox: `git add` fails creating `index.lock`. Requested commits cannot be made here.
+- Untracked `.worktrees/` predated these edits; leave it alone.
+- `charmpheno/tests/test_eval_metrics.py` has six baseline failures in the project environment (reported by maintainer). This environment instead skipped six cases.
 
-## Modified this round
+## Verification
 
-- `charmpheno/charmpheno/omop/gene_tokens.py` and `charmpheno/tests/test_gene_tokens.py`
-  (WP1, ec013e3e; 8 tests pass).
-- Spec, plan, the 0186 doc and the handoff report (docs only).
-- Not touched yet: any source-hashed module. No cache key has moved.
-
-## Known noise
-
-- `make test` fails in this container (spark-vi's own environment has no pyspark).
-  Use `PYTHONPATH=.:spark-vi:charmpheno poetry run pytest <path> -p no:randomly`.
-- 6 failures in `charmpheno/tests/test_eval_metrics.py` predate this work.
+- Pure changed tests: 55 passed, 11 deselected (`test_case_finding_cache_mondo.py`, `test_resolve_vocab_names.py`, and `test_gate_schedule_args.py`, excluding slow cases).
+- `test_multi_domain.py` unit tier: 1 passed, 8 deselected. Slow tier stopped at Spark fixture setup due blocked socket.
+- Syntax compilation passed for changed Python source.
 
 ## Exact next step
 
-WP2 (plan): in `charmpheno/charmpheno/omop/multi_domain.py`:
-- add `DomainVocabSpec.min_doc_length`, and the per-domain `dataclasses.replace` in
-  `multidomain_bow`;
-- add `static_domains=()` to `assemble_multidomain_case_finding_corpus`.
-
-Capture the no-op fixture bundle **before** editing. Then WP3: fold `gene_domain` into
-`compute_bundle_cache_key` and re-pin `tests/scripts/test_case_finding_cache_mondo.py`.
-Both land in one commit titled "CACHE DROP: ...".
+1. In a writable Git and Spark-capable environment, capture the e1d93bd8 synthetic fixture output and compare it with this working tree; run `test_multi_domain.py -m ''` and `tests/scripts/test_case_finding_cache_mondo.py -m ''`.
+2. Review the diff and split it into the four requested commits (WP2+WP3, WP4, WP5, WP6), each ending with the requested Co-Authored-By trailer. Do not push.
+3. Run `make test` in a repaired Poetry environment; compare any `test_eval_metrics.py` failures by test id against the six known baseline failures.
