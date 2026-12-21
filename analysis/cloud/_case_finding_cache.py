@@ -78,7 +78,8 @@ def compute_bundle_cache_key(*, source_table=None, person_mod, vocab_size, min_d
                              gate_frontier_mode=None,
                              gate_attestation=None,
                              mondo_ladder="native", aou_mondo="",
-                             measurement_presence=True, gene_domain=None) -> str:
+                             measurement_presence=True, gene_domain=None,
+                             doc_floor_mode="per_domain") -> str:
     """Stable 16-hex hash of the inputs that determine the assembled bundle.
 
     Folds cohort_defs_version(), corpus_code_version() (the loaders, measurement
@@ -217,6 +218,15 @@ def compute_bundle_cache_key(*, source_table=None, person_mod, vocab_size, min_d
         from charmpheno.omop import gene_tokens
         payload["gene_domain"] = {**gene_domain,
                                   "gene_tokens_src": _module_source_hash(gene_tokens)}
+    # Document-eligibility mode (spec 2026-12-21): folded ONLY when not the default, so
+    # a per_domain key is byte-identical to one computed before the knob existed.
+    if doc_floor_mode not in ("per_domain", "total"):
+        raise ValueError(
+            f"doc_floor_mode must be 'per_domain' or 'total', got {doc_floor_mode!r}")
+    if doc_floor_mode != "per_domain":
+        if not multidomain:
+            raise ValueError("doc_floor_mode requires multidomain=True")
+        payload["doc_floor_mode"] = str(doc_floor_mode)
     # Same discipline for the multi-domain / Mondo identity: folded ONLY when that
     # path is in use, so a SNOMED key computed before this existed is unchanged.
     if multidomain:

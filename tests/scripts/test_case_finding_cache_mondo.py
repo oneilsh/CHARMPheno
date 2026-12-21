@@ -168,7 +168,10 @@ _MD_BASE = dict(_SNOMED_BASE, multidomain=True, extra_domains=("drug",),
 # WP2/WP3 (2026-12-21): multi_domain.py gained the static-domain seam and
 # per-domain length floor. Every multi-domain bundle key moves, including 0181;
 # SNOMED single-domain keys and the independent conversion sidecar do not.
-_MONDO_NATIVE_KEY = "001258319f3fb2d8"
+# Re-pinned 2026-12-21 (CACHE DROP, spec 2026-12-21 document eligibility):
+# `multi_domain.py` gained `doc_floor_mode` / `counts_for_eligibility` (001258319f3fb2d8
+# -> 4bd12ffcace25b34). per_domain behaviour and its bundle digests are unchanged.
+_MONDO_NATIVE_KEY = "4bd12ffcace25b34"
 
 
 def test_the_native_mondo_key_is_byte_identical():
@@ -1105,3 +1108,14 @@ def test_measurement_presence_is_folded_only_when_dropped():
     assert k(**dict(_MD_BASE, measurement_presence=True)) == _MONDO_NATIVE_KEY
     assert k(**dict(_MD_BASE, measurement_presence=False)) != _MONDO_NATIVE_KEY
 
+
+
+def test_doc_floor_mode_total_moves_only_its_own_key():
+    base = ccache.compute_bundle_cache_key(**_MD_BASE)
+    assert base == ccache.compute_bundle_cache_key(**_MD_BASE, doc_floor_mode="per_domain")
+    assert ccache.compute_bundle_cache_key(**_MD_BASE, doc_floor_mode="total") != base
+
+
+def test_doc_floor_mode_requires_multidomain():
+    with pytest.raises(ValueError, match="multidomain"):
+        ccache.compute_bundle_cache_key(**_SNOMED_BASE, doc_floor_mode="total")

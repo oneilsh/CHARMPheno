@@ -41,13 +41,22 @@ class DomainVocabSpec:
     # era tables already do for condition/drug (near-binary per patient-window).
     binary: bool = False
     min_doc_length: int | None = None
+    # Under doc_floor_mode="total" this domain's in-vocabulary tokens count toward
+    # document eligibility (True, the event-domain default). False = attach-only: the
+    # domain's bag rides along on documents the counting domains already made eligible
+    # and never creates one (static domains such as genes). Ignored by "per_domain".
+    counts_for_eligibility: bool = True
+
+
+_DOC_FLOOR_MODES = ("per_domain", "total")
 
 
 def _empty_vec_udf(size: int):
     return F.udf(lambda: SparseVector(size, [], []), VectorUDT())
 
 
-def multidomain_bow(domain_events, vocab_specs, *, doc_spec):
+def multidomain_bow(domain_events, vocab_specs, *, doc_spec,
+                    doc_floor_mode="per_domain"):
     """N aligned per-domain BOW columns joined per doc. Returns
     (df[doc_id, person_id, features_0 .. features_{N-1}], vocab_maps).
 
@@ -60,6 +69,15 @@ def multidomain_bow(domain_events, vocab_specs, *, doc_spec):
     """
     from charmpheno.omop.topic_prep import to_bow_dataframe
 
+    if doc_floor_mode not in _DOC_FLOOR_MODES:
+        raise ValueError(
+            f"doc_floor_mode must be one of {_DOC_FLOOR_MODES}, got {doc_floor_mode!r}")
+    total = doc_floor_mode == "total"
+    if total and doc_spec.min_doc_length < 1:
+        raise ValueError(
+            "doc_floor_mode='total' needs a document floor >= 1 "
+            f"(doc_spec.min_doc_length={doc_spec.min_doc_length}): a floor of 0 would "
+            "make every person with any attach-only token a document")
     if len(domain_events) != len(vocab_specs):
         raise ValueError(
             f"domain_events ({len(domain_events)}) and vocab_specs "
@@ -67,8 +85,12 @@ def multidomain_bow(domain_events, vocab_specs, *, doc_spec):
 
     bows, vms = [], []
     for ev, spec in zip(domain_events, vocab_specs):
-        ds = (doc_spec if spec.min_doc_length is None else
-              replace(doc_spec, min_doc_length=spec.min_doc_length))
+        if total:
+            # Eligibility is decided once, on the summed total below, never per bag.
+            ds = replace(doc_spec, min_doc_length=0)
+        else:
+            ds = (doc_spec if spec.min_doc_length is None else
+                  replace(doc_spec, min_doc_length=spec.min_doc_length))
         bow, vm = to_bow_dataframe(
             ev, doc_spec=ds, token_col="concept_id",
             vocab_size=spec.vocab_size, min_df=spec.min_df,
@@ -95,6 +117,20 @@ def multidomain_bow(domain_events, vocab_specs, *, doc_spec):
             col, F.coalesce(F.col(col), _empty_vec_udf(len(vm))()))
 
     feat_cols = [f"features_{i}" for i in range(len(vms))]
+    if total:
+        # Eligible = summed in-vocabulary tokens over the counting domains >= floor.
+        # Native (vector_to_array + aggregate): no Python UDF over the corpus.
+        from pyspark.ml.functions import vector_to_array
+        counting = [f"features_{i}" for i, s in enumerate(vocab_specs)
+                    if s.counts_for_eligibility]
+        if not counting:
+            raise ValueError(
+                "doc_floor_mode='total' needs at least one domain with "
+                "counts_for_eligibility=True")
+        n_tokens = sum(
+            F.aggregate(vector_to_array(F.col(c)), F.lit(0.0), lambda a, x: a + x)
+            for c in counting)
+        joined = joined.where(n_tokens >= doc_spec.min_doc_length)
     return joined.select("doc_id", "person_id", *feat_cols), vms
 
 
@@ -171,7 +207,8 @@ def assemble_multidomain_from_events(cond_events, extra_events, label_dag, *,
                                      holdout_frac=0.2, split_salt=None,
                                      strip_mode="test_only",
                                      label_events=None,
-                                     attested_provider=None) -> MultiDomainBundle:
+                                     attested_provider=None,
+                                     doc_floor_mode="per_domain") -> MultiDomainBundle:
     """Assemble the N-domain case-finding bundle from already-windowed events.
 
     A thin N-domain layer over the single-domain `assemble_from_events`
@@ -203,6 +240,11 @@ def assemble_multidomain_from_events(cond_events, extra_events, label_dag, *,
     `attested_provider` = its code-ladder provider
     (`native_dag.make_mondo_native_attested_provider`) to label patients with Mondo
     terms; everything else (split/BOW/strip) is unchanged.
+
+    `doc_floor_mode` ("per_domain" default = each domain's own floor, any surviving
+    domain makes a document; "total" = one eligibility rule on the summed
+    in-vocabulary tokens of the `counts_for_eligibility` domains, applied to BOTH the
+    TRAIN and the frozen TEST BOW). See `multidomain_bow`.
     """
     from charmpheno.omop.case_finding_assembly import (
         _SPLIT_SALT, split_train_test, doc_attested_nodes, strip_test_features,
@@ -248,10 +290,11 @@ def assemble_multidomain_from_events(cond_events, extra_events, label_dag, *,
         ledger = label_ledger(train_att, test_att, len(node_ids))
 
         # 3) N-domain BOW: fit each domain's vocab on TRAIN, freeze for TEST.
-        train_bow, vms = multidomain_bow(train_doms, vocab_specs, doc_spec=doc_spec)
+        train_bow, vms = multidomain_bow(train_doms, vocab_specs, doc_spec=doc_spec,
+                                         doc_floor_mode=doc_floor_mode)
         test_bow, _ = multidomain_bow(
             test_doms, [_frozen_vocab_spec(s, vm) for s, vm in zip(vocab_specs, vms)],
-            doc_spec=doc_spec)
+            doc_spec=doc_spec, doc_floor_mode=doc_floor_mode)
         train_df = attach_label_column(train_bow, train_att)
         test_df = attach_label_column(test_bow, test_att)
 
@@ -293,7 +336,7 @@ def assemble_multidomain_case_finding_corpus(
         strip_mode="test_only", lookback_days=365, label_window_days=365,
         label_dag=None, names=None, attested_provider=None, index_mode="disease",
         index_df=None, doc_spec=None, label_raw=None, label_date_col=None,
-        measurement_presence=True, static_domains=()):
+        measurement_presence=True, static_domains=(), doc_floor_mode="per_domain"):
     """End-to-end BQ assembly of the multi-domain case-finding bundle (LOOKBACK
     mode). Domain 0 is conditions (the label source); ``extra_domains`` are read
     single-domain and windowed against the SAME condition-derived index.
@@ -331,6 +374,10 @@ def assemble_multidomain_case_finding_corpus(
       each with `(person_id, concept_id)`. The index dates each fact at index − 1
       before ordinary lookback windowing. Like `attested_provider`, this keeps
       domain-specific loading outside this source-hashed assembler.
+    - `doc_floor_mode`: "per_domain" (default; unchanged) or "total" -- eligibility on
+      the summed clinical tokens (`doc_min_length`, must be >= 1), with attach-only
+      domains (`DomainVocabSpec.counts_for_eligibility=False`, e.g. `static_domains`)
+      joining only eligible documents. Passed to the TRAIN and the frozen TEST BOW.
 
     `measurement_presence=False` drops the measurement domain's bare-presence
     ("measured") tokens (`bigquery._load_measurement`).
@@ -436,7 +483,8 @@ def assemble_multidomain_case_finding_corpus(
         feature_frames[0], feature_frames[1:], label_dag, names=names,
         doc_spec=doc_spec, vocab_specs=vocab_specs, holdout_frac=holdout_frac,
         split_salt=split_salt, strip_mode=strip_mode,
-        label_events=cond_label, attested_provider=attested_provider)
+        label_events=cond_label, attested_provider=attested_provider,
+        doc_floor_mode=doc_floor_mode)
     for vm in bundle.vocab_maps[-len(static_domains):] if static_domains else ():
         assert not set(label_dag).intersection(vm), (
             "static domain vocabulary contains a label node id")

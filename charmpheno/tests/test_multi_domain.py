@@ -409,3 +409,96 @@ def test_case_finding_corpus_without_static_domains_matches_pre_seam(spark, monk
         min_df=1, min_patient_count=1, index_mode="external", index_df=index,
         label_dag={300: []}, lookback_days=365, holdout_frac=0.3)
     assert _bundle_digest(b) == "c8f8f061c442fea1"
+
+
+# --- doc_floor_mode="total": eligibility on summed clinical tokens -----------
+
+def _cohort_events(spark, rows, date_col):
+    """rows: (person_id, concept_id, n_repeats) -> events with a source_cohort."""
+    from pyspark.sql import Row
+    return spark.createDataFrame(
+        [Row(person_id=p, concept_id=c, source_cohort="dz", **{date_col: "2020-01-01"})
+         for p, c, n in rows for _ in range(n)])
+
+
+def test_total_floor_counts_across_counting_domains(spark):
+    from charmpheno.omop.multi_domain import multidomain_bow, DomainVocabSpec
+    from charmpheno.omop.doc_spec import PatientCohortDocSpec
+    # person 1: 4 cond + 7 drug = 11 >= 10 -> kept, both bags intact (no per-domain floor)
+    # person 2: 4 cond + 5 drug = 9 < 10 -> not a document
+    cond = _cohort_events(spark, [(1, 201, 4), (2, 201, 4)], "condition_era_start_date")
+    drug = _cohort_events(spark, [(1, 900, 7), (2, 900, 5)], "drug_era_start_date")
+    spec = DomainVocabSpec(vocab_size=None, min_df=1, min_patient_count=1)
+    train, vms = multidomain_bow([cond, drug], [spec, spec],
+                                 doc_spec=PatientCohortDocSpec(min_doc_length=10),
+                                 doc_floor_mode="total")
+    rows = {r.person_id: r for r in train.collect()}
+    assert set(rows) == {1}
+    assert rows[1].features_0.values.sum() == 4 and rows[1].features_1.values.sum() == 7
+
+
+def test_total_floor_attach_only_never_creates_a_document(spark):
+    from charmpheno.omop.multi_domain import multidomain_bow, DomainVocabSpec
+    from charmpheno.omop.doc_spec import PatientCohortDocSpec
+    # person 3: 0 clinical tokens, 3 gene tokens -> not a document;
+    # person 1 (eligible) keeps its gene tokens.
+    cond = _cohort_events(spark, [(1, 201, 10)], "condition_era_start_date")
+    gene = _cohort_events(spark, [(1, 5001, 1), (1, 5002, 1), (3, 5001, 3)], "event_date")
+    spec = DomainVocabSpec(vocab_size=None, min_df=1, min_patient_count=1)
+    gene_spec = DomainVocabSpec(vocab_size=None, min_df=1, min_patient_count=1,
+                                binary=True, counts_for_eligibility=False)
+    train, _ = multidomain_bow([cond, gene], [spec, gene_spec],
+                               doc_spec=PatientCohortDocSpec(min_doc_length=10),
+                               doc_floor_mode="total")
+    rows = {r.person_id: r for r in train.collect()}
+    assert 3 not in rows and rows[1].features_1.numNonzeros() == 2
+
+
+def test_total_floor_rejects_floor_below_one(spark):
+    from charmpheno.omop.multi_domain import multidomain_bow, DomainVocabSpec
+    from charmpheno.omop.doc_spec import PatientCohortDocSpec
+    cond = _cohort_events(spark, [(1, 201, 4)], "condition_era_start_date")
+    spec = DomainVocabSpec(vocab_size=None, min_df=1, min_patient_count=1)
+    with pytest.raises(ValueError, match="floor"):
+        multidomain_bow([cond], [spec], doc_spec=PatientCohortDocSpec(min_doc_length=0),
+                        doc_floor_mode="total")
+
+
+def test_unknown_doc_floor_mode_raises(spark):
+    from charmpheno.omop.multi_domain import multidomain_bow, DomainVocabSpec
+    from charmpheno.omop.doc_spec import PatientCohortDocSpec
+    cond = _cohort_events(spark, [(1, 201, 4)], "condition_era_start_date")
+    spec = DomainVocabSpec(vocab_size=None, min_df=1, min_patient_count=1)
+    with pytest.raises(ValueError, match="doc_floor_mode"):
+        multidomain_bow([cond], [spec], doc_spec=PatientCohortDocSpec(min_doc_length=10),
+                        doc_floor_mode="sum")
+
+
+def test_total_floor_applies_to_frozen_test_split(spark):
+    """Every person has 9 clinical tokens + 3 attach-only gene tokens except the
+    eligible ones (10 clinical). In total mode no 9-token person survives in EITHER
+    split, even though their gene domain is non-empty; some eligible persons land in
+    test, so the assertion is not vacuous."""
+    from charmpheno.omop.multi_domain import (
+        assemble_multidomain_from_events, DomainVocabSpec)
+    from charmpheno.omop.doc_spec import PatientCohortDocSpec
+    short = set(range(0, 60))
+    cond_rows, gene_rows = [], []
+    for pid in range(120):
+        n = 9 if pid in short else 10
+        cond_rows.append((pid, 300, n))
+        gene_rows += [(pid, 5001, 1), (pid, 5002, 1), (pid, 5003, 1)]
+    cond = _cohort_events(spark, cond_rows, "condition_era_start_date")
+    gene = _cohort_events(spark, gene_rows, "event_date")
+    spec = DomainVocabSpec(vocab_size=None, min_df=1, min_patient_count=1)
+    gene_spec = DomainVocabSpec(vocab_size=None, min_df=1, min_patient_count=1,
+                                binary=True, counts_for_eligibility=False)
+    bundle = assemble_multidomain_from_events(
+        cond, [gene], {100: [], 200: [100]}, names={},
+        doc_spec=PatientCohortDocSpec(min_doc_length=10),
+        vocab_specs=[spec, gene_spec], holdout_frac=0.5,
+        doc_floor_mode="total")
+    test_pids = {r.person_id for r in bundle.test_df.collect()}
+    train_pids = {r.person_id for r in bundle.train_df.collect()}
+    assert test_pids and train_pids
+    assert not (test_pids | train_pids) & short
