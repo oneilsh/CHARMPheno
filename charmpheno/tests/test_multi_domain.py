@@ -45,6 +45,25 @@ def test_multidomain_bow_length_mismatch_raises(spark):
         multidomain_bow([cond], [spec, spec], doc_spec=PatientDocSpec())
 
 
+def test_per_domain_length_floor_applies_to_train_and_frozen_test(spark):
+    from charmpheno.omop.multi_domain import (multidomain_bow, DomainVocabSpec,
+                                               _frozen_vocab_spec)
+    from charmpheno.omop.doc_spec import PatientDocSpec
+    ev = _events(spark, [(1, 201)] + [(2, 300 + i) for i in range(10)],
+                 "condition_era_start_date")
+    doc = PatientDocSpec(min_doc_length=10)
+    keep = DomainVocabSpec(vocab_size=None, min_doc_length=0)
+    bow, vms = multidomain_bow([ev], [keep], doc_spec=doc)
+    assert {r.person_id for r in bow.collect()} == {1, 2}
+    frozen = _frozen_vocab_spec(keep, vms[0])
+    assert frozen.min_doc_length == 0
+    test, _ = multidomain_bow([ev], [frozen], doc_spec=doc)
+    assert {r.person_id for r in test.collect()} == {1, 2}
+    default = DomainVocabSpec(vocab_size=None)
+    dropped, _ = multidomain_bow([ev], [default], doc_spec=doc)
+    assert {r.person_id for r in dropped.collect()} == {2}
+
+
 def _three_domain_bundle(spark, *, marker_in_obs=False, strip_mode="both"):
     """A CLEAN 3-domain bundle: conditions attest DAG nodes (+ a rides-along
     non-node code); drugs + observations are ordinary tokens in their own
@@ -150,6 +169,42 @@ def test_lookback_feature_frames_splits_all_domains_against_one_index(spark):
     assert label_cids == {202}              # forward-window condition only
     # every feature frame carries source_cohort (from the index join)
     assert "source_cohort" in feats[1].columns
+
+
+def test_static_domain_joins_index_and_preserves_split(spark, monkeypatch):
+    import charmpheno.omop as omop_pkg
+    from charmpheno.omop.multi_domain import (
+        DomainVocabSpec, assemble_multidomain_case_finding_corpus)
+    from pyspark.sql import Row
+    day = dt.date(2020, 6, 1)
+    index = spark.createDataFrame([
+        Row(person_id=p, index_date=day, source_cohort="dz") for p in range(21)])
+    cond = spark.createDataFrame([
+        Row(person_id=p, concept_id=201, condition_era_start_date=dt.date(2020, 5, 1))
+        for p in range(21)] + [
+        Row(person_id=p, concept_id=300, condition_era_start_date=dt.date(2020, 7, 1))
+        for p in range(21)])
+    gene = spark.createDataFrame([
+        Row(person_id=p, concept_id=1100 if p < 10 else 1101)
+        for p in range(20)] + [Row(person_id=999, concept_id=9999)])
+    monkeypatch.setattr(omop_pkg, "load_omop_bigquery", lambda **kw: cond)
+    common = dict(cdr="p.d", billing="bp", extra_domains=(), person_mod=1,
+                  vocab_size=None, min_df=1, min_patient_count=1,
+                  index_mode="external", index_df=index, label_dag={300: []},
+                  lookback_days=365, holdout_frac=0.3)
+    bundle = assemble_multidomain_case_finding_corpus(
+        spark, static_domains=[("gene", gene, DomainVocabSpec(
+            vocab_size=None, min_doc_length=0))], **common)
+    assert 9999 not in bundle.vocab_maps[1]
+    assert set(bundle.vocab_maps[1]) <= {1100, 1101}
+    train = {r.person_id: r for r in bundle.train_df.collect()}
+    test = {r.person_id: r for r in bundle.test_df.collect()}
+    assert not set(train).intersection(test)
+    assert all(r.features_1.size == len(bundle.vocab_maps[1])
+               for r in [*train.values(), *test.values()])
+    assert (train.get(20) or test[20]).features_1.numNonzeros() == 0
+    assert all(r.features_1.numNonzeros() == 1
+               for pid, r in {**train, **test}.items() if pid != 20)
 
 
 def test_multidomain_bundle_fits_through_the_gated_shim_and_round_trips(spark, tmp_path):
@@ -292,3 +347,65 @@ def test_assemble_multidomain_case_finding_corpus_wpc_seams(monkeypatch):
     md.assemble_multidomain_case_finding_corpus(
         None, index_mode="external", index_df=object(), doc_spec=sentinel, **common)
     assert captured["doc_spec"] is sentinel
+
+
+def _bundle_digest(b):
+    """16-hex digest of a bundle's vocab maps and every train/test row, order-free."""
+    import hashlib
+    import json
+    from pyspark.ml.linalg import DenseVector, SparseVector
+
+    def norm(v):
+        if isinstance(v, (SparseVector, DenseVector)):
+            s = v.toSparse() if isinstance(v, DenseVector) else v
+            return ["vec", s.size, [int(i) for i in s.indices], [float(x) for x in s.values]]
+        if isinstance(v, (list, tuple)):
+            return [norm(x) for x in v]
+        if isinstance(v, (dt.date, dt.datetime)):
+            return str(v)
+        return v
+
+    out = {"vocab_maps": [sorted((str(k), v) for k, v in vm.items()) for vm in b.vocab_maps]}
+    for name in ("train_df", "test_df"):
+        df = getattr(b, name)
+        rows = [{c: norm(r[c]) for c in sorted(df.columns)} for r in df.collect()]
+        out[name] = sorted(rows, key=lambda r: json.dumps(r, sort_keys=True, default=str))
+    s = json.dumps(out, sort_keys=True, default=str)
+    return hashlib.sha256(s.encode()).hexdigest()[:16]
+
+
+# Digests captured on e1d93bd8, BEFORE the static-domain seam and the per-domain
+# length floor existed. With both off, the assembler must reproduce them exactly
+# (gene-domain plan WP2 "No-op"; checked pre vs post on 2026-12-21).
+_PRE_SEAM_DIGESTS = {
+    ("both", False): "456a1087b08237d2",
+    ("both", True): "dc5e6dc6254c2ec8",
+    ("test_only", False): "8af05ab962fecb93",
+    ("test_only", True): "34735e5a6ab40466",
+}
+
+
+@pytest.mark.parametrize("strip_mode,marker", sorted(_PRE_SEAM_DIGESTS))
+def test_three_domain_bundle_matches_pre_seam_digest(spark, strip_mode, marker):
+    b = _three_domain_bundle(spark, marker_in_obs=marker, strip_mode=strip_mode)
+    assert _bundle_digest(b) == _PRE_SEAM_DIGESTS[(strip_mode, marker)]
+
+
+def test_case_finding_corpus_without_static_domains_matches_pre_seam(spark, monkeypatch):
+    import charmpheno.omop as omop_pkg
+    from charmpheno.omop.multi_domain import assemble_multidomain_case_finding_corpus
+    from pyspark.sql import Row
+    day = dt.date(2020, 6, 1)
+    index = spark.createDataFrame([
+        Row(person_id=p, index_date=day, source_cohort="dz") for p in range(21)])
+    cond = spark.createDataFrame([
+        Row(person_id=p, concept_id=201 + p % 3, condition_era_start_date=dt.date(2020, 5, 1))
+        for p in range(21)] + [
+        Row(person_id=p, concept_id=300, condition_era_start_date=dt.date(2020, 7, 1))
+        for p in range(21)])
+    monkeypatch.setattr(omop_pkg, "load_omop_bigquery", lambda **kw: cond)
+    b = assemble_multidomain_case_finding_corpus(
+        spark, cdr="p.d", billing="bp", extra_domains=(), person_mod=1, vocab_size=None,
+        min_df=1, min_patient_count=1, index_mode="external", index_df=index,
+        label_dag={300: []}, lookback_days=365, holdout_frac=0.3)
+    assert _bundle_digest(b) == "c8f8f061c442fea1"

@@ -78,7 +78,7 @@ def compute_bundle_cache_key(*, source_table=None, person_mod, vocab_size, min_d
                              gate_frontier_mode=None,
                              gate_attestation=None,
                              mondo_ladder="native", aou_mondo="",
-                             measurement_presence=True) -> str:
+                             measurement_presence=True, gene_domain=None) -> str:
     """Stable 16-hex hash of the inputs that determine the assembled bundle.
 
     Folds cohort_defs_version(), corpus_code_version() (the loaders, measurement
@@ -211,6 +211,12 @@ def compute_bundle_cache_key(*, source_table=None, person_mod, vocab_size, min_d
     # key keeps its value.
     if not measurement_presence:
         payload["measurement_presence"] = False
+    if gene_domain is not None:
+        if not multidomain:
+            raise ValueError("gene_domain requires multidomain=True")
+        from charmpheno.omop import gene_tokens
+        payload["gene_domain"] = {**gene_domain,
+                                  "gene_tokens_src": _module_source_hash(gene_tokens)}
     # Same discipline for the multi-domain / Mondo identity: folded ONLY when that
     # path is in use, so a SNOMED key computed before this existed is unchanged.
     if multidomain:
@@ -294,6 +300,8 @@ def _meta_dict(bundle) -> dict:
     code_map = getattr(bundle, "native_code_map", None)
     if code_map:
         meta["native_code_map"] = [[int(a), b] for a, b in code_map]
+    if getattr(bundle, "gene_receipt", None) is not None:
+        meta["gene_receipt"] = bundle.gene_receipt
     return meta
 
 
@@ -311,6 +319,8 @@ def _restore_meta(meta: dict) -> dict:
         out["vocab_map"] = {int(c): int(i) for c, i in meta["vocab_map"].items()}
     if "native_code_map" in meta:
         out["native_code_map"] = [(int(a), b) for a, b in meta["native_code_map"]]
+    if "gene_receipt" in meta:
+        out["gene_receipt"] = meta["gene_receipt"]
     return out
 
 
@@ -359,6 +369,8 @@ def try_load(spark, cache_uri, key) -> Optional["CaseFindingBundle"]:
         bundle = CaseFindingBundle(vocab_map=meta["vocab_map"], **common)
     if "native_code_map" in meta:
         bundle.native_code_map = meta["native_code_map"]
+    if "gene_receipt" in meta:
+        bundle.gene_receipt = meta["gene_receipt"]
     return bundle
 
 

@@ -165,11 +165,57 @@ _MD_BASE = dict(_SNOMED_BASE, multidomain=True, extra_domains=("drug",),
 # for the aou-on-mondo ladder (`multi_domain.py`: `label_raw`; `bundle_assembly.py`:
 # the gate keeps the source concept) move `multi_domain_src` and `mondo_bundle_src`.
 # A native corpus is unchanged in content; the SNOMED pins do not move.
-_MONDO_NATIVE_KEY = "0963b65ce30e2a8b"
+# WP2/WP3 (2026-12-21): multi_domain.py gained the static-domain seam and
+# per-domain length floor. Every multi-domain bundle key moves, including 0181;
+# SNOMED single-domain keys and the independent conversion sidecar do not.
+_MONDO_NATIVE_KEY = "001258319f3fb2d8"
 
 
 def test_the_native_mondo_key_is_byte_identical():
     assert ccache.compute_bundle_cache_key(**_MD_BASE) == _MONDO_NATIVE_KEY
+
+
+def test_gene_domain_identity_moves_only_gene_keys():
+    base = ccache.compute_bundle_cache_key(**_MD_BASE)
+    gene = dict(arm="merged_all", carriers_uri="gs://bucket/carriers",
+                carriers_identity={"variants.tsv.gz": 1}, min_gq=20,
+                max_genes_per_person=20, flagged_samples_uri=None,
+                vocab_spec=dict(vocab_size=None, min_df=20,
+                                min_patient_count=20, binary=True,
+                                min_doc_length=0))
+    key = ccache.compute_bundle_cache_key(**_MD_BASE, gene_domain=gene)
+    assert key != base
+    assert ccache.compute_bundle_cache_key(
+        **_MD_BASE, gene_domain=dict(gene, arm="merged_con")) != key
+    assert ccache.compute_bundle_cache_key(
+        **_MD_BASE, gene_domain=dict(gene, carriers_identity={"variants.tsv.gz": 2})) != key
+
+
+def test_gene_manifest_key_round_trip_and_off_default():
+    spec = dict(_MONDO_SPEC, dag_source="mondo_native")
+    base = gpc.multidomain_cache_key(spec)
+    assert gpc.multidomain_cache_key(dict(
+        spec, gene_domain="", gene_carriers_uri="", gene_min_gq=20,
+        gene_max_per_person=20, gene_flagged_samples_uri="")) == base
+    gene = dict(spec, gene_domain="merged_con",
+                gene_carriers_uri="gs://bucket/carriers",
+                gene_carriers_identity={"variants.tsv.gz": 1},
+                gene_min_gq=20, gene_max_per_person=20,
+                gene_flagged_samples_uri="gs://bucket/flagged.tsv")
+    manifest = {"corpus_manifest": gene}
+    restored = gpr.corpus_spec_from_manifest(manifest)
+    assert restored["gene_carriers_identity"] == gene["gene_carriers_identity"]
+    assert gpc.multidomain_cache_key(restored) == gpc.multidomain_cache_key(gene)
+    assert gpc.multidomain_cache_key(gene) != base
+
+
+def test_gene_receipt_survives_cache_meta_round_trip():
+    bundle = types.SimpleNamespace(
+        dag={"MONDO:1": []}, name_by_id={"MONDO:1": "label"},
+        ledger={}, vocab_maps=[{101: 0}, {1100: 0}],
+        gene_receipt={"participants": "<20", "genes": 20})
+    restored = ccache._restore_meta(ccache._meta_dict(bundle))
+    assert restored["gene_receipt"] == bundle.gene_receipt
 
 
 def test_the_anchor_mondo_flavour_is_refused():
@@ -576,6 +622,30 @@ def _fake_build_inputs(spark, **kw):
     return MondoLabelInputs(dag=dict(_DAG), code_map_sdf=object(),
                             node_ids=sorted(_DAG), names=dict(_NAME_BY_ID),
                             stats={"n_nodes": 3})
+
+
+def test_gene_loader_is_inside_miss_only_assembler(monkeypatch):
+    from charmpheno.mondo import native_dag as mnd
+    from charmpheno.omop import gene_tokens
+    monkeypatch.setattr(mnd, "format_native_build_report", lambda s: "build")
+    monkeypatch.setattr(mnd, "format_native_mapping_report", lambda s: "mapping")
+    calls = []
+    monkeypatch.setattr(gene_tokens, "load_gene_tokens", lambda *a, **k:
+                        (calls.append(k) or object(), {"genes": 20}))
+    spec = dict(_MONDO_SPEC, gene_domain="merged_con",
+                gene_carriers_uri="gs://bucket/carriers")
+    bundle = types.SimpleNamespace()
+    def assemble(_spark, **kw):
+        assert kw["static_domains"][0][0] == "gene"
+        assert kw["static_domains"][0][2].min_doc_length == 0
+        return bundle
+    fn = gpc.mondo_assemble_fn(spec, _build_inputs=_fake_build_inputs,
+                              _assemble=assemble)
+    assert calls == []
+    assert fn(object(), **gpc._multidomain_params(dict(
+        spec, gene_carriers_identity={"variants.tsv.gz": 1}))[0]) is bundle
+    assert len(calls) == 1 and calls[0]["arm"] == "merged_con"
+    assert bundle.gene_receipt == {"genes": 20}
 
 
 @pytest.fixture

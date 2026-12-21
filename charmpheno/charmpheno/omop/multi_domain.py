@@ -19,7 +19,7 @@ reimplement BOW/vocab fitting, and it does NOT touch the single-domain
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pyspark.ml.linalg import SparseVector, VectorUDT
 from pyspark.sql import functions as F
@@ -40,6 +40,7 @@ class DomainVocabSpec:
     # rows/person, insight 0077), so binary presence reproduces for it what the
     # era tables already do for condition/drug (near-binary per patient-window).
     binary: bool = False
+    min_doc_length: int | None = None
 
 
 def _empty_vec_udf(size: int):
@@ -66,8 +67,10 @@ def multidomain_bow(domain_events, vocab_specs, *, doc_spec):
 
     bows, vms = [], []
     for ev, spec in zip(domain_events, vocab_specs):
+        ds = (doc_spec if spec.min_doc_length is None else
+              replace(doc_spec, min_doc_length=spec.min_doc_length))
         bow, vm = to_bow_dataframe(
-            ev, doc_spec=doc_spec, token_col="concept_id",
+            ev, doc_spec=ds, token_col="concept_id",
             vocab_size=spec.vocab_size, min_df=spec.min_df,
             min_patient_count=spec.min_patient_count, vocab=spec.vocab,
             binary=spec.binary)
@@ -290,7 +293,7 @@ def assemble_multidomain_case_finding_corpus(
         strip_mode="test_only", lookback_days=365, label_window_days=365,
         label_dag=None, names=None, attested_provider=None, index_mode="disease",
         index_df=None, doc_spec=None, label_raw=None, label_date_col=None,
-        measurement_presence=True):
+        measurement_presence=True, static_domains=()):
     """End-to-end BQ assembly of the multi-domain case-finding bundle (LOOKBACK
     mode). Domain 0 is conditions (the label source); ``extra_domains`` are read
     single-domain and windowed against the SAME condition-derived index.
@@ -324,6 +327,10 @@ def assemble_multidomain_case_finding_corpus(
       `charmpheno.mondo.aou_ladder.load_condition_label_events`) windowed against the
       SAME index in place of domain 0's forward window. Domain 0 stays the feature
       source and the index's anchor; only what the provider attests changes.
+    - `static_domains`: driver-supplied `(name, frame, DomainVocabSpec)` entries,
+      each with `(person_id, concept_id)`. The index dates each fact at index − 1
+      before ordinary lookback windowing. Like `attested_provider`, this keeps
+      domain-specific loading outside this source-hashed assembler.
 
     `measurement_presence=False` drops the measurement domain's bare-presence
     ("measured") tokens (`bigquery._load_measurement`).
@@ -391,6 +398,13 @@ def assemble_multidomain_case_finding_corpus(
         raise ValueError(
             f"index_mode must be 'disease', 'population' or 'external', "
             f"got {index_mode!r}")
+    for _name, frame, _spec in static_domains:
+        ev = (frame.join(index_df.select("person_id", "index_date", "source_cohort"),
+                         "person_id")
+              .withColumn("event_date", F.date_sub("index_date", 1))
+              .drop("index_date", "source_cohort"))
+        domain_raws.append(ev)
+        date_cols.append("event_date")
     feature_frames, cond_label = lookback_feature_frames(
         domain_raws, index_df, date_cols,
         lookback_days=lookback_days, label_window_days=label_window_days)
@@ -417,8 +431,13 @@ def assemble_multidomain_case_finding_corpus(
         DomainVocabSpec(vocab_size=vocab_size, min_df=min_df,
                         min_patient_count=min_patient_count, binary=b)
         for b in domain_binary]
-    return assemble_multidomain_from_events(
+    vocab_specs.extend(spec for _, _, spec in static_domains)
+    bundle = assemble_multidomain_from_events(
         feature_frames[0], feature_frames[1:], label_dag, names=names,
         doc_spec=doc_spec, vocab_specs=vocab_specs, holdout_frac=holdout_frac,
         split_salt=split_salt, strip_mode=strip_mode,
         label_events=cond_label, attested_provider=attested_provider)
+    for vm in bundle.vocab_maps[-len(static_domains):] if static_domains else ():
+        assert not set(label_dag).intersection(vm), (
+            "static domain vocabulary contains a label node id")
+    return bundle
