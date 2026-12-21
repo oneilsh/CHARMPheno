@@ -440,10 +440,11 @@ def test_total_floor_counts_across_counting_domains(spark):
 def test_total_floor_attach_only_never_creates_a_document(spark):
     from charmpheno.omop.multi_domain import multidomain_bow, DomainVocabSpec
     from charmpheno.omop.doc_spec import PatientCohortDocSpec
-    # person 3: 0 clinical tokens, 3 gene tokens -> not a document;
-    # person 1 (eligible) keeps its gene tokens.
-    cond = _cohort_events(spark, [(1, 201, 10)], "condition_era_start_date")
-    gene = _cohort_events(spark, [(1, 5001, 1), (1, 5002, 1), (3, 5001, 3)], "event_date")
+    # person 3: 9 clinical tokens + 3 DISTINCT gene tokens (12 if genes counted) ->
+    # not a document; person 1 (eligible) keeps its gene tokens.
+    cond = _cohort_events(spark, [(1, 201, 10), (3, 201, 9)], "condition_era_start_date")
+    gene = _cohort_events(spark, [(1, 5001, 1), (1, 5002, 1), (3, 5001, 1),
+                                  (3, 5002, 1), (3, 5003, 1)], "event_date")
     spec = DomainVocabSpec(vocab_size=None, min_df=1, min_patient_count=1)
     gene_spec = DomainVocabSpec(vocab_size=None, min_df=1, min_patient_count=1,
                                 binary=True, counts_for_eligibility=False)
@@ -502,3 +503,9 @@ def test_total_floor_applies_to_frozen_test_split(spark):
     train_pids = {r.person_id for r in bundle.train_df.collect()}
     assert test_pids and train_pids
     assert not (test_pids | train_pids) & short
+    # eligible persons in BOTH splits keep their attach-only gene tokens (in per_domain
+    # mode the gene bag, 3 tokens < floor 10, would be dropped on whichever side the
+    # mode did not reach).
+    for df in (bundle.train_df, bundle.test_df):
+        for r in df.collect():
+            assert r.features_1.numNonzeros() == 3
