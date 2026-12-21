@@ -89,12 +89,6 @@ print("Gene receipt:", json.dumps(meta["gene_receipt"], sort_keys=True))
 PY
 then :; else echo "WARN: gene receipt summary failed (the fit itself finished)"; fi
 
-echo "### Paired-run document set vs 0189"
-# The check 0188 lacked: its ledger comparison passed while the fit had 12% more
-# documents (the ledger counts before the length floor). Read the counts the fit
-# and the readout actually used.
-python3 scripts/jobs/paired_doc_set.py "$base" 0189 "$run" 0190 match ||
-  echo "WARN: document-set comparison failed to run"
 echo "### Criterion 2. Flat blocks before the drop, 0189 then 0190"
 for dir in "$base" "$run"; do
   python3 - "$dir/node_statistics.tsv" <<'PY' || echo "WARN: flat-block count failed for $dir"
@@ -167,4 +161,11 @@ if [ -f "$base/$incident" ] && [ -f "$run/$incident" ]; then
 else
   echo "WARN: incident comparison needs $incident in both run directories"
 fi
+echo "### Paired-run document set vs 0189"
+# Runs after the readouts: the test-person count comes from readout_log.md, which
+# only the readout steps write. The check 0188 lacked: its ledger comparison passed while the fit had 12% more
+# documents (the ledger counts before the length floor). Read the counts the fit
+# and the readout actually used.
+python3 scripts/jobs/paired_doc_set.py "$base" 0189 "$run" 0190 match ||
+  echo "WARN: document-set comparison failed to run"
 echo "### DONE 0190"

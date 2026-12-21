@@ -31,12 +31,6 @@ for dir in "$base" "$run"; do
     "$dir/driver_log.md" "$dir/summary.md" "$dir/job_log.md" "$dir/fit_job_log.md" 2>/dev/null |
     sort -u | cut -c1-260 || echo "No driver peak-memory hint found in fit logs"
 done
-echo "### Paired-run document set vs 0181"
-# The check 0188 lacked: its ledger comparison passed while the fit had 12% more
-# documents (the ledger counts before the length floor). Read the counts the fit
-# and the readout actually used.
-python3 scripts/jobs/paired_doc_set.py "$base" 0181 "$run" 0189 report ||
-  echo "WARN: document-set comparison failed to run"
 echo "### Criterion 2. Flat blocks before the drop, 0181 then 0189"
 for dir in "$base" "$run"; do
   python3 - "$dir/node_statistics.tsv" <<'PY' || echo "WARN: flat-block count failed for $dir"
@@ -108,4 +102,11 @@ if [ -f "$base/$incident" ] && [ -f "$run/$incident" ]; then
 else
   echo "WARN: incident comparison needs $incident in both run directories"
 fi
+echo "### Paired-run document set vs 0181"
+# Runs after the readouts: the test-person count comes from readout_log.md, which
+# only the readout steps write. The check 0188 lacked: its ledger comparison passed while the fit had 12% more
+# documents (the ledger counts before the length floor). Read the counts the fit
+# and the readout actually used.
+python3 scripts/jobs/paired_doc_set.py "$base" 0181 "$run" 0189 report ||
+  echo "WARN: document-set comparison failed to run"
 echo "### DONE 0189"

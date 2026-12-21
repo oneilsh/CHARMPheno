@@ -10,7 +10,9 @@ Reads, for each run directory, the training-document count from the fit log
 `match`: print `DOCUMENT SET: MATCHES <base>` or `DIFFERS FROM <base>` (exit 0 either
 way; the verdict is the line). `report`: print the change; a difference is expected
 (the eligibility rule's own effect). A count that cannot be found prints MISSING and
-counts as a difference.
+the verdict is `INCOMPLETE` (never DIFFERS): run it after the readouts have written
+`readout_log.md`, since the test-person count exists only then. The readout's LAST
+stacked detection line is read (the log is append-only), like the fit log's.
 """
 import re
 import sys
@@ -34,7 +36,7 @@ def _find(run, names, pattern, last):
 
 def counts(run):
     return (_find(run, FIT_LOGS, NODE_SET, last=True),
-            _find(run, ("readout_log.md",), DETECTION, last=False))
+            _find(run, ("readout_log.md",), DETECTION, last=True))
 
 
 def main(argv):
@@ -46,9 +48,12 @@ def main(argv):
                        ("test persons (stacked detection)", b[1], n[1])):
         delta = "n/a" if x is None or y is None else f"{y - x:+,}"
         print(f"{name:<34} {show(x):>12} {show(y):>12} {delta:>10}")
-    if mode == "match":
-        same = None not in b + n and b == n
-        print(f"DOCUMENT SET: {'MATCHES' if same else 'DIFFERS FROM'} {base_label}")
+    incomplete = None in b + n
+    if incomplete:
+        print(f"DOCUMENT SET: INCOMPLETE vs {base_label} (a count is MISSING; "
+              "run after the readouts have written readout_log.md)")
+    elif mode == "match":
+        print(f"DOCUMENT SET: {'MATCHES' if b == n else 'DIFFERS FROM'} {base_label}")
     else:
         print(f"Document set change vs {base_label} is the eligibility rule's own effect.")
 

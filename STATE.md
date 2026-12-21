@@ -18,7 +18,7 @@ Last update: 2026-12-21. Branch: `claude/dismech-ribbon`.
 ## Traps
 
 - **Cache drop at 004a42d8**: `_MONDO_NATIVE_KEY` `001258319f3fb2d8` → `4bd12ffcace25b34`; every multi-domain bundle rebuilds (expect `case-finding-cache MISS`).
-- 0188's job check "NON-GENE BUNDLE: MATCHES 0181" compared ledger fields that count before the length floor and passed despite +12% documents. The new jobs use [scripts/jobs/paired_doc_set.py](scripts/jobs/paired_doc_set.py) (fit log `node set: N docs`, readout `(N persons)`).
+- 0188's job check "NON-GENE BUNDLE: MATCHES 0181" compared ledger fields that count before the length floor and passed despite +12% documents. The new jobs use [scripts/jobs/paired_doc_set.py](scripts/jobs/paired_doc_set.py) (fit log `node set: N docs`, readout `(N persons)`); it runs at the very end of each job, after the readouts write `readout_log.md`, and prints `INCOMPLETE` (not a verdict) if a count is missing.
 - 0190 refuses to start until 0189's `job_log.md` has `### DONE 0189`.
 
 ## Cluster
@@ -38,4 +38,4 @@ nohup bash scripts/jobs/exp_0189.sh > "$L" 2>&1 &
 sleep 5; ls -la "$L"; tail -f "$L"
 ```
 
-When it prints `### DONE 0189`, launch 0190 the same way with `exp_0190.sh` and the `0190-gene-domain-total-floor` directory. If 0190 prints `DOCUMENT SET: DIFFERS FROM 0189`, stop: the readout is confounded.
+When it prints `### DONE 0189`, launch 0190 the same way with `exp_0190.sh` and the `0190-gene-domain-total-floor` directory. If 0190 prints `DOCUMENT SET: DIFFERS FROM 0189`, stop: the readout is confounded (`INCOMPLETE` is not a verdict: a count is missing).

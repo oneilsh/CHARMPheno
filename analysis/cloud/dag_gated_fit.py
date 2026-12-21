@@ -1895,6 +1895,9 @@ def main() -> int:
                     "file": NODE_STATISTICS_FILE, "flat_threshold": _thr,
                     "n_flat_as_fitted": int(sum(bool(r["flat"]) for r in _stats)),
                     "dropped": bool(args.drop_unsupported),
+                    # domain indices supportFraction (and the drop) reads; None = all
+                    "support_domains": (None if _support is None
+                                        else [int(d) for d in _support]),
                     # the model before the drop (renamed fit checkpoint), if dropped
                     "model_asfitted": (ASFITTED_DIR if args.drop_unsupported
                                        else None)},

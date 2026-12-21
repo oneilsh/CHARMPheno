@@ -79,9 +79,14 @@ eligible document keeps every token in every domain. It is the paired control fo
 
 ## Acceptance and measurements
 
+- Two differences from 0181. `total` mode builds the vocabulary over all documents
+  and then floors on in-vocabulary tokens, whereas `per_domain` floors the raw
+  token-list length before the vocabulary is built. So 0189 vs 0181 differs in the
+  eligibility rule and in the vocabulary population, not the rule alone.
 - Document set. Record the node-set training documents and the readout's test
   persons, and their change against 0181. A change is expected (the rule's own
-  effect: persons with several short bags now qualify); report it, do not gate on it.
+  effect: persons with several short bags now qualify); report it, do not gate on it. The job prints it last (after the readouts, which
+  write the test-person count); `INCOMPLETE` means a count is missing, not a verdict.
 - Fit. Record runtime, kept nodes (K), flat blocks (supportFraction > 0.9 and
   > 0.5) and the census, against 0181 (2,856 kept; 63 / 64 flat blocks).
 - Readout. Stacked detection AUC and AP, ranking within parent cohort, new

@@ -83,12 +83,19 @@ from the reference model. The gene arm, QC and vocabulary are 0188's, unchanged.
 
 ## Acceptance and measurements
 
-- Document set. The job prints `DOCUMENT SET: MATCHES 0189` or
-  `DIFFERS FROM 0189` from the fit log's `node set: N docs` and the readout's
+- Document set. At the end of the job (after the readouts, which write the
+  test-person count) it prints `DOCUMENT SET: MATCHES 0189`, `DIFFERS FROM 0189`
+  or `INCOMPLETE` (a count missing: re-run `paired_doc_set.py` once readout_log.md
+  exists; not a verdict) from the fit log's `node set: N docs` and the readout's
   `(N persons)`. **If it differs, stop: the readout is confounded again.**
 - Bundle and fit. The gene receipt (pooled), gene vocabulary size, gene λ
   dimensions, runtime, kept nodes, flat blocks and census, against 0189.
-- Starved nodes. Trace the starved-node fraction. 0188's low-evidence node
+- Starved nodes. **Caveat:** the fit's `[trace]` starved count and the census
+  (inspect_topics, "flat in EVERY domain") still read all domains including genes,
+  while `node_statistics.tsv` and the drop use only the counting domains
+  (manifest `node_statistics.support_domains`). So 0190's trace/census starved
+  counts are not like-for-like with 0189; read starvation from
+  `node_statistics.tsv` for the comparison. Trace the starved-node fraction. 0188's low-evidence node
   topics each held one memorized gene; under the counting-domain drop rule they
   should now be dropped, and none should survive on a lone gene.
 - Readout (against 0189). Stacked detection AUC and AP each within 0.005,

@@ -73,6 +73,7 @@ domain) should never decide who is in the corpus or which nodes survive.
 **Eligibility (assembler; `multi_domain.py`, source-hashed → one CACHE DROP commit).**
 - `DomainVocabSpec` gains a role: counts toward eligibility (default for event
   domains) or attach-only (default for `static_domains`).
+- (Note 2026-12-21: the implemented mode value is `total`, not `clinical_total`; the text below keeps the design-time name.)
 - A new corpus setting selects the floor mode: `per_domain` (today's behaviour,
   default, so old manifests build the same bundle) or `clinical_total`. In
   `clinical_total` mode the per-domain floor is off, a document is eligible when its
