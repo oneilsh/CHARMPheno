@@ -439,6 +439,14 @@ def load_concept_names(path):
     with open(path, newline="") as fh:
         r = csv.reader(fh)
         header = next(r, None)
+        if header and header[:3] == ["domain", "concept_id", "concept_name"]:
+            for row in r:
+                if len(row) >= 3 and row[1].strip():
+                    try:
+                        names[(row[0], int(row[1]))] = row[2]
+                    except ValueError:
+                        continue
+            return names
         # tolerate a header row or none
         if header and not header[0].strip().isdigit():
             pass
@@ -451,6 +459,15 @@ def load_concept_names(path):
                 except ValueError:
                     continue
     return names
+
+
+def names_for_domain(names, domain):
+    """Select a domain's names; legacy flat CSV keys remain available."""
+    if not names:
+        return names
+    return {**{k: v for k, v in names.items() if isinstance(k, int)},
+            **{k[1]: v for k, v in names.items()
+               if isinstance(k, tuple) and k[0] == domain}}
 
 
 def _topic_beta(lam_dom, t):
@@ -535,10 +552,11 @@ def topic_word_lines(t, lams, inv_maps, names, name_by_id, dom_names, t_words,
     out = []
     for d, lam in enumerate(lams):
         inv = inv_maps[d] if (inv_maps and d < len(inv_maps)) else None
-        tw = top_words(np.asarray(lam[t]), inv, names, name_by_id, t_words)
+        dom = dom_names[d] if d < len(dom_names) else f"dom{d}"
+        tw = top_words(np.asarray(lam[t]), inv,
+                       names_for_domain(names, dom), name_by_id, t_words)
         body = (" · ".join(f"{nm} ({p:.3f})" for nm, p, _ in tw) if tw
                 else "_(no vocab map — supply --bundle-meta/--vocab-map)_")
-        dom = dom_names[d] if d < len(dom_names) else f"dom{d}"
         out.append(f"{indent}  - **{dom}:** {body}")
     return out
 
@@ -919,7 +937,8 @@ def _digest_words(t, lams, sh, inv_maps, names, name_by_id, dom_names, *,
 
     def render(d, kk, mark=False):
         inv = inv_maps[d] if d < len(inv_maps) else None
-        tw = top_words_ranked(np.asarray(lams[d][t]), inv, names, name_by_id, kk,
+        tw = top_words_ranked(np.asarray(lams[d][t]), inv,
+                              names_for_domain(names, dom_names[d]), name_by_id, kk,
                               pw=(pws[d] if pws is not None else None),
                               rel_lambda=rel_lambda)
         # `*` marks a token in the node's own HPO profile (condition domain
@@ -1942,7 +1961,7 @@ def build_measurement_state_report(run_dir, *, bundle_meta_path=None, names_path
     names = load_concept_names(names_path) if names_path else {}
     by_cid = {}
     for t in toks:
-        nm = names.get(int(t))
+        nm = names_for_domain(names, "measurement").get(int(t))
         if nm and (t // 100) not in by_cid:
             by_cid[t // 100] = str(nm).rsplit(" [", 1)[0]
 

@@ -89,20 +89,24 @@ def given_dag_from_edges(edges) -> dict:
 
 
 def load_term_names(path) -> dict:
-    """`{code: name}` from a `concept_id,concept_name` CSV (header optional); codes are
-    ints where they parse as ints."""
+    """`{(domain, code): name}` for new CSVs; legacy files use `{code: name}`."""
     names = {}
     with open(path, newline="") as fh:
-        for row in csv.reader(fh):
+        reader = csv.reader(fh)
+        first = next(reader, None)
+        domain_keyed = first is not None and first[:3] == [
+            "domain", "concept_id", "concept_name"]
+        rows = reader if domain_keyed else ([first] if first else []) + list(reader)
+        for row in rows:
             if len(row) < 2 or not row[0].strip():
                 continue
-            k = row[0].strip()
+            k = row[1].strip() if domain_keyed else row[0].strip()
             try:
                 k = int(k)
             except ValueError:
                 if k == "concept_id":
                     continue
-            names[k] = row[1]
+            names[(row[0], k) if domain_keyed else k] = row[2] if domain_keyed else row[1]
     return names
 
 

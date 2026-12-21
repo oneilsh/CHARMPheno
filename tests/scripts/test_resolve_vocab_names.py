@@ -41,19 +41,45 @@ def test_build_rows_appends_measurement_state():
     vocab_maps = [{"200": 0}, {"30003": 0, "30001": 1}]
     features, _ = rv.collect_features(vocab_maps, ["condition", "measurement"])
     _, _, label = rv._token_tools()
-    rows = dict(rv.build_rows(features, {200: "hypertension", 300: "creatinine"},
-                              label))
-    assert rows[200] == "hypertension"
-    assert rows[30003] == "creatinine [high]"
-    assert rows[30001] == "creatinine [low]"
+    rows = {(dom, fid): name for dom, fid, name in rv.build_rows(
+        features, {200: "hypertension", 300: "creatinine"}, label)}
+    assert rows[("condition", 200)] == "hypertension"
+    assert rows[("measurement", 30003)] == "creatinine [high]"
+    assert rows[("measurement", 30001)] == "creatinine [low]"
 
 
 def test_build_rows_skips_unnamed_real_ids():
     vocab_maps = [{"200": 0, "999": 1}]
     features, _ = rv.collect_features(vocab_maps, ["condition"])
     _, _, label = rv._token_tools()
-    rows = dict(rv.build_rows(features, {200: "hypertension"}, label))  # 999 absent
-    assert 200 in rows and 999 not in rows
+    rows = {(dom, fid): name for dom, fid, name in rv.build_rows(
+        features, {200: "hypertension"}, label)}
+    assert ("condition", 200) in rows and ("condition", 999) not in rows
+
+
+def test_gene_id_collision_is_named_per_domain():
+    features, real_ids = rv.collect_features(
+        [{"1100": 0}, {"1100": 0}], ["condition", "gene"])
+    assert real_ids == {1100}
+    rows = rv.build_rows(features, {1100: "OMOP concept"}, lambda s: "",
+                         {1100: "GENE"})
+    assert rows == [("condition", 1100, "OMOP concept"), ("gene", 1100, "GENE")]
+
+
+def test_old_and_new_name_csvs(tmp_path):
+    from inspect_topics import load_concept_names, names_for_domain
+    from export_dag_gated import load_term_names
+    old = tmp_path / "old.csv"
+    old.write_text("concept_id,concept_name\n1100,old name\n")
+    assert names_for_domain(load_concept_names(old), "gene")[1100] == "old name"
+    assert load_term_names(old)[1100] == "old name"
+    new = tmp_path / "new.csv"
+    new.write_text("domain,concept_id,concept_name\ncondition,1100,condition name\n"
+                   "gene,1100,GENE\n")
+    names = load_concept_names(new)
+    assert names_for_domain(names, "condition")[1100] == "condition name"
+    assert names_for_domain(names, "gene")[1100] == "GENE"
+    assert load_term_names(new)[("gene", 1100)] == "GENE"
 
 
 @pytest.mark.slow
@@ -75,6 +101,8 @@ def test_main_names_json_writes_csv(tmp_path):
            for row in csv.DictReader(out.open())}
     assert got["200"] == "htn"
     assert got["30003"] == "creat [high]"
+    assert {row["domain"] for row in csv.DictReader(out.open())} == {
+        "condition", "measurement"}
 
 
 @pytest.mark.slow

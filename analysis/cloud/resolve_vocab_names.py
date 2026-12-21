@@ -14,9 +14,8 @@ NO YARN, safe to run mid-fit), and writes a CSV that
 
 The CDR dataset and billing project come from the run's OWN manifest.json
 (`corpus_manifest.cdr` = "<project>.<dataset>", `corpus_manifest.billing`), so
-no extra input is needed. Output CSV is keyed on the VOCAB FEATURE id exactly as
-it appears in vocab_maps (the token for measurement, the concept id otherwise),
-so inspect_topics' flat `names.get(feature_id)` lookup names every word.
+no extra input is needed. Output CSV is keyed on `(domain, vocab feature id)`;
+the gene domain resolves HGNC numbers to gene symbols without a BigQuery call.
 
   python resolve_vocab_names.py --run-dir <dir> --bundle-meta meta.json \
       --out concept_names.csv
@@ -78,12 +77,13 @@ def collect_features(vocab_maps, domain_names):
             else:
                 real, state = fid, None
             features.append((fid, dom, real, state))
-            real_ids.add(real)
+            if dom != "gene":
+                real_ids.add(real)
     return features, real_ids
 
 
-def build_rows(features, name_map, state_label):
-    """[(feature_id, display_name)] from features + a real-concept name map.
+def build_rows(features, name_map, state_label, gene_map=None):
+    """[(domain, feature_id, display_name)] from domain-specific names.
 
     Measurement features get the "<real name> [<state>]" display; others get the
     concept name straight. Unknown real ids fall back to the bare id so the CSV
@@ -91,10 +91,10 @@ def build_rows(features, name_map, state_label):
     """
     rows = []
     for fid, dom, real, state in features:
-        nm = name_map.get(real)
+        nm = (gene_map or {}).get(real) if dom == "gene" else name_map.get(real)
         if nm is None:
             continue                      # leave unnamed -> inspect_topics shows cid:
-        rows.append((fid, f"{nm} [{state_label(state)}]" if state is not None else nm))
+        rows.append((dom, fid, f"{nm} [{state_label(state)}]" if state is not None else nm))
     return rows
 
 
@@ -201,11 +201,22 @@ def main():
         name_map = bq_name_map(real_ids, cdr, billing,
                                bq_bin=args.bq_bin, batch=args.batch_size)
 
-    rows = build_rows(features, name_map, state_label)
+    gene_map = {}
+    if "gene" in domain_names:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "charmpheno"))
+        from pyspark.sql import SparkSession
+        from charmpheno.omop.gene_tokens import gene_symbols
+        spark = SparkSession.builder.master("local[1]").appName("gene-symbols").getOrCreate()
+        try:
+            gene_map = gene_symbols(
+                spark, carriers_uri=manifest["corpus_manifest"]["gene_carriers_uri"])
+        finally:
+            spark.stop()
+    rows = build_rows(features, name_map, state_label, gene_map)
     out = Path(args.out) if args.out else run_dir / "concept_names.csv"
     with open(out, "w", newline="") as fh:
         wtr = csv.writer(fh)
-        wtr.writerow(["concept_id", "concept_name"])
+        wtr.writerow(["domain", "concept_id", "concept_name"])
         wtr.writerows(rows)
     named = len(rows)
     print(f"[resolve_vocab_names] wrote {out}: {named}/{len(features)} features "

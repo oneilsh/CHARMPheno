@@ -653,7 +653,8 @@ def build_export(lam, ns, *, n_bg, tpn, given_dag, domains, vocab_maps,
             code = inv[int(li)]
             vocab["domain"].append(m)
             vocab["code"].append(code)
-            vocab["name"].append(str(term_names.get(code, "")))
+            vocab["name"].append(str(term_names.get((domains[m], code),
+                                                    term_names.get(code, ""))))
             vocab["freq"].append(int(fb[j]))
         w_all = np.concatenate([betas[m][k, picks[m][k]] for k in range(K)]) \
             if K else np.zeros(0)

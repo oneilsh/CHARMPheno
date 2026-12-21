@@ -224,7 +224,8 @@ def load_voi_context(run_dir, *, bundle_meta_path=None, vocab_path=None,
 
     def code_name(d, v):
         cid = inv_maps[d].get(int(v)) if inv_maps and d < len(inv_maps) else None
-        nm = (names.get(cid) if cid is not None else None) or (
+        nm = (it.names_for_domain(names, dom_names[d]).get(cid)
+              if cid is not None else None) or (
             name_by_id.get(cid) if cid is not None else None)
         nm = nm or (f"cid:{cid}" if cid is not None else f"idx:{v}")
         # Keep a measurement token's result suffix ("... [high]") when truncating:
