@@ -263,3 +263,55 @@ def test_cleaned_model_save_load_round_trip(fitted, tmp_path):
     assert [r[0] for r in a] == [r[0] for r in b]
 
 
+
+
+# --------------------------------------------------------------------------- #
+# supportDomains: the drop rule reads only the chosen domains                  #
+# --------------------------------------------------------------------------- #
+
+def _two_domain(model, node):
+    """A copy of `model` with two identical domains except that `node`'s block is
+    flat (the prior's shape) in domain 0 and sharp in domain 1."""
+    from spark_vi.core.result import VIResult
+    from spark_vi.mllib.topic.dag_gated_lda import DagGatedLDAModel
+    r = model.result
+    gp = dict(r.global_params)
+    lam = np.asarray(gp["lambda"])
+    eta = float(gp["eta"])
+    d0 = lam.copy()
+    for k in model.nodeTopics(node):
+        d0[k, :] = eta * 50
+    gp["lambda"] = {0: d0, 1: lam.copy()}
+    gp["eta"] = np.array([eta, eta])
+    res = VIResult(global_params=gp, elbo_trace=list(r.elbo_trace),
+                   n_iterations=r.n_iterations, converged=r.converged,
+                   metadata=dict(r.metadata), diagnostic_traces=dict(r.diagnostic_traces))
+    return model._copyValues(DagGatedLDAModel(res))
+
+
+def test_drop_with_support_domains_ignores_other_domains(fitted):
+    m = _two_domain(fitted[0], "3")
+    assert m.dropUnsupportedNodes(0.9).unsupportedNodes() == {}     # sharp in 1 rescues
+    assert set(m.dropUnsupportedNodes(0.9, supportDomains=[0]).unsupportedNodes()) == {"3"}
+    assert m.dropUnsupportedNodes(0.9, supportDomains=[1]).unsupportedNodes() == {}
+    assert m.dropUnsupportedNodes(0.9, supportDomains=[0, 1]).unsupportedNodes() == {}
+
+
+def test_node_statistics_support_domains_and_by_domain_report(fitted):
+    m = _two_domain(fitted[0], "3")
+    rows = {r["node"]: r for r in m.nodeStatistics(0.9, supportDomains=[0]).collect()}
+    row = rows["3"]
+    assert row["flat"] is True and len(row["supportFractionByDomain"]) == 2
+    assert len(row["dataMassByDomain"]) == 2
+    assert row["supportFraction"] == pytest.approx(row["supportFractionByDomain"][0])
+    assert row["supportFractionByDomain"][1] < 0.9           # still reported
+    default = {r["node"]: r for r in m.nodeStatistics(0.9).collect()}["3"]
+    assert default["flat"] is False
+
+
+def test_support_domains_out_of_range_raises(fitted):
+    m = _two_domain(fitted[0], "3")
+    with pytest.raises(ValueError, match="supportDomains"):
+        m.nodeStatistics(0.9, supportDomains=[5])
+    with pytest.raises(ValueError, match="supportDomains"):
+        m.dropUnsupportedNodes(0.9, supportDomains=[-1])

@@ -1392,15 +1392,25 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
 
     # ---- node statistics and dropping unsupported nodes -------------------
 
-    def _node_stat_rows(self, flatThreshold) -> list:
+    def _node_stat_rows(self, flatThreshold, supportDomains=None) -> list:
         """One tuple per kept node, in engine order: ``(node, depth, support,
         supportFraction, supportFractionByDomain, mass, dataMassByDomain,
-        massToParent, flat)`` (see ``nodeStatistics``)."""
+        massToParent, flat)`` (see ``nodeStatistics``). ``supportDomains`` limits which
+        domains the ``supportFraction`` minimum reads (None = all)."""
         from spark_vi.eval.topic.sharpness import support_fraction_by_domain
         thr = float(flatThreshold)
         ns, lay = self._ns(), self._layout()
         gp = self._result.global_params
         frac, mass, data = support_fraction_by_domain(gp["lambda"], gp.get("eta"))
+        if supportDomains is None:
+            dom_idx = None
+        else:
+            n_dom = frac.shape[1]
+            dom_idx = [int(i) for i in supportDomains]
+            bad = [i for i in dom_idx if not 0 <= i < n_dom]
+            if bad or not dom_idx:
+                raise ValueError(f"supportDomains {list(supportDomains)} must be a "
+                                 f"non-empty list of domain indices in [0, {n_dom})")
         tmass = mass.sum(axis=1)
         bmass = {e: float(sum(tmass[t] for t in lay.block[e])) for e in lay.nodes}
         rows = []
@@ -1410,7 +1420,7 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
                 by_dom = [float(x) for x in frac[blk].min(axis=0)]
                 dmass = ([float(x) for x in data[blk].sum(axis=0)]
                          if data is not None else None)
-                sfrac = min(by_dom)
+                sfrac = min(by_dom if dom_idx is None else [by_dom[i] for i in dom_idx])
             else:
                 by_dom, dmass, sfrac = None, None, None
             par = [p for p in ns.engine_parents[e] if p != 0]
@@ -1421,7 +1431,7 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
                          bool(sfrac is not None and sfrac > thr)))
         return rows
 
-    def nodeStatistics(self, flatThreshold: float = 0.5):
+    def nodeStatistics(self, flatThreshold: float = 0.5, supportDomains=None):
         """DataFrame, one row per kept node in engine order: how well the
         data sustains each node's topic block. Reporting only: the model is
         unchanged (``dropUnsupportedNodes`` acts on it).
@@ -1446,12 +1456,19 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
           for a top-level node;
         - ``flat`` (boolean): ``supportFraction > flatThreshold``.
 
+        ``supportDomains`` (sequence of domain indices, default None = all): the
+        domains ``supportFraction`` (hence ``flat``) takes its minimum over. A domain
+        that only attaches to nodes (rather than carrying their evidence) can let one
+        memorized token read as sharp; leaving it out stops it rescuing a block the
+        other domains show flat. ``supportFractionByDomain`` and ``dataMassByDomain``
+        still report every domain. An index outside the domains raises ValueError.
+
         A flat block is one the data did not renew: under SVI an unrenewed block
         decays to the prior, whatever it was seeded with."""
         from pyspark.sql import SparkSession
         from pyspark.sql.types import (ArrayType, BooleanType, DoubleType, IntegerType,
                                        LongType, StringType, StructField, StructType)
-        rows = list(self._node_stat_rows(flatThreshold))
+        rows = list(self._node_stat_rows(flatThreshold, supportDomains))
         schema = StructType([
             StructField("node", StringType(), False),
             StructField("depth", IntegerType(), False),
@@ -1465,9 +1482,11 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
         ])
         return SparkSession.builder.getOrCreate().createDataFrame(rows, schema=schema)
 
-    def dropUnsupportedNodes(self, maxSupportFraction: float = 0.5) -> "DagGatedLDAModel":
+    def dropUnsupportedNodes(self, maxSupportFraction: float = 0.5,
+                             supportDomains=None) -> "DagGatedLDAModel":
         """A NEW model without the nodes whose block is flat (``nodeStatistics(
-        flatThreshold=maxSupportFraction)``'s ``flat``); this model is unchanged.
+        flatThreshold=maxSupportFraction, supportDomains=supportDomains)``'s ``flat``); this
+        model is unchanged.
 
         The node set loses them as pruning would have removed them
         (``spark_vi.dag.nodeset.drop_nodes``): their labels land on their nearest kept
@@ -1484,7 +1503,7 @@ class DagGatedLDAModel(_DagGatedLDAParams, _ResultStagePersistence, Model):
         node gets no topic block and no gate (and a readout built on this model's
         node set gives it no head). With nothing flat, an
         equivalent copy."""
-        flat = [r[0] for r in self._node_stat_rows(maxSupportFraction) if r[-1]]
+        flat = [r[0] for r in self._node_stat_rows(maxSupportFraction, supportDomains) if r[-1]]
         return self._without_nodes(flat)
 
     def _without_nodes(self, nodes) -> "DagGatedLDAModel":
