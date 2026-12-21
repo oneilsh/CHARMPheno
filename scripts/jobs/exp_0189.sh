@@ -16,7 +16,7 @@ READOUT_ARGS="--readout-l2 100 --readout-stacked --readout-hierarchy mondo --rea
 mkdir -p "$run"
 
 echo "### Fit 0189"
-if ! make -C analysis/cloud exp ID=0189 "$SPARK" > "$run/fit_job_log.md" 2>&1; then
+if ! make -C analysis/cloud exp ID=189 "$SPARK" > "$run/fit_job_log.md" 2>&1; then
   echo "FAILED: fit 0189. See $run/fit_job_log.md" >&2
   exit 1
 fi
@@ -32,14 +32,14 @@ for dir in "$base" "$run"; do
     sort -u | cut -c1-260 || echo "No driver peak-memory hint found in fit logs"
 done
 echo "### Paired-run document set vs 0181"
-# The check 0189 lacked: its ledger comparison passed while the fit had 12% more
+# The check 0188 lacked: its ledger comparison passed while the fit had 12% more
 # documents (the ledger counts before the length floor). Read the counts the fit
 # and the readout actually used.
 python3 scripts/jobs/paired_doc_set.py "$base" 0181 "$run" 0189 report ||
   echo "WARN: document-set comparison failed to run"
 echo "### Criterion 2. Flat blocks before the drop, 0181 then 0189"
 for dir in "$base" "$run"; do
-  python3 - "$dir/node_statistics.tsv" <<'PY'
+  python3 - "$dir/node_statistics.tsv" <<'PY' || echo "WARN: flat-block count failed for $dir"
 import csv
 import sys
 from pathlib import Path
@@ -57,7 +57,7 @@ grep -h '^\[trace\]' "$run/fit_job_log.md" "$run/driver_log.md" "$run/summary.md
   sort -u | sort -t' ' -k3,3n | awk 'NR%4==1' | cut -c1-120 || true
 
 echo "### Census 0189, summary counts for 0181 then 0189"
-make -s -C analysis/cloud inspect-topics ID=0189 RESOLVE_NAMES=1 \
+make -s -C analysis/cloud inspect-topics ID=189 RESOLVE_NAMES=1 \
   INSPECT_ARGS="--profile-census --own-codes --own-top 10 --out $run/census_own10.md" \
   > "$run/census_job_log.md" 2>&1 || echo "WARN: census failed. See $run/census_job_log.md"
 for dir in "$base" "$run"; do
@@ -70,7 +70,7 @@ for dir in "$base" "$run"; do
 done
 
 echo "### Criterion 3. NPMI 0189 on the same domains as 0181 (--npmi-domains 0,2), then 0181 (A) vs 0189 (B)"
-if make -C analysis/cloud dag-gated-readout ID=0189 DGR_RUN_DIR="$run" "$SPARK" \
+if make -C analysis/cloud dag-gated-readout ID=189 DGR_RUN_DIR="$run" "$SPARK" \
     DGR_ARGS="--npmi --npmi-top 10 --npmi-domains 0,2 --npmi-min-pair-count 20 --acq-tag top10" \
     > "$run/npmi_job_log.md" 2>&1; then
   if [ -f "$base/npmi_top10.json" ]; then
@@ -80,13 +80,13 @@ if make -C analysis/cloud dag-gated-readout ID=0189 DGR_RUN_DIR="$run" "$SPARK" 
     echo "WARN: 0181 has no npmi_top10.json to compare with"
   fi
 else
-  echo "WARN: NPMI 188 failed. See $run/npmi_job_log.md"
+  echo "WARN: NPMI 189 failed. See $run/npmi_job_log.md"
 fi
 echo "### Conversion sidecar"
-make -C analysis/cloud build-conversion-sidecar ID=0189 > "$run/sidecar_job_log.md" 2>&1 ||
+make -C analysis/cloud build-conversion-sidecar ID=189 > "$run/sidecar_job_log.md" 2>&1 ||
   { echo "FAILED: conversion sidecar. See $run/sidecar_job_log.md" >&2; exit 1; }
 echo "### Ribbon readout 0189 (stacked, top-m 100)"
-make -C analysis/cloud dag-gated-readout ID=0189 DGR_RUN_DIR="$run" "$SPARK" \
+make -C analysis/cloud dag-gated-readout ID=189 DGR_RUN_DIR="$run" "$SPARK" \
   DGR_ARGS="$READOUT_ARGS" > "$run/ribbon_job_log.md" 2>&1 ||
   { echo "FAILED: ribbon readout. See $run/ribbon_job_log.md" >&2; exit 1; }
 

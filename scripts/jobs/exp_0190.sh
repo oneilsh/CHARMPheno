@@ -90,14 +90,14 @@ PY
 then :; else echo "WARN: gene receipt summary failed (the fit itself finished)"; fi
 
 echo "### Paired-run document set vs 0189"
-# The check 0190 lacked: its ledger comparison passed while the fit had 12% more
+# The check 0188 lacked: its ledger comparison passed while the fit had 12% more
 # documents (the ledger counts before the length floor). Read the counts the fit
 # and the readout actually used.
 python3 scripts/jobs/paired_doc_set.py "$base" 0189 "$run" 0190 match ||
   echo "WARN: document-set comparison failed to run"
 echo "### Criterion 2. Flat blocks before the drop, 0189 then 0190"
 for dir in "$base" "$run"; do
-  python3 - "$dir/node_statistics.tsv" <<'PY'
+  python3 - "$dir/node_statistics.tsv" <<'PY' || echo "WARN: flat-block count failed for $dir"
 import csv
 import sys
 from pathlib import Path
@@ -139,7 +139,7 @@ if make -C analysis/cloud dag-gated-readout ID=190 DGR_RUN_DIR="$run" "$SPARK" \
     echo "WARN: 0189 has no npmi_top10.json to compare with"
   fi
 else
-  echo "WARN: NPMI 188 failed. See $run/npmi_job_log.md"
+  echo "WARN: NPMI 190 failed. See $run/npmi_job_log.md"
 fi
 echo "### Conversion sidecar"
 make -C analysis/cloud build-conversion-sidecar ID=190 > "$run/sidecar_job_log.md" 2>&1 ||
