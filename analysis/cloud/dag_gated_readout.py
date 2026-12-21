@@ -755,6 +755,12 @@ def corpus_spec_from_manifest(manifest: dict, *, doc_min_length=None, billing=No
         # ladder, presence tokens kept), so an old run recomputes its own key.
         "mondo_ladder": str(_pick("mondo_ladder", "native") or "native"),
         "measurement_presence": bool(_pick("measurement_presence", True)),
+        "gene_domain": str(_pick("gene_domain", "") or ""),
+        "gene_carriers_uri": _pick("gene_carriers_uri", ""),
+        "gene_carriers_identity": _pick("gene_carriers_identity", None),
+        "gene_min_gq": int(_pick("gene_min_gq", 20)),
+        "gene_max_per_person": int(_pick("gene_max_per_person", 20)),
+        "gene_flagged_samples_uri": _pick("gene_flagged_samples_uri", ""),
     }
     if spec["mondo_ladder"] == "aou":
         spec["hpo_version"] = str(_pick("hpo_version", "2026-06-23"))

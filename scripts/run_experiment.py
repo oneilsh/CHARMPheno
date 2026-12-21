@@ -761,6 +761,15 @@ def build_dag_gated_args(
     ]
     if effective.get("fresh_fit"):
         args.append("--fresh-fit")
+    if effective.get("gene_domain"):
+        args.extend(["--gene-domain", str(effective["gene_domain"]),
+                     "--gene-carriers-uri", str(effective["gene_carriers_uri"]),
+                     "--gene-min-gq", str(effective.get("gene_min_gq", 20)),
+                     "--gene-max-per-person",
+                     str(effective.get("gene_max_per_person", 20))])
+        if effective.get("gene_flagged_samples_uri"):
+            args.extend(["--gene-flagged-samples-uri",
+                         str(effective["gene_flagged_samples_uri"])])
     if effective.get("seed") is not None:
         args.extend(["--seed", str(effective["seed"])])
     if effective.get("cache_uri"):

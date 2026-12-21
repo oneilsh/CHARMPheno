@@ -25,6 +25,22 @@ def test_gate_warm_front_matter_is_emitted_only_when_set(monkeypatch):
     assert on[on.index("--gate-warm") + 1] == "5" and "--gate-no-open-seed" not in on
 
 
+def test_gene_front_matter_reaches_fit_argv(monkeypatch):
+    monkeypatch.setenv("WORKSPACE_CDR", "cdr")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "proj")
+    plain = rex.build_dag_gated_args(dict(BASE), "/tmp/out")
+    assert "--gene-domain" not in plain
+    args = rex.build_dag_gated_args(dict(
+        BASE, gene_domain="merged_con", gene_carriers_uri="gs://bucket/carriers",
+        gene_min_gq=25, gene_max_per_person=18,
+        gene_flagged_samples_uri="gs://bucket/flagged.tsv"), "/tmp/out")
+    assert args[args.index("--gene-domain") + 1] == "merged_con"
+    assert args[args.index("--gene-carriers-uri") + 1] == "gs://bucket/carriers"
+    assert args[args.index("--gene-min-gq") + 1] == "25"
+    assert args[args.index("--gene-max-per-person") + 1] == "18"
+    assert args[args.index("--gene-flagged-samples-uri") + 1] == "gs://bucket/flagged.tsv"
+
+
 def test_driver_flags_reach_the_estimator():
     """The driver's flags override the recommended preset; the corpus-derived inputs
     (DAG, labels column, feature columns, vocabularies, node -> terms) reach the

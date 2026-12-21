@@ -640,6 +640,8 @@ def write_bundle_meta(run_dir, bundle, model, name="bundle_meta.json"):
     for k in ("vocab_maps", "vocab_map"):
         if k in meta:
             out[k] = meta[k]
+    if "gene_receipt" in meta:
+        out["gene_receipt"] = meta["gene_receipt"]
     p = Path(run_dir) / name
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(out))
@@ -1238,6 +1240,11 @@ def multidomain_corpus_spec(args, extra_domains) -> dict:
         "mondo_cache_dir": args.mondo_cache_dir,
         "mondo_ladder": getattr(args, "mondo_ladder", "native"),
         "measurement_presence": bool(getattr(args, "measurement_presence", True)),
+        "gene_domain": getattr(args, "gene_domain", ""),
+        "gene_carriers_uri": getattr(args, "gene_carriers_uri", ""),
+        "gene_min_gq": getattr(args, "gene_min_gq", 20),
+        "gene_max_per_person": getattr(args, "gene_max_per_person", 20),
+        "gene_flagged_samples_uri": getattr(args, "gene_flagged_samples_uri", ""),
         **({"hpo_version": args.hpo_version}
            if getattr(args, "mondo_ladder", "native") == "aou" else {}),
         "label_set": "", "label_set_path": "",
@@ -1287,6 +1294,17 @@ def _multidomain_params(spec):
     key_extra = {"multidomain": True,
                  "doc_spec": str(spec.get("doc_spec") or doc_spec_identity()),
                  "measurement_presence": mp}
+    if spec.get("gene_domain"):
+        if not spec.get("gene_carriers_uri") or not spec.get("gene_carriers_identity"):
+            raise ValueError("gene domain requires carriers URI and carrier identity")
+        key_extra["gene_domain"] = dict(
+            arm=spec["gene_domain"], carriers_uri=spec["gene_carriers_uri"],
+            carriers_identity=spec["gene_carriers_identity"],
+            min_gq=int(spec.get("gene_min_gq", 20)),
+            max_genes_per_person=int(spec.get("gene_max_per_person", 20)),
+            flagged_samples_uri=spec.get("gene_flagged_samples_uri") or None,
+            vocab_spec=dict(vocab_size=None, min_df=20, min_patient_count=20,
+                            binary=True, min_doc_length=0))
     if spec.get("gate_attestation") and str(spec["gate_attestation"]) != "label":
         key_extra["gate_attestation"] = str(spec["gate_attestation"])
     from charmpheno.mondo.native_dag import MONDO_NATIVE_VERSION
@@ -1374,9 +1392,22 @@ def mondo_assemble_fn(spec, *, on_inputs=None, _build_inputs=None, _assemble=Non
                 print(format_native_build_report(inputs.stats), flush=True)
             if on_inputs is not None:
                 on_inputs(stats=inputs.stats)
+        if spec.get("gene_domain"):
+            from charmpheno.omop.gene_tokens import load_gene_tokens
+            from charmpheno.omop.multi_domain import DomainVocabSpec
+            gene_frame, gene_receipt = load_gene_tokens(
+                spark, carriers_uri=spec["gene_carriers_uri"],
+                arm=spec["gene_domain"], min_gq=spec.get("gene_min_gq", 20),
+                max_genes_per_person=spec.get("gene_max_per_person", 20),
+                flagged_samples_uri=spec.get("gene_flagged_samples_uri") or None)
+            gene_spec = DomainVocabSpec(
+                vocab_size=None, min_df=20, min_patient_count=20,
+                binary=True, min_doc_length=0)
         bundle = assemble(spark, label_dag=inputs.dag, names=inputs.names,
                           attested_provider=provider, index_df=None,
-                          doc_spec=None, **label_kw, **assembly_params)
+                          doc_spec=None, **label_kw,
+                          **(dict(static_domains=[("gene", gene_frame, gene_spec)])
+                             if spec.get("gene_domain") else {}), **assembly_params)
         from charmpheno.mondo.bundle_assembly import (attach_gate_ever,
                                                       native_code_map_of)
         if spec.get("gate_attestation") == "ever":
@@ -1392,6 +1423,8 @@ def mondo_assemble_fn(spec, *, on_inputs=None, _build_inputs=None, _assemble=Non
         code_map = native_code_map_of(inputs.code_map_sdf)    # None for a stub
         if code_map is not None:
             bundle.native_code_map = code_map
+        if spec.get("gene_domain"):
+            bundle.gene_receipt = gene_receipt
         return bundle
 
     return _assemble_mondo_native
@@ -1428,6 +1461,11 @@ def parse_args(argv=None):
     p.add_argument("--cdr", required=True)
     p.add_argument("--billing", required=True)
     p.add_argument("--source-table", default="condition_era")
+    p.add_argument("--gene-domain", choices=("", "merged_all", "merged_con"), default="")
+    p.add_argument("--gene-carriers-uri", default="")
+    p.add_argument("--gene-min-gq", type=int, default=20)
+    p.add_argument("--gene-max-per-person", type=int, default=20)
+    p.add_argument("--gene-flagged-samples-uri", default="")
     p.add_argument("--person-mod", type=int, default=10)
     p.add_argument("--vocab-size", type=int, default=5000)
     p.add_argument("--min-df", type=int, default=20)
@@ -1636,6 +1674,13 @@ def main() -> int:
                 f"--dag-source {args.dag_source} / --extra-domains requires "
                 f"--window-mode lookback (got {args.window_mode})")
         corpus_spec = multidomain_corpus_spec(args, extra_domains)
+        if args.gene_domain:
+            if not args.gene_carriers_uri:
+                raise ValueError("--gene-carriers-uri is required with --gene-domain")
+            from charmpheno.omop.gene_tokens import carriers_identity
+            corpus_spec["gene_carriers_identity"] = carriers_identity(
+                spark, carriers_uri=args.gene_carriers_uri,
+                flagged_samples_uri=args.gene_flagged_samples_uri or None)
 
         with _phase(f"assemble MONDO_NATIVE corpus (cached, cond + "
                     f"{list(extra_domains)})"):
@@ -1643,7 +1688,8 @@ def main() -> int:
                                                cache_uri=args.cache_uri)
             vocab_maps = bundle.vocab_maps
             args._domain_cols = [f"features_{i}" for i in range(len(vocab_maps))]
-            args._domain_names = ["condition", *extra_domains]
+            args._domain_names = ["condition", *extra_domains,
+                                  *(["gene"] if args.gene_domain else [])]
         _cprint(f"[driver]   ledger: {json.dumps(bundle.ledger)}", flush=True)
         # The estimator's inputs, all from the bundle, in user ids (spec 2026-10-30):
         # the label subgraph, the labels column (the gate's: label year, or all-ever
