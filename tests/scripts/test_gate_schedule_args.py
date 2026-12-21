@@ -41,6 +41,24 @@ def test_gene_front_matter_reaches_fit_argv(monkeypatch):
     assert args[args.index("--gene-flagged-samples-uri") + 1] == "gs://bucket/flagged.tsv"
 
 
+def test_doc_floor_mode_front_matter_reaches_fit_argv(monkeypatch):
+    monkeypatch.setenv("WORKSPACE_CDR", "cdr")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "proj")
+    plain = rex.build_dag_gated_args(dict(BASE), "/tmp/out")
+    assert "--doc-floor-mode" not in plain
+    args = rex.build_dag_gated_args(dict(BASE, doc_floor_mode="total"), "/tmp/out")
+    assert args[args.index("--doc-floor-mode") + 1] == "total"
+
+
+def test_doc_floor_mode_cli_default_is_per_domain():
+    import dag_gated_fit as gpc
+    ns = gpc.parse_args(["--cdr", "c", "--billing", "b", "--out-dir", "o"])
+    assert ns.doc_floor_mode == "per_domain"
+    ns = gpc.parse_args(
+        ["--cdr", "c", "--billing", "b", "--out-dir", "o", "--doc-floor-mode", "total"])
+    assert ns.doc_floor_mode == "total"
+
+
 def test_driver_flags_reach_the_estimator():
     """The driver's flags override the recommended preset; the corpus-derived inputs
     (DAG, labels column, feature columns, vocabularies, node -> terms) reach the

@@ -761,6 +761,8 @@ def build_dag_gated_args(
     ]
     if effective.get("fresh_fit"):
         args.append("--fresh-fit")
+    if effective.get("doc_floor_mode"):
+        args.extend(["--doc-floor-mode", str(effective["doc_floor_mode"])])
     if effective.get("gene_domain"):
         args.extend(["--gene-domain", str(effective["gene_domain"]),
                      "--gene-carriers-uri", str(effective["gene_carriers_uri"]),

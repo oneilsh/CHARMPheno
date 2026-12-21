@@ -1240,6 +1240,7 @@ def multidomain_corpus_spec(args, extra_domains) -> dict:
         "mondo_cache_dir": args.mondo_cache_dir,
         "mondo_ladder": getattr(args, "mondo_ladder", "native"),
         "measurement_presence": bool(getattr(args, "measurement_presence", True)),
+        "doc_floor_mode": getattr(args, "doc_floor_mode", "per_domain"),
         "gene_domain": getattr(args, "gene_domain", ""),
         "gene_carriers_uri": getattr(args, "gene_carriers_uri", ""),
         "gene_min_gq": getattr(args, "gene_min_gq", 20),
@@ -1291,9 +1292,15 @@ def _multidomain_params(spec):
     # a manifest without the field (0175 and before) kept the presence tokens
     mp = bool(spec.get("measurement_presence", True))
     assembly["measurement_presence"] = mp
+    # a manifest without the field means the per-domain floor every earlier run used;
+    # the key folds it ONLY when it is not that default (byte-identical old keys)
+    dfm = str(spec.get("doc_floor_mode") or "per_domain")
+    assembly["doc_floor_mode"] = dfm
     key_extra = {"multidomain": True,
                  "doc_spec": str(spec.get("doc_spec") or doc_spec_identity()),
                  "measurement_presence": mp}
+    if dfm != "per_domain":
+        key_extra["doc_floor_mode"] = dfm
     if spec.get("gene_domain"):
         if not spec.get("gene_carriers_uri") or not spec.get("gene_carriers_identity"):
             raise ValueError("gene domain requires carriers URI and carrier identity")
@@ -1316,6 +1323,15 @@ def _multidomain_params(spec):
         key_extra.update(mondo_ladder="aou", aou_mondo=aou_key_identity(
             hpo_version=spec.get("hpo_version") or "2026-06-23"))
     return assembly, key_extra
+
+
+def support_domains_for(domain_names):
+    """Domain indices whose tokens count as a node's support in the drop rule: every
+    domain but genes (attach-only). None when there is no gene domain, so a no-gene
+    run is byte-for-byte the all-domain rule."""
+    if "gene" not in domain_names:
+        return None
+    return [i for i, n in enumerate(domain_names) if n != "gene"]
 
 
 def multidomain_cache_key(spec) -> str:
@@ -1402,7 +1418,8 @@ def mondo_assemble_fn(spec, *, on_inputs=None, _build_inputs=None, _assemble=Non
                 flagged_samples_uri=spec.get("gene_flagged_samples_uri") or None)
             gene_spec = DomainVocabSpec(
                 vocab_size=None, min_df=20, min_patient_count=20,
-                binary=True, min_doc_length=0)
+                binary=True, min_doc_length=0,
+                counts_for_eligibility=False)     # genes attach; they never admit a doc
         bundle = assemble(spark, label_dag=inputs.dag, names=inputs.names,
                           attested_provider=provider, index_df=None,
                           doc_spec=None, **label_kw,
@@ -1462,6 +1479,10 @@ def parse_args(argv=None):
     p.add_argument("--billing", required=True)
     p.add_argument("--source-table", default="condition_era")
     p.add_argument("--gene-domain", choices=("", "merged_all", "merged_con"), default="")
+    p.add_argument("--doc-floor-mode", choices=("per_domain", "total"),
+                   default="per_domain",
+                   help="document eligibility: per_domain (any domain's own floor) or "
+                        "total (summed clinical tokens; genes never count)")
     p.add_argument("--gene-carriers-uri", default="")
     p.add_argument("--gene-min-gq", type=int, default=20)
     p.add_argument("--gene-max-per-person", type=int, default=20)
@@ -1802,7 +1823,9 @@ def main() -> int:
             # Spec R14: how well the data sustains each node's block, of the model AS
             # FITTED (per node: workspace-internal TSV; pooled counts in the log).
             _thr = float(args.drop_max_support_fraction)
-            _stats = pc_model.nodeStatistics(flatThreshold=_thr).collect()
+            _support = support_domains_for(args._domain_names)
+            _stats = pc_model.nodeStatistics(
+                flatThreshold=_thr, supportDomains=_support).collect()
             _sp = write_node_statistics(out, _stats)
             _cprint(f"[driver]   {node_statistics_line(_stats, _thr)} -> {_sp.name} "
                     "(per node, workspace-internal)", flush=True)
@@ -1810,7 +1833,8 @@ def main() -> int:
                 # Before every save below: the run's node set of record is the cleaned
                 # one (the parked checkpoint keeps the model as fitted; a "done"
                 # re-run drops again, deterministically).
-                pc_model = pc_model.dropUnsupportedNodes(maxSupportFraction=_thr)
+                pc_model = pc_model.dropUnsupportedNodes(
+                    maxSupportFraction=_thr, supportDomains=_support)
                 _cprint(f"[driver]   dropped {len(pc_model.unsupportedNodes())} "
                         f"unsupported node(s) (supportFraction > {_thr:g}); "
                         f"{len(pc_model._ns().nodes)} kept. {_sp.name} describes the "

@@ -212,6 +212,52 @@ def test_gene_manifest_key_round_trip_and_off_default():
     assert gpc.multidomain_cache_key(gene) != base
 
 
+def test_doc_floor_mode_round_trips_manifest_to_readout_key():
+    spec = dict(_MONDO_SPEC, dag_source="mondo_native", doc_floor_mode="total")
+    base = gpc.multidomain_cache_key(dict(_MONDO_SPEC, dag_source="mondo_native"))
+    restored = gpr.corpus_spec_from_manifest({"corpus_manifest": spec})
+    assert restored["doc_floor_mode"] == "total"
+    assert gpc.multidomain_cache_key(restored) == gpc.multidomain_cache_key(spec)
+    assert gpc.multidomain_cache_key(spec) != base
+    assert gpc._multidomain_params(spec)[0]["doc_floor_mode"] == "total"
+
+
+def test_doc_floor_mode_absent_is_per_domain_and_key_unchanged():
+    spec = dict(_MONDO_SPEC, dag_source="mondo_native")
+    base = gpc.multidomain_cache_key(spec)
+    assert gpc.multidomain_cache_key(dict(spec, doc_floor_mode="per_domain")) == base
+    restored = gpr.corpus_spec_from_manifest({"corpus_manifest": spec})
+    assert restored["doc_floor_mode"] == "per_domain"
+    assert gpc.multidomain_cache_key(restored) == base
+    assert gpc._multidomain_params(spec)[0]["doc_floor_mode"] == "per_domain"
+    assert "doc_floor_mode" not in gpc._multidomain_params(spec)[1]
+
+
+def test_gene_spec_is_attach_only(monkeypatch):
+    from charmpheno.mondo import native_dag as mnd
+    from charmpheno.omop import gene_tokens
+    monkeypatch.setattr(mnd, "format_native_build_report", lambda s: "build")
+    monkeypatch.setattr(mnd, "format_native_mapping_report", lambda s: "mapping")
+    monkeypatch.setattr(gene_tokens, "load_gene_tokens",
+                        lambda *a, **k: (object(), {"genes": 20}))
+    spec = dict(_MONDO_SPEC, gene_domain="merged_con",
+                gene_carriers_uri="gs://bucket/carriers",
+                gene_carriers_identity={"variants.tsv.gz": 1})
+    seen = {}
+    def assemble(_spark, **kw):
+        seen["spec"] = kw["static_domains"][0][2]
+        return types.SimpleNamespace()
+    fn = gpc.mondo_assemble_fn(spec, _build_inputs=_fake_build_inputs,
+                              _assemble=assemble)
+    fn(object(), **gpc._multidomain_params(spec)[0])
+    assert seen["spec"].counts_for_eligibility is False
+
+
+def test_drop_support_domains_are_the_counting_domains():
+    assert gpc.support_domains_for(["condition", "drug", "gene"]) == [0, 1]
+    assert gpc.support_domains_for(["condition", "drug"]) is None
+
+
 def test_gene_receipt_survives_cache_meta_round_trip():
     bundle = types.SimpleNamespace(
         dag={"MONDO:1": []}, name_by_id={"MONDO:1": "label"},
