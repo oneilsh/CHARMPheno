@@ -100,9 +100,8 @@ vocabulary has no size cap and requires at least 20 carriers per gene.
   and AP may each fall by at most 0.005, and the median paired per-node
   new-diagnosis AUC delta must be ≥ −0.001. For conditions, measurements and
   drugs, the difference in paired median gated NPMI must be ≥ −0.01 in each
-  domain, with top 10 features and a pair minimum of 20. The published 0181
-  NPMI covers conditions and measurements. Obtain the matching drug baseline
-  using the verified 0187 rebuild and its copy of the 0181 fit.
+  domain 0181 scored (`--npmi-domains 0,2`), with top 10 features and a pair
+  minimum of 20, against 0181's own `npmi_top10.json`.
 - Follow-up. WP8 evaluates positive-control gene ranks and Monarch recall,
   linkage disequilibrium, ancestry and candidate gene–disease links. Keep
   per-node and per-gene tables in the workspace and report only pooled
@@ -110,7 +109,9 @@ vocabulary has no size cap and requires at least 20 carriers per gene.
 
 ## Run
 
-Launch only after 0187 prints `PASS`. Use an n2-standard-8 master and at least
+0187 (the separate no-gene rebuild) is skipped: the job compares 0188's
+non-gene bundle (domains 0–2, label DAG, ledger) with 0181's right after the
+fit and prints `NON-GENE BUNDLE: MATCHES 0181` or `DIFFERS FROM 0181`. Use an n2-standard-8 master and at least
 eight n2-standard-4 workers. The job checks access to the staged flagged-sample
 list and the 0186 variant index before fitting. If the flagged-sample check
 fails, the job prints the requester-pays copy command from

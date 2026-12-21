@@ -5,16 +5,11 @@ set -euo pipefail
 export RUNS_DIR
 export PYTHONPATH="$PWD:$PWD/spark-vi:$PWD/charmpheno:$PWD/analysis/cloud"
 base="$RUNS_DIR/0181-aou-mondo-labels-model-of-record"
-control="$RUNS_DIR/0187-no-gene-bundle-rebuild"
 run="$RUNS_DIR/0188-gene-domain-merged-con"
 RIBBON=${RIBBON:-$PWD/analysis/cloud/label_sets/dismech_ribbon.tsv}
 SPARK="DGR_SPARK_CONF=spark.eventLog.enabled=false"
 READOUT_ARGS="--readout-l2 100 --readout-stacked --readout-hierarchy mondo --readout-nodes $RIBBON --prev-history"
 
-if ! [ -f "$control/job_log.md" ] || [ "$(tail -n 1 "$control/job_log.md")" != PASS ]; then
-  echo "FAILED: 0187 must finish with PASS in $control/job_log.md" >&2
-  exit 1
-fi
 [ -d "$base" ] || { echo "FAILED: 0181 run missing: $base" >&2; exit 1; }
 [ -f "$RIBBON" ] || { echo "FAILED: ribbon missing: $RIBBON" >&2; exit 1; }
 mkdir -p "$run"
@@ -91,6 +86,45 @@ print("Gene receipt:", json.dumps(meta["gene_receipt"], sort_keys=True))
 PY
 then :; else echo "WARN: gene receipt summary failed (the fit itself finished)"; fi
 
+echo "### Non-gene bundle vs 0181 (replaces the 0187 rebuild check)"
+# Domains 0-2 (condition, measurement, drug), the label DAG and the ledger should
+# match 0181 exactly: the gene domain is added beside them, at index - 1. A DIFF here
+# means the corpus moved, so read 0188's results against 0181 with that in mind.
+if python3 - "$base/bundle_meta.json" "$run/bundle_meta.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from charmpheno.egress import EGRESS_FLOOR
+
+base, new = (json.loads(Path(p).read_text()) for p in sys.argv[1:])
+ok = []
+
+
+def count(v):
+    return f"<{EGRESS_FLOOR}" if isinstance(v, int) and 0 < v < EGRESS_FLOOR else v
+
+
+def row(field, a, b, equal):
+    ok.append(equal)
+    print(f"{field:<42} {str(a):>12} {str(b):>12}  {'match' if equal else 'DIFF'}")
+
+
+print(f"{'bundle_meta field':<42} {'0181':>12} {'0188':>12}")
+a, b = base.get("ledger", {}), new.get("ledger", {})
+for key in sorted(a.keys() | b.keys()):
+    l, r = a.get(key), b.get(key)
+    row(f"ledger.{key}", count(l) if isinstance(l, int) else ("present" if key in a else "missing"),
+        count(r) if isinstance(r, int) else ("present" if key in b else "missing"), l == r)
+for d, name in enumerate(("condition", "measurement", "drug")):
+    l, r = base["vocab_maps"][d], new["vocab_maps"][d]
+    row(f"vocab_maps.{name}", count(len(l)), count(len(r)), l == r)
+row("label_dag", count(len(base["label_dag"])), count(len(new["label_dag"])),
+    base["label_dag"] == new["label_dag"])
+print("NON-GENE BUNDLE: " + ("MATCHES 0181" if all(ok) else "DIFFERS FROM 0181"))
+PY
+then :; else echo "WARN: non-gene bundle comparison failed to run"; fi
+
 echo "### Criterion 2. Flat blocks before the drop, 0181 then 0188"
 for dir in "$base" "$run"; do
   python3 - "$dir/node_statistics.tsv" <<'PY'
@@ -123,7 +157,7 @@ for dir in "$base" "$run"; do
   fi
 done
 
-echo "### Criterion 3. NPMI 0188 on 0181's domains (0 conditions, 2 drugs), then 0181 (A) vs 0188 (B)"
+echo "### Criterion 3. NPMI 0188 on the same domains as 0181 (--npmi-domains 0,2), then 0181 (A) vs 0188 (B)"
 echo "Gene-domain NPMI skipped (plan O4; WP8 replaces it)."
 if make -C analysis/cloud dag-gated-readout ID=188 DGR_RUN_DIR="$run" "$SPARK" \
     DGR_ARGS="--npmi --npmi-top 10 --npmi-domains 0,2 --npmi-min-pair-count 20 --acq-tag top10" \

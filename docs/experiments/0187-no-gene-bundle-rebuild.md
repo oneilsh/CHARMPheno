@@ -1,7 +1,7 @@
 ---
 id: 187
 slug: no-gene-bundle-rebuild
-status: planned
+status: abandoned
 model_class: dag_gated
 cohort: population_mondo_all
 cohort_def: population_mondo_all
@@ -107,7 +107,11 @@ heads. Check the final line of `job_log.md` for `PASS` or `FAIL`.
 ## Run log
 
 - 2026-12-21. Planned.
+- 2026-12-21: abandoned before running. The no-op is pinned locally (pre/post
+  bundle digests in charmpheno/tests/test_multi_domain.py), and 0188's job compares
+  its non-gene bundle with 0181's instead, which saves a separate rebuild.
 
 ## Results
 
-Pending.
+None (not run).
+
