@@ -29,5 +29,5 @@ Nothing running. 0190 is the newest run (`$RUNS_DIR/0190-gene-domain-total-floor
 
 ## Exact next step
 
-- spark-vi: upstream PR oneilsh/spark-vi#25 (`supportDomains`, the change eae65624 made in place here). After it merges: `python scripts/pull_spark_vi.py --public ../spark-vi --ref main` (also brings 0.2.0 and the STM covariance fix), check the tripwire suite is byte-identical, commit as "Vendor spark-vi main <sha>".
-- Then: gene-descriptor display/egress floor (hide gene rows below ~20 gene evidence and on background topics) when descriptors head to an export; merge planning for `claude/dismech-ribbon`.
+- spark-vi re-vendored at upstream main 0c2aa04 (PR #25 merged; 89153d40); tripwires byte-identical.
+- Open with the maintainer: whether to test `n_bg` 100 against 0190 (small background topics are readout features, insight 0095; K falls only 3%). Then the gene-descriptor display/egress floor when descriptors head to an export, and merge planning for `claude/dismech-ribbon`.
