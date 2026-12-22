@@ -1066,19 +1066,54 @@ DEFAULT_MIN_DOCS_PER_NODE = 100
 
 
 TOPIC_CONCENTRATION_INV_VOCAB = "inv_vocab"
+TOPIC_CONCENTRATION_PER_DOC_MEAN = "per_doc_mean"
 
 
-def topic_concentration_of(spec, domain_sizes):
+def per_doc_mean_k(spec):
+    """The k of a `per_doc_mean[:k]` spec (k defaults to 1), else None."""
+    s = str(spec or "").strip().lower()
+    if s != TOPIC_CONCENTRATION_PER_DOC_MEAN and not s.startswith(
+            TOPIC_CONCENTRATION_PER_DOC_MEAN + ":"):
+        return None
+    k = float(s.split(":", 1)[1]) if ":" in s else 1.0
+    if not k > 0:
+        raise ValueError(f"--topic-concentration {spec!r}: k must be > 0")
+    return k
+
+
+def topic_concentration_of(spec, domain_sizes, mean_tokens=None):
     """`--topic-concentration` -> the estimator's `topicConcentration` list, or None
     (unset: the estimator's 1/K default).
 
-    `spec` is None, a number, a comma list (one value, or one per domain), or
-    `inv_vocab`: eta_m = 1 / V_m, each domain's own vocabulary size. Why 1/V_m: eta
-    is a pseudo-count per (topic, term), so its scale is set by the vocabulary, not
-    by K (which moves with the kept node set), and the domains differ in size."""
+    `spec` is None, a number, a comma list (one value, or one per domain),
+    `inv_vocab`, or `per_doc_mean[:k]`.
+
+    - `inv_vocab`: eta_m = 1 / V_m, each domain's own vocabulary size. Why 1/V_m: eta
+      is a pseudo-count per (topic, term), so its scale is set by the vocabulary, not
+      by K (which moves with the kept node set), and the domains differ in size. A
+      topic row's total prior mass, eta_m * V_m, is then 1 token in every domain.
+    - `per_doc_mean:k`: eta_m = k * n_m / V_m, with n_m the mean tokens per training
+      document in domain m (`mean_tokens`, required). The row's prior mass is then k
+      typical documents' worth of that domain, the same unit in every domain: a row
+      must see about k people's worth of words before its data outweighs the prior.
+      One token means very different things in a gene domain (about 2 per person)
+      and a condition domain (dozens), which is what 1/V_m leaves uneven (exp 0191;
+      insight 0106 left the strength c in c / V_m underived). k is still a
+      hyperparameter; it is in interpretable units."""
     if spec is None or str(spec).strip() == "":
         return None
     sizes = [int(v) for v in domain_sizes]
+    k = per_doc_mean_k(spec)
+    if k is not None:
+        if mean_tokens is None or len(mean_tokens) != len(sizes):
+            raise ValueError(f"--topic-concentration {spec!r} needs the mean tokens "
+                             f"per document of each of the {len(sizes)} domains; got "
+                             f"{mean_tokens}")
+        if any(not float(n) > 0 for n in mean_tokens) or any(v < 1 for v in sizes):
+            raise ValueError(f"--topic-concentration {spec!r}: every domain needs a "
+                             f"vocabulary and tokens; sizes {sizes}, mean tokens "
+                             f"{list(mean_tokens)}")
+        return [k * float(n) / v for n, v in zip(mean_tokens, sizes)]
     if str(spec).strip().lower() == TOPIC_CONCENTRATION_INV_VOCAB:
         if not sizes or any(v < 1 for v in sizes):
             raise ValueError(f"--topic-concentration inv_vocab needs the domain "
@@ -1092,6 +1127,18 @@ def topic_concentration_of(spec, domain_sizes):
                          f"one per domain ({len(sizes)}), or "
                          f"{TOPIC_CONCENTRATION_INV_VOCAB}")
     return vals
+
+
+def mean_tokens_per_doc(df, cols):
+    """Mean token count per document of each vector column (sum of a row's values,
+    averaged over every row, rows without the domain counting 0). One Spark pass."""
+    from pyspark.ml.functions import vector_to_array
+    from pyspark.sql import functions as F
+    aggs = [F.avg(F.aggregate(vector_to_array(F.col(c)), F.lit(0.0),
+                              lambda acc, x: acc + x)).alias(f"m{i}")
+            for i, c in enumerate(cols)]
+    row = df.agg(*aggs).collect()[0]
+    return [float(row[f"m{i}"] or 0.0) for i in range(len(cols))]
 
 
 def _build_estimator(args):
@@ -1629,8 +1676,10 @@ def parse_args(argv=None):
                    help="docConcentration, a scalar Dirichlet alpha (preset 0.5).")
     p.add_argument("--topic-concentration", type=str, default=None,
                    help="topicConcentration, the Dirichlet eta on each topic's terms: "
-                        "a number, a comma list (one per domain), or 'inv_vocab' "
-                        "(eta_m = 1 / V_m per domain). Unset: the estimator's 1/K.")
+                        "a number, a comma list (one per domain), 'inv_vocab' "
+                        "(eta_m = 1 / V_m per domain), or 'per_doc_mean:k' (eta_m = "
+                        "k * mean tokens per document / V_m: k documents' worth of "
+                        "prior per topic row). Unset: the estimator's 1/K.")
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--fit-save-interval", type=int, default=0,
                    help="checkpoint the fit every N SVI iters (0 = off) to "
@@ -1727,8 +1776,16 @@ def main() -> int:
             raise ValueError(f"the bundle's train split has no {args._labels_col!r} "
                              f"column (columns: {bundle.train_df.columns})")
         args._vocabularies = vocabularies_of(vocab_maps)
+        mean_tokens = None
+        if per_doc_mean_k(getattr(args, "topic_concentration", None)) is not None:
+            mean_tokens = mean_tokens_per_doc(bundle.train_df, args._domain_cols)
+            _cprint(f"[driver]   mean tokens per training document by domain: "
+                    + ", ".join(f"{n}={t:.3g}" for n, t in
+                                zip(args._domain_names, mean_tokens)), flush=True)
+        args._mean_tokens = mean_tokens
         args._topic_concentration = topic_concentration_of(
-            getattr(args, "topic_concentration", None), [len(vm) for vm in vocab_maps])
+            getattr(args, "topic_concentration", None), [len(vm) for vm in vocab_maps],
+            mean_tokens=mean_tokens)
         if args._topic_concentration:
             _cprint(f"[driver]   topicConcentration (eta): "
                     f"{args.topic_concentration} -> "
@@ -1890,7 +1947,9 @@ def main() -> int:
                 "topic_concentration": {
                     "spec": getattr(args, "topic_concentration", None),
                     "eta": [float(x) for x in np.atleast_1d(
-                        pc_model.result.global_params["eta"])]},
+                        pc_model.result.global_params["eta"])],
+                    # per_doc_mean: the mean tokens per training document it read
+                    "mean_tokens": getattr(args, "_mean_tokens", None)},
                 "estimator_params": recorded_estimator_params(pc_est, max_iter),
                 "labels_col": args._labels_col,
                 "node_set": counts,

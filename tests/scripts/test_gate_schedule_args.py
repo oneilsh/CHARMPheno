@@ -146,6 +146,32 @@ def test_topic_concentration_resolution():
             gpc.topic_concentration_of(bad, [4, 5])
 
 
+def test_topic_concentration_per_doc_mean():
+    """per_doc_mean:k -> eta_m = k * mean tokens per doc / V_m: a row's prior mass is
+    k documents' worth of its domain (exp 0191)."""
+    import pytest
+    import dag_gated_fit as gpc
+    eta = gpc.topic_concentration_of("per_doc_mean:20", [4, 5], mean_tokens=[2.0, 10.0])
+    assert eta == pytest.approx([20 * 2.0 / 4, 20 * 10.0 / 5])
+    assert [e * v for e, v in zip(eta, [4, 5])] == pytest.approx([40.0, 200.0])
+    assert gpc.topic_concentration_of("per_doc_mean", [4], mean_tokens=[2.0]) == [0.5]
+    assert gpc.per_doc_mean_k("PER_DOC_MEAN:5") == 5.0 and gpc.per_doc_mean_k("inv_vocab") is None
+    for bad, mt in (("per_doc_mean:20", None), ("per_doc_mean:20", [2.0]),
+                    ("per_doc_mean:0", [2.0, 1.0]), ("per_doc_mean:20", [2.0, 0.0])):
+        with pytest.raises(ValueError):
+            gpc.topic_concentration_of(bad, [4, 5], mean_tokens=mt)
+
+
+def test_mean_tokens_per_doc_counts_empty_rows_as_zero(spark):
+    from pyspark.ml.linalg import Vectors
+    import dag_gated_fit as gpc
+    df = spark.createDataFrame(
+        [(Vectors.sparse(3, [0, 2], [2.0, 1.0]), Vectors.sparse(2, [], [])),
+         (Vectors.sparse(3, [1], [3.0]), Vectors.sparse(2, [1], [1.0]))],
+        ["features_0", "features_1"])
+    assert gpc.mean_tokens_per_doc(df, ["features_0", "features_1"]) == [3.0, 0.5]
+
+
 def test_topic_concentration_front_matter_is_emitted_only_when_set(monkeypatch):
     monkeypatch.setenv("WORKSPACE_CDR", "cdr")
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "proj")
