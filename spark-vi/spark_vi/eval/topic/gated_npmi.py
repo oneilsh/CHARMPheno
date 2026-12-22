@@ -62,10 +62,13 @@ def own_code_exclusions(lay, own_idx):
 
 
 def build_index(tops, topics):
-    """{word: [(topic, position), ...]} over the scored topics' top words."""
+    """{word: [(topic, position), ...]} over the scored topics' top words. A negative
+    word id is padding (a row with fewer than N words to show) and is never indexed."""
     idx = {}
     for k in topics:
         for pos, w in enumerate(tops[k]):
+            if int(w) < 0:
+                continue
             idx.setdefault(int(w), []).append((int(k), pos))
     return idx
 
@@ -134,6 +137,25 @@ def npmi_from_counts(n_docs, dfc, pairs, *, min_pair_count=3):
     return (float(np.mean(vals)) if vals else float("nan")), len(vals)
 
 
+def _combine(a, b):
+    """Merge two accumulators (None-sentinel aware: None is the reduction identity)."""
+    if a is None:
+        return b
+    if b is None:
+        return a
+    a["n_all"] += b["n_all"]
+    for k, n in b["n_gated"].items():
+        a["n_gated"][k] = a["n_gated"].get(k, 0) + n
+    for key in ("g", "a"):
+        for k, (d, p) in b[key].items():
+            if k in a[key]:
+                a[key][k][0][:] += d
+                a[key][k][1][:] += p
+            else:
+                a[key][k] = (d, p)
+    return a
+
+
 def gated_npmi_counts(df, lay, tops, *, feat_col, n_bg, frontier_col="frontier"):
     """One pass: per topic (gated reference) and per topic (all-docs reference),
     (n_docs, df counts (N,), pair counts (N, N)). Returns two dicts
@@ -155,26 +177,9 @@ def gated_npmi_counts(df, lay, tops, *, feat_col, n_bg, frontier_col="frontier")
             accumulate(acc, words, r[1], I, L, _nbg, _N)
         yield acc
 
-    def _comb(a, b):
-        if a is None:
-            return b
-        if b is None:
-            return a
-        a["n_all"] += b["n_all"]
-        for k, n in b["n_gated"].items():
-            a["n_gated"][k] = a["n_gated"].get(k, 0) + n
-        for key in ("g", "a"):
-            for k, (d, p) in b[key].items():
-                if k in a[key]:
-                    a[key][k][0][:] += d
-                    a[key][k][1][:] += p
-                else:
-                    a[key][k] = (d, p)
-        return a
-
     try:
         tot = (df.select(feat_col, frontier_col).rdd
-               .mapPartitions(_part).treeReduce(_comb, depth=2))
+               .mapPartitions(_part).treeReduce(_combine, depth=2))
     finally:
         for b in (lay_b, idx_b):
             try:

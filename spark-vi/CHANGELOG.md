@@ -7,6 +7,16 @@ change is listed here.
 ## [Unreleased]
 
 ### Added
+- `spark_vi.eval.topic.cross_npmi`: cross-domain NPMI for a multi-domain model. Each
+  topic's per-domain top words are counted in one pass (`cross_domain_npmi_counts`,
+  Spark; `cross_domain_npmi_local`) and only pairs of words from different domains are
+  scored (`score_cross`): per domain pair, per domain (coupling), and for the whole
+  topic, against the gated and the all-documents reference. `gated_npmi.build_index`
+  now skips negative (padding) word ids.
+- `spark_vi.eval.topic.credible_words(lam, eta, q=0.05, min_data=20)`: which words of a
+  topic-word row the data backs, per vocabulary domain. A word is shown when it has
+  at least `min_data` expected tokens and the lower `q` quantile of its marginal
+  Beta weight in the row exceeds its corpus rate; a row with no word shown is thin.
 - `DagGatedLDAModel.nodeStatistics` and `dropUnsupportedNodes` take
   `supportDomains` (domain indices, default None = all): the domains whose
   support fraction decides whether a node's block is flat. A domain that only

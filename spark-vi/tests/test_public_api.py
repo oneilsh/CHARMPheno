@@ -31,8 +31,8 @@ PUBLIC = {
         "nearest_kept_ancestors", "nearest_kept_parents", "parent_adjacency",
         "parents_over_range", "transitive_reduction_parents"},
     "spark_vi.eval.topic": {
-        "CoherenceReport", "compute_npmi_coherence", "doc_concentration",
-        "heldout_split", "support_fraction", "support_fraction_by_domain",
+        "CoherenceReport", "compute_npmi_coherence", "credible_words",
+        "doc_concentration", "heldout_split", "support_fraction", "support_fraction_by_domain",
         "top_k_used_topics"},
     "spark_vi.io": {"load_result", "save_result"},
     "spark_vi.diagnostics": {"assert_persisted"},
