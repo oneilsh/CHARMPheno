@@ -174,9 +174,28 @@ Gene receipt (pooled): 429,168 participants, 6,654 genes in, gene vocabulary 3,7
   evidence (ev in the hundreds to low thousands) do the same with a gene that has
   no known link to the disease. These look memorized from a handful of
   carriers. They survive the drop because their clinical rows are not flat.
-- **Background carving persists.** Many background topics at about the same low
-  evidence hold two to five genes each, and the root topic ("human disease")
-  collects the common recessive-carrier genes (ABCA4, CFTR, USH2A, PKHD1, PAH, TYR).
+- **Background carving persists, at little measurable cost.** Pooled over the 200
+  background topics (`inspect-topics`, evidence bins; "carved" = top gene weight
+  at least 0.3):
+
+  | run | ev < 5e4 | 5e4–1.5e5 | > 1.5e5 | carved (of them ev < 5e4) |
+  |---|--:|--:|--:|--:|
+  | 0188 (genes, per-domain floor) | 140 | 46 | 14 | 60 (46) |
+  | 0189 (no genes) | 145 | 41 | 14 | 0 |
+  | 0190 (genes, attach-only) | 147 | 41 | 12 | 133 (107) |
+
+  Without genes, 145 of 200 background topics already hold little evidence. With
+  genes the evidence distribution barely moves, so genes mostly fill topics that
+  were nearly unused rather than taking ones doing clinical work. The other 26
+  carved topics carry real evidence with a gene attached. Carving doubles against 0188
+  because gene tokens no longer have documents of their own: each must be explained
+  inside a clinical document, and a sparsely used background topic is the cheapest
+  place for it. The root topic ("human disease") collects the common
+  recessive-carrier genes (ABCA4, CFTR, USH2A, PKHD1, PAH, TYR). Background gene
+  rows are noise for description; hide them in any descriptor view. Zygosity and
+  carrier filtering stay deferred: the readout cost is not in the background.
+  Separately, about three quarters of the 200 background topics are nearly unused
+  even without genes; `n_bg` may be oversized (not tested).
 
 **By DisMech category** (`compare_incident_runs.py --by-category`, new diagnoses,
 paired): only 14 Mendelian or Genetic nodes reach 20 incident positives in both

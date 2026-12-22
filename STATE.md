@@ -29,4 +29,5 @@ Nothing running. 0190 is the newest run (`$RUNS_DIR/0190-gene-domain-total-floor
 
 ## Exact next step
 
-Open with the maintainer: (1) make `total` the default floor mode at the driver/front-matter level (not the hashed module's signature); (2) whether to scrub the per-node gene-weight table from the history of the 0188 doc (removed at HEAD); (3) the egress/evidence floor for gene descriptors before any export. Then merge planning for `claude/dismech-ribbon`.
+- spark-vi: upstream PR oneilsh/spark-vi#25 (`supportDomains`, the change eae65624 made in place here). After it merges: `python scripts/pull_spark_vi.py --public ../spark-vi --ref main` (also brings 0.2.0 and the STM covariance fix), check the tripwire suite is byte-identical, commit as "Vendor spark-vi main <sha>".
+- Then: gene-descriptor display/egress floor (hide gene rows below ~20 gene evidence and on background topics) when descriptors head to an export; merge planning for `claude/dismech-ribbon`.
