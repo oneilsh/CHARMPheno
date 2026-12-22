@@ -239,6 +239,19 @@ class TestSPDInverse:
         H = M @ M.T + np.eye(4)  # SPD
         np.testing.assert_allclose(_spd_inverse(H), np.linalg.inv(H), atol=1e-10)
 
+    def test_pd_inverse_is_exactly_symmetric(self):
+        # inv() goes through LU and is symmetric only to rounding; ν_d enters the
+        # Σ scatter, so any asymmetry reaches Σ (nightly failure 2026-12-04: a
+        # near-singular Σ with smallest eigenvalue -5e-9). Ill-conditioned SPD H so
+        # raw inv() is visibly asymmetric.
+        rng = np.random.default_rng(3)
+        Q, _ = np.linalg.qr(rng.normal(size=(6, 6)))
+        H = (Q * np.logspace(-6, 3, 6)) @ Q.T
+        H = 0.5 * (H + H.T)
+        assert np.abs(np.linalg.inv(H) - np.linalg.inv(H).T).max() > 0
+        nu = _spd_inverse(H)
+        assert np.array_equal(nu, nu.T)
+
     def test_repairs_indefinite_to_spd(self):
         # Symmetric but indefinite (a negative eigenvalue): raw inv would yield a
         # non-SPD "covariance"; the guard must return an SPD inverse.

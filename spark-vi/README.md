@@ -7,9 +7,9 @@
 **Stochastic variational inference on Spark, with an in-memory engine under the same
 model contract.**
 
-> **Under active development.** This is a pre-release (0.2.0.dev1): the API may change
-> before 0.2.0, and some models are still being validated against reference
-> implementations (see the model pages). It is not yet on PyPI; install from this
+> **Version 0.2.0.** While the version is 0.x, a minor release may change the API (each
+> change is listed in the [changelog](CHANGELOG.md)). The model pages say how each model
+> compares with its reference implementation. It is not yet on PyPI; install from this
 > repository.
 
 A model is written once, as a `VIModel` with an E-step (`local_update`) and an M-step

@@ -6,6 +6,18 @@ change is listed here.
 
 ## [Unreleased]
 
+### Added
+- `DagGatedLDAModel.nodeStatistics` and `dropUnsupportedNodes` take
+  `supportDomains` (domain indices, default None = all): the domains whose
+  support fraction decides whether a node's block is flat. A domain that only
+  attaches to nodes can let one memorized token read as sharp; leaving it out stops
+  it keeping a block the other domains show flat. The per-domain columns still
+  report every domain.
+
+## [0.2.0] - 2026-12-14
+
+The first release from this repository (github.com/oneilsh/spark-vi).
+
 ### Breaking
 - No backward compatibility for saved models. `OnlineLDAModel.load` /
   `OnlineHDPModel.load` read only the new layout (`metadata/` + `result/`); a model
@@ -195,6 +207,10 @@ change is listed here.
   (`nodeStatistics` reports `supportFractionByDomain` and `dataMassByDomain`).
 
 ### Fixed
+- STM: Σ was symmetric only to rounding. The per-document Laplace covariance came from
+  `np.linalg.inv` of the Hessian, whose result is not exactly symmetric, and it enters
+  the Σ scatter; with a near-singular fitted correlation that alone could give Σ a
+  smallest eigenvalue of about -5e-9. The inverse is now symmetrized.
 - STM: a gated fit could stop with `LinAlgError: Singular matrix` when a topic pair's
   clipped correlation reached exactly ±1, making the prior over a document's allowed
   topics singular while still passing Cholesky on rounding. The prior inverse now

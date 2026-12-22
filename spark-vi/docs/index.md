@@ -3,10 +3,10 @@
 **Stochastic variational inference on Spark, with an in-memory engine under the same
 model contract.**
 
-!!! warning "Under active development"
-    This is a pre-release (0.2.0.dev1). The API may change before 0.2.0, and some
-    models are still being validated against reference implementations: see the
-    notes on the [HDP](models/hdp.md) and [STM](models/stm.md) pages.
+!!! note "Version 0.2.0"
+    While the version is 0.x, a minor release may change the API; every change is
+    listed in the [changelog](changelog.md). The [HDP](models/hdp.md) and
+    [STM](models/stm.md) pages say how each compares with its reference implementation.
 
 spark-vi fits Bayesian models by stochastic variational inference (SVI; Hoffman, Blei,
 Wang and Paisley, 2013). A model is written once, as a `VIModel` with an E-step

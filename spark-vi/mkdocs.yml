@@ -60,6 +60,7 @@ nav:
       - DAG-gated LDA: design/dag-gated.md
   - Development history: development-history.md
   - Changelog: changelog.md
+  - Review log: review-log.md
 
 markdown_extensions:
   - admonition

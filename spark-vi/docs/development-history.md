@@ -28,6 +28,7 @@ the decision records they were ported from.
 | 2026-11-25 | one MLlib persistence for every model, without private pyspark API; STM as an MLlib stage | [MLlib stages](design/mllib-stages.md), [STM covariates](design/stm-covariates.md) |
 | 2026-11-30 | BLAS thread limit around the E-step; a DAG-gated fit without Spark; crash-safe saves | [BLAS threads](design/blas-threads.md), [persistence](design/persistence.md) |
 | 2026-12-01 | public release 0.2.0.dev0; development continues in this repository | |
+| 2026-12-14 | release 0.2.0 | [changelog](changelog.md) |
 
 ## How the code is written
 

@@ -211,8 +211,13 @@ def _spd_inverse(H: np.ndarray, prior_precision: np.ndarray | None = None) -> np
     residual_outer_stat scatter (which adds the ν_d sub-block) and the Gaussian
     KL (whose slogdet would flip sign).
 
-    Fast path: if H is PD (Cholesky succeeds) return inv(H) unchanged — the
-    overwhelmingly common case.
+    Fast path: if H is PD (Cholesky succeeds) return inv(H), symmetrized — the
+    overwhelmingly common case. ``np.linalg.inv`` goes through an LU factorization,
+    so its result is symmetric only to rounding (entries of a 4x4 inverse differ
+    across the diagonal by ~1e-8 relative); ν_d enters the Σ scatter, and when the
+    fitted correlation is close to singular that asymmetry alone pushed Σ's smallest
+    eigenvalue to -5e-9 (the nightly failure of 2026-12-04). Averaging with the
+    transpose costs nothing and makes every downstream Σ exactly symmetric.
 
     Repair path: floor H's eigenvalues and rebuild the inverse. The floor is the
     smallest eigenvalue of ``prior_precision`` (the prior's Σ⁻¹ over the same
@@ -240,7 +245,8 @@ def _spd_inverse(H: np.ndarray, prior_precision: np.ndarray | None = None) -> np
                 0.5 * (prior_precision + prior_precision.T)).min()))
         w = np.maximum(w, floor)
         return (V * (1.0 / w)) @ V.T
-    return np.linalg.inv(H)
+    inv = np.linalg.inv(H)
+    return 0.5 * (inv + inv.T)
 
 
 def _factored_gated_sigma(S, N, bg_scatter_groups, Sigma, partition, bfree,

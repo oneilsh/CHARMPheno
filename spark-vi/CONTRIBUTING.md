@@ -57,12 +57,22 @@ the formula takes its shape, not just what it computes. Code shown in the docs l
   are allowed but are always listed.
 - A design decision worth recording gets a note in `docs/design/`.
 
-## How pull requests are handled for now
+## How pull requests are handled
 
-spark-vi is currently developed inside a larger research repository and published here
-as release snapshots, so a pull request is not merged directly: the maintainer applies
-the change upstream, with credit, and it appears in the next release. This will change
-to ordinary pull requests once the package moves to this repository for development.
+spark-vi is developed in this repository: changes go through pull requests, and
+issues track what is planned. Until December 2026 it was developed inside a larger
+research repository; that history is summarized in the review log and the changelog.
+
+## Code walkthroughs
+
+Alongside pull-request review, the maintainer periodically does a guided walkthrough
+of a part of the package: reading the code bottom-up, with an agent explaining it and the
+maintainer questioning it. Fixes found during the reading ship as part of the review.
+Each walkthrough is recorded as a dated entry at the top of the
+[review log](docs/review-log.md): what was reviewed, what shipped, which existing bugs
+were caught, and what was parked. An entry is a human sign-off, so it is written only
+for a walkthrough the maintainer led, never for a build, a test run or an automated
+review.
 
 ## Conduct
 
