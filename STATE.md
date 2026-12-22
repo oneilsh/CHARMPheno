@@ -1,34 +1,49 @@
 # STATE
 
-Last update: 2026-12-21. Branch: `claude/dismech-ribbon`.
+Last update: 2026-12-22. Branch: `claude/dismech-ribbon`.
 
 ## Active work
 
-- Spec: [document eligibility and drop rule](docs/superpowers/specs/2026-12-21-document-eligibility-and-drop-rule-design.md); decision [ADR 0061](docs/decisions/0061-document-eligibility-on-total-tokens.md).
-- Built and committed: `doc_floor_mode` (`per_domain` default | `total`) through the assembler, fit driver, readout and `run_experiment.py`; genes attach-only; the drop reads counting domains only.
-- Experiments: [0188](docs/experiments/0188-gene-domain-merged-con.md) done (readouts confounded by a +12% document-set shift); [0189](docs/experiments/0189-total-floor-baseline.md) done: total floor is safe (+3.0% docs; detection, ranking and new diagnoses all up slightly; drug NPMI −0.015 read as a reference-corpus shift). [0190](docs/experiments/0190-gene-domain-total-floor.md) done: matched doc set; genes cost ~−0.002 new diagnoses / −0.007 detection, rescue 27 nodes, controls 12/13. **Decision: genes stay in the reference model** (descriptor + validation value).
+- Row-meaning plan [docs/superpowers/plans/2026-12-22-domain-row-meaning-plan.md](docs/superpowers/plans/2026-12-22-domain-row-meaning-plan.md) (spec [domain row meaning](docs/superpowers/specs/2026-12-22-domain-row-meaning-design.md)): Tasks 1-5 done. spark-vi PR #26 merged and vendored at e59befde; driver commits through 50eb285f (`--npmi-cross`, `row_meaning.py score|compare`, `inspect-topics` hides thin rows and non-credible words, `--show-all-words` for raw).
+- **Next: [exp 0192](docs/experiments/0192-row-meaning-readout.md)**, a readout-only re-read of 0188-0191 ([job](scripts/jobs/exp_0192.sh)). Status `planned`; Results pending.
+- [0191](docs/experiments/0191-per-doc-mean-prior-k20.md) done (results + insight 0110, 8a47b984): prior k = 20 starves half the node topics (2,879 -> 1,564 kept) but improves new-diagnosis AUC on the 650 shared nodes (median +0.0088, B wins 475/650).
+- Earlier: 0188 confounded by a +12% document-set shift; 0189 total floor safe; 0190 genes cost ~0.002 new diagnoses, rescue 27 nodes, controls 12/13.
 
 ## Decisions
 
-- Eligibility on total counting-domain tokens, floor 10; genes never create documents (ADR 0061).
-- Genes in the reference model (2026-12-22), knowingly accepting two narrowly missed criteria; config of record = 0190 (genes attach-only, `doc_floor_mode: total`).
-- Gene descriptors leaving the workspace need an egress floor on gene weights (expected count ≥ 20 in the topic) and an evidence floor for display (0190 doc).
-- Gene token semantics (zygosity, recessive-carrier drop via Monarch) deferred until 0190 shows whether background carving costs anything.
+- Genes stay in the reference model; config of record = 0190 (genes attach-only, `doc_floor_mode: total`).
+- Total floor is the default (ADR 0061); eligibility on total counting-domain tokens, floor 10.
+- `inv_vocab` stays the reference prior pending 0193.
 - Rejected: a frozen or shared gene background (per-disease genotype associations may live there).
+- **OPEN, maintainer's call:** run exp 0193 at k = 1 to separate smoothing from fewer-features. Not approved; 0193 does not exist yet.
 
 ## Traps
 
-- **Cache drop at 004a42d8**: `_MONDO_NATIVE_KEY` `001258319f3fb2d8` → `4bd12ffcace25b34`; every multi-domain bundle rebuilds (expect `case-finding-cache MISS`).
-- 0188's job check "NON-GENE BUNDLE: MATCHES 0181" compared ledger fields that count before the length floor and passed despite +12% documents. The new jobs use [scripts/jobs/paired_doc_set.py](scripts/jobs/paired_doc_set.py) (fit log `node set: N docs`, readout `(N persons)`); it runs at the very end of each job, after the readouts write `readout_log.md`, and prints `INCOMPLETE` (not a verdict) if a count is missing.
-- 0190 refuses to start until 0189's `job_log.md` has `### DONE 0189` (it does).
-- The receipts section of each job repeats the base run's lines under the new run's header (the grep reads the job's own `job_log.md`). Cosmetic.
+- Cache drop at 004a42d8: `_MONDO_NATIVE_KEY` moved; multi-domain bundles rebuild (expect `case-finding-cache MISS`).
+- Use `scripts/jobs/paired_doc_set.py` for document-set matching, not ledger fields (0188 lesson).
+- Makefile `ID=` takes integers without a leading zero (octal).
+- Gene descriptors leaving the workspace need an egress floor (expected count >= 20) and an evidence floor.
+- 0191 has only 1,564 kept nodes: compare row-meaning shares, not counts.
 
 ## Cluster
 
-Nothing running. 0190 is the newest run (`$RUNS_DIR/0190-gene-domain-total-floor`). Run dirs: `$RUNS_DIR/0189-total-floor-baseline`, `$RUNS_DIR/0190-gene-domain-total-floor` (0181 and 0189 are the bases).
+Nothing running. Run dirs under `$RUNS_DIR`: 0188-gene-domain-merged-con, 0189-total-floor-baseline, 0190-gene-domain-total-floor, 0191-per-doc-mean-prior-k20.
 
 ## Exact next step
 
-1. **Exp 0191** (prior k = 20 documents' worth per row, `topic_concentration: per_doc_mean:20`) committed; maintainer launches it with the block in [the 0191 doc](docs/experiments/0191-per-doc-mean-prior-k20.md). When `### DONE 0191`: write results (flat blocks, kept nodes, controls, bg carving, readouts vs 0190).
-2. **Row-meaning plan** [docs/superpowers/plans/2026-12-22-domain-row-meaning-plan.md](docs/superpowers/plans/2026-12-22-domain-row-meaning-plan.md) (spec approved): maintainer chose to compact first; ask subagent-driven vs inline, then execute. Tasks 1-2 in the sibling clone `../spark-vi` on `claude/row-meaning`; Task 3 stops for the maintainer's merge.
-3. Later: n_bg 100 test (not requested; insight 0095 says width feeds the root head); merge planning for `claude/dismech-ribbon`.
+Maintainer launches 0192 on the cluster:
+
+```bash
+cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
+export RUNS_DIR=/home/dataproc/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+mkdir -p "$RUNS_DIR/0192-row-meaning-readout"
+L="$RUNS_DIR/0192-row-meaning-readout/job_log.md"
+nohup bash scripts/jobs/exp_0192.sh > "$L" 2>&1 &
+sleep 5; ls -la "$L"; tail -f "$L"
+```
+
+When `### DONE 0192`: write Results (pooled shares per run, the two compares) against the expectations in the doc.
+
+Last pushed commit: see `git log`.
+
+Good checkpoint to run `/compact` (or `/clear` if moving to a new task).
