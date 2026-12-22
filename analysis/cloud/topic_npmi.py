@@ -19,6 +19,9 @@ from pathlib import Path
 import numpy as np
 
 from charmpheno.egress import EGRESS_FLOOR
+from spark_vi.eval.topic.credible import credible_words
+from spark_vi.eval.topic.cross_npmi import (concat_tops, cross_domain_npmi_counts,
+                                            score_cross)
 from spark_vi.eval.topic.gated_npmi import (accumulate, build_index, finish_counts,
                                             gated_npmi_counts, new_acc,
                                             own_code_exclusions, score,
@@ -67,6 +70,88 @@ def run_npmi(train_df, test_df, run_dir, *, lay, lams, n_bg, int2cid, names,
     (run_dir / f"{stem}.md").write_text("\n".join(md))
     print("\n".join(md), flush=True)
     print(f"[npmi]   wrote {run_dir / (stem + '.md')} (+ .json, workspace-internal)",
+          flush=True)
+    return rows
+
+
+def shown_tops(lams, backings, *, top_n=10, exclude=None):
+    """Per domain a (K, top_n) int array of the row's top words among the words the
+    data backs (`backing.shown`), ranked by λ within the row, -1 padded where a row
+    shows fewer than top_n. `exclude` {topic: word idx} (the own-code map of
+    `own_code_exclusions`) is applied to domain 0 BEFORE ranking, so an excluded
+    code never forms a cross-domain pair."""
+    out = []
+    for m, (lam, b) in enumerate(zip(lams, backings)):
+        lam = np.asarray(lam, dtype=np.float64)
+        score_ = np.where(b.shown, lam, -np.inf)
+        if m == 0 and exclude:
+            for k, ws in exclude.items():
+                ws = [int(w) for w in ws if 0 <= int(w) < lam.shape[1]]
+                if ws:
+                    score_[int(k), ws] = -np.inf
+        order = np.argsort(-score_, axis=1, kind="stable")[:, :top_n]
+        t = np.full((lam.shape[0], top_n), -1, dtype=np.int64)
+        n = order.shape[1]
+        ok = np.take_along_axis(score_, order, axis=1) > -np.inf
+        t[:, :n] = np.where(ok, order, -1)
+        out.append(t)
+    return out
+
+
+def run_npmi_cross(train_df, run_dir, *, lay, lams, eta, n_bg, int2cid, names,
+                   feat_cols, top_n=10, tag=None, exclude=None):
+    """Cross-domain NPMI of every topic (docs: `spark_vi.eval.topic.cross_npmi`) on the
+    training split: each row's shown top-N (credible words, own codes excluded on
+    domain 0), one pass. Writes npmi_cross[_<tag>].json (per topic,
+    workspace-internal) and .md (pooled counts and medians only)."""
+    run_dir = Path(run_dir)
+    lams = [np.asarray(x) for x in lams]
+    backings = credible_words({m: x for m, x in enumerate(lams)}, eta,
+                              min_data=float(EGRESS_FLOOR))
+    tops = shown_tops(lams, backings, top_n=top_n, exclude=exclude)
+    sizes = [x.shape[1] for x in lams]
+    _, pos_domain = concat_tops(tops, sizes)
+    df = train_df.cache()
+    try:
+        gated, every = cross_domain_npmi_counts(df, lay, tops, feat_cols=feat_cols,
+                                                sizes=sizes, n_bg=n_bg)
+    finally:
+        df.unpersist()
+    sc = score_cross(gated, every, pos_domain, min_pair_count=EGRESS_FLOOR,
+                     floor=EGRESS_FLOOR)
+    topic_node = {k: u for u in lay.nodes for k in lay.block[u]}
+    rows = []
+    for k, s in sc.items():
+        u = topic_node.get(k)
+        cid = int2cid.get(u) if u is not None else None
+        rows.append(dict(
+            topic=int(k), kind="bg" if u is None else "node",
+            node=(None if u is None else int(u)), cid=cid,
+            name=(names.get(cid) if cid is not None else None),
+            depth=(lay.depth(u) if u is not None else -1),
+            thin_domains=[m for m, b in enumerate(backings) if bool(b.thin[k])],
+            coupling_all={int(m): v for m, v in s["coupling_all"].items()},
+            coupling_gated={int(m): v for m, v in s["coupling_gated"].items()},
+            whole_all=s["whole_all"], whole_gated=s["whole_gated"],
+            scorable_domains=s["scorable_domains"],
+            uncoupled_rows=[int(m) for m in s["uncoupled_rows"]],
+            topic_uncoupled=bool(s["topic_uncoupled"])))
+    stem = "npmi_cross" + (f"_{tag}" if tag else "")
+    (run_dir / f"{stem}.json").write_text(json.dumps(
+        {"top_n": top_n, "min_pair_count": EGRESS_FLOOR, "rows": rows}, indent=1))
+    md = [f"# {run_dir.name} — cross-domain NPMI (top {top_n} shown words, train split)"]
+    for kind in ("node", "bg"):
+        rs = [r for r in rows if r["kind"] == kind]
+        if not rs:
+            continue
+        w = [r["whole_all"] for r in rs if not math.isnan(r["whole_all"])]
+        md.append(f"- {kind} topics: {len(rs)} · scorable {len(w)} · median whole "
+                  f"(all docs) {np.median(w) if w else float('nan'):+.4f} · "
+                  f"uncoupled topics {sum(r['topic_uncoupled'] for r in rs)} · "
+                  f"topics with an uncoupled row {sum(bool(r['uncoupled_rows']) for r in rs)}")
+    (run_dir / f"{stem}.md").write_text("\n".join(md) + "\n")
+    print("\n".join(md), flush=True)
+    print(f"[npmi-cross]   wrote {run_dir / (stem + '.md')} (+ .json, workspace-internal)",
           flush=True)
     return rows
 

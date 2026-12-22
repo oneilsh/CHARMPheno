@@ -436,6 +436,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "node block scored on the documents its gate admits, and on all "
                         "documents for comparison. No transform, no heads. Writes "
                         "npmi[_<acq-tag>].md (pooled) and .json (workspace-internal).")
+    p.add_argument("--npmi-cross", action="store_true",
+                   help="Row meaning: CROSS-DOMAIN NPMI of every topic's shown top words "
+                        "(credible words, own codes excluded) on the training split; "
+                        "eta from the manifest. Writes npmi_cross[_<acq-tag>].md/.json. "
+                        "Runs alone or with --npmi.")
     p.add_argument("--npmi-top", type=int, default=10, help="(--npmi) top-N words")
     p.add_argument("--npmi-split", choices=("train", "test"), default="train",
                    help="(--npmi) reference documents: the split the fit trained on "
@@ -1198,7 +1203,7 @@ def main(argv=None) -> int:
                 _cprint(f"[readout]   wrote the code map on the fitted node set "
                         f"({len(_lcm)} pairs) -> {_cmp}", flush=True)
 
-        if args.npmi:
+        if args.npmi or args.npmi_cross:
             # Exp 0159: gated NPMI from the saved topics + the bundle's documents;
             # no transform, no heads.
             with _phase("gated NPMI"):
@@ -1215,13 +1220,36 @@ def main(argv=None) -> int:
                             attach_engine_frontier(df, model, LABELS_COL))
                        for sp, df in (("train", bundle.train_df),
                                       ("test", bundle.test_df))}
-                run_npmi(_fr["train"], _fr["test"], run_dir, lay=model._layout(),
-                         lams=_lams, n_bg=int(manifest["n_bg"]),
-                         int2cid=_br["int2cid"], names=_br["name_by_id"],
-                         split=args.npmi_split, top_n=args.npmi_top,
-                         domains=[int(x) for x in str(args.npmi_domains).split(",")],
-                         tag=args.acq_tag,
-                         min_pair_count=int(args.npmi_min_pair_count))
+                if args.npmi:
+                    run_npmi(_fr["train"], _fr["test"], run_dir, lay=model._layout(),
+                             lams=_lams, n_bg=int(manifest["n_bg"]),
+                             int2cid=_br["int2cid"], names=_br["name_by_id"],
+                             split=args.npmi_split, top_n=args.npmi_top,
+                             domains=[int(x) for x in str(args.npmi_domains).split(",")],
+                             tag=args.acq_tag,
+                             min_pair_count=int(args.npmi_min_pair_count))
+                if args.npmi_cross:
+                    from row_meaning import eta_of
+                    from topic_npmi import run_npmi_cross
+                    _lay = model._layout()
+                    _excl = None
+                    _cm = run_dir / "code_map.tsv"
+                    if _cm.exists():
+                        import inspect_topics as _it
+                        from spark_vi.eval.topic.gated_npmi import own_code_exclusions
+                        _vm0 = bundle.vocab_maps[0]
+                        if _vm0 and isinstance(next(iter(_vm0)), str):
+                            _vm0 = {int(k): v for k, v in _vm0.items()}
+                        _excl = own_code_exclusions(_lay, _it.own_code_vocab_idx(
+                            _it.load_code_map(_cm), _br["int2cid"], _vm0)) or None
+                    _fc = [f"features_{m}" for m in range(len(_lams))]
+                    if len(_lams) == 1 and "features_0" not in _fr["train"].columns:
+                        _fc = ["features"]
+                    run_npmi_cross(_fr["train"], run_dir, lay=_lay, lams=_lams,
+                                   eta=eta_of(manifest), n_bg=int(manifest["n_bg"]),
+                                   int2cid=_br["int2cid"], names=_br["name_by_id"],
+                                   feat_cols=_fc, top_n=args.npmi_top, tag=args.acq_tag,
+                                   exclude=_excl)
             return 0
 
         if args.differential:
