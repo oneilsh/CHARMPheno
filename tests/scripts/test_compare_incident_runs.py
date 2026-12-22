@@ -22,3 +22,23 @@ def test_match_by_mondo_id(tmp_path, capsys):
     B = cr.by_cid(tmp_path / "b", "p.json", "history_stacked")
     c = cr.compare(A, B)
     assert c["n"] == 2 and abs(c["B_minus_A_median"] - 0.075) < 1e-9 and c["B_wins"] == 2
+
+
+def test_by_category_splits_genetic_from_other(tmp_path, capsys):
+    _run(tmp_path / "a", {"1": 100, "2": 200, "3": 300}, {1: 0.6, 2: 0.7, 3: 0.5})
+    _run(tmp_path / "b", {"1": 100, "2": 200, "3": 300}, {1: 0.7, 2: 0.6, 3: 0.6})
+    tsv = tmp_path / "ribbon.tsv"
+    tsv.write_text("# dismech_commit: x\nmondo_id\tdisorder_name\tcategory\n"
+                   "MONDO:0000100\ta\tMendelian\nMONDO:0000300\tc\tGenetic\n"
+                   "MONDO:0000200\tb\tComplex\n")
+    cats = cr.load_categories(tsv)
+    assert cats == {100: "Mendelian", 300: "Genetic", 200: "Complex"}
+    groups = cr.category_groups(cats)
+    assert groups["Mendelian or Genetic"] == {100, 300}
+    assert groups["every other category"] == {200}
+    assert cr.main(["x", tmp_path / "a", "p.json", tmp_path / "b", "p.json",
+                    "--by-category", str(tsv)]) == 0
+    out = capsys.readouterr().out
+    assert "history_stacked · Mendelian or Genetic: 2 nodes" in out
+    assert "B wins 2/2" in out
+    assert "history_stacked · every other category: 1 nodes" in out

@@ -1,7 +1,7 @@
 ---
 id: 190
 slug: gene-domain-total-floor
-status: planned
+status: done
 model_class: dag_gated
 cohort: population_mondo_all
 cohort_def: population_mondo_all
@@ -124,7 +124,45 @@ sleep 5; ls -la "$L"; tail -f "$L"
 ## Run log
 
 - 2026-12-21. Planned; waits for 0189.
+- 2026-12-22. Ran `exp_0190.sh` to `### DONE 0190`. `DOCUMENT SET: MATCHES 0189`
+  (284,710 fit documents, 71,013 test persons in both). Fit 6,934 s (0189: 5,482 s).
 
 ## Results
 
-Pending.
+First clean genes-on vs genes-off comparison: same documents, same test persons.
+Genes cost a little on every population-wide readout and miss two of the three
+acceptance criteria, narrowly. They also keep 27 more node topics alive.
+
+| | 0189 (no genes) | 0190 (genes, attach-only) | change | criterion |
+|---|--:|--:|--:|---|
+| fit documents / test persons | 284,710 / 71,013 | 284,710 / 71,013 | 0 / 0 | matched |
+| flat blocks before the drop (> 0.9) | 69 | 42 | −27 | |
+| nodes after the drop | 2,852 | 2,879 | +27 | |
+| census signature / stratum / starved | 2,788 / 64 / 0 | 2,816 / 63 / 0 | | |
+| detection, stacked AUC / AP | 0.8272 / 0.9917 | 0.8206 / 0.9914 | −0.0066 / −0.0003 | within 0.005: **AUC misses** |
+| detection, flat AUC | 0.7012 | 0.7064 | +0.0052 | |
+| ranking within parent, macro AUC / AP | 0.7418 / 0.4788 (955 nodes) | 0.7405 / 0.4775 (962 nodes) | −0.0013 / −0.0013 | |
+| new diagnoses, history_stacked (854 nodes) | 0.6998 | 0.6977 | median −0.0019, B wins 355/854 | ≥ −0.001: **misses** |
+| new diagnoses, history_flat (854 nodes) | 0.6041 | 0.6028 | median −0.0020, B wins 361/854 | |
+| NPMI conditions / drugs, gated, median B−A | | | +0.0000 / +0.0000 | ≥ −0.01: passes |
+
+Gene receipt (pooled): 429,168 participants, 6,654 genes in, gene vocabulary 3,729,
+879,178 person–gene rows, 1,009 flagged participants excluded, 84 over the 20-gene cap.
+
+- **The gene effect on the population is small and negative.** About −0.002 on new
+  diagnoses (genes better on only 42% of nodes, in every size band) and −0.007 on the
+  root head's detection AUC. 0188's −0.01 was therefore mostly its document-set
+  confound, not genes.
+- **Genes rescue flat nodes.** Flat blocks drop 69 → 42 even though the drop rule
+  reads only the clinical domains, so gene tokens help a small node's topic claim
+  its documents and learn clinical words. Most of the rescue is in the
+  [200, 500) support bin (52 → 36).
+- **Genes do not affect the clinical topics' coherence:** NPMI deltas are zero.
+- **The trace starved count** (19 at the end vs 69 in 0189) reads all domains,
+  genes included, so it is not like-for-like; read starvation from
+  `node_statistics.tsv` (42 vs 69).
+- **Positive controls:** pending (an inspect-topics re-read, below).
+
+A gene can only help the few hundred nodes with a monogenic cause, so a population
+median over 854 nodes is not the readout that decides genes. Before deciding, the
+next comparison is the gene-associated nodes pooled against the rest.

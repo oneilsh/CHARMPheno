@@ -3,11 +3,18 @@ matched by MONDO ID — the two fits number their nodes differently, so nodes ar
 joined through each run's `readout_dag.json` int2cid. Pooled numbers only.
 
     python3 analysis/cloud/compare_incident_runs.py \\
-        <runA> <prevalence json A> <runB> <prevalence json B> [<raw json, in runA>]
+        <runA> <prevalence json A> <runB> <prevalence json B> [<raw json, in runA>] \\
+        [--by-category <ribbon tsv>]
 
 Reports, on the nodes present in every arm (>= 20 incident positives each): macro
 incident AUC per arm, the paired median B − A and raw − B, wins, and the same by
-incident-positive band."""
+incident-positive band.
+
+`--by-category` (exp 0190) repeats the paired comparison within groups of nodes
+named by a label-set TSV's `category` column (the DisMech ribbon's: Mendelian,
+Complex, Genetic, ...). Mendelian and Genetic pool into one group, because a gene
+token can only help a disease with a genetic cause; every other category pools into
+the second. Still pooled: counts of nodes and summary AUCs per group."""
 from __future__ import annotations
 
 import json
@@ -57,7 +64,33 @@ def compare(A, B, R=None):
     return out
 
 
+GENETIC_CATEGORIES = ("Mendelian", "Genetic")
+
+
+def load_categories(tsv) -> dict:
+    """{Mondo integer id: category} from a label-set TSV (`mondo_id` as MONDO:%07d,
+    `category`; `#` lines are header comments). Matches `by_cid`'s keys, which are
+    the numeric part of the Mondo id (`charmpheno.mondo.native_dag.mondo_cid`)."""
+    import csv
+    with open(tsv) as fh:
+        rows = csv.DictReader((ln for ln in fh if not ln.startswith("#")), delimiter="\t")
+        return {int(r["mondo_id"].split(":")[1]): (r.get("category") or "").strip()
+                for r in rows if r.get("mondo_id", "").startswith("MONDO:")}
+
+
+def category_groups(cats: dict) -> dict:
+    """{group label: set of Mondo integer ids}: genetic causes vs everything else."""
+    gen = {c for c, cat in cats.items() if cat in GENETIC_CATEGORIES}
+    return {"Mendelian or Genetic": gen, "every other category": set(cats) - gen}
+
+
 def main(argv):
+    argv = list(argv)
+    cats = None
+    if "--by-category" in argv:
+        i = argv.index("--by-category")
+        cats = load_categories(argv[i + 1])
+        del argv[i:i + 2]
     runA, jsA, runB, jsB = argv[1:5]
     raw = argv[5] if len(argv) > 5 else None
     for arm in ("history_stacked", "history_flat"):
@@ -79,6 +112,17 @@ def main(argv):
             print(f"| {band} | {r['n']} | {r['A']:.3f} | {r['B']:.3f} | "
                   f"{r['B_minus_A_median']:+.3f} | {r.get('R', float('nan')):.3f} |")
         print()
+        if cats is not None:
+            for label, ids in category_groups(cats).items():
+                g = compare({k: v for k, v in A.items() if k in ids},
+                            {k: v for k, v in B.items() if k in ids})
+                if not g["n"]:
+                    print(f"### {arm} · {label}: no shared nodes")
+                    continue
+                print(f"### {arm} · {label}: {g['n']} nodes · A {g['A']:.4f} · "
+                      f"B {g['B']:.4f} · median B−A {g['B_minus_A_median']:+.4f} · "
+                      f"B wins {g['B_wins']}/{g['n']}")
+            print()
     return 0
 
 
