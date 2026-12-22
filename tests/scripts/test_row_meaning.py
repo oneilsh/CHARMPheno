@@ -23,7 +23,7 @@ def _run(tmp_path, name, lams, *, eta=True, n_bg=1):
     d = tmp_path / name
     d.mkdir()
     if len(lams) == 1:
-        np.savez(d / "gated_pc_result.npz", lambda_=lams[0], **{"lambda": lams[0]})
+        np.savez(d / "gated_pc_result.npz", **{"lambda": lams[0]})
     else:
         np.savez(d / "gated_pc_result.npz", **{f"lambda_{m}": x for m, x in enumerate(lams)})
     man = {"K": lams[0].shape[0], "n_bg": n_bg,
@@ -55,7 +55,7 @@ def test_score_run_counts_thin_rows_and_hidden_words(tmp_path):
     assert node["condition"]["rows"] == 2 and node["condition"]["rows_thin"] == 1
     assert node["drug"]["rows_thin"] == 2
     # a backed row shows 3 of its top 10; a thin row shows 0
-    assert node["condition"]["words_hidden_share"] == pytest.approx((7 + 10) / 20)
+    assert node["condition"]["words_hidden_share"] == pytest.approx(7 / 10)
     assert out["backing"]["bg"]["condition"]["rows_thin"] == 0
     assert "uncoupled" not in (d / "row_meaning.md").read_text().split("coupling")[0]
     assert (d / "row_meaning.json").exists()
@@ -114,3 +114,34 @@ def test_score_run_reads_the_cross_json(tmp_path):
     md = (d / "row_meaning.md").read_text()
     assert "topic 2" not in md.lower() and "topic 3" not in md.lower()
     assert all(not ln.lstrip("- ").startswith(("topic", "t2", "t3")) for ln in md.splitlines())
+
+
+def test_thin_rows_are_not_cant_tell_and_two_domain_topics_are_not_flagged(tmp_path):
+    nan = float("nan")
+    d = _run(tmp_path, "t", [_lam(set(), K=3), _lam(set(), K=3), _lam(set(), K=3)])
+    a = _xrow(1, "node", 0.2, [0.2, 0.2, nan])
+    a["thin_domains"] = [2]
+    b = _xrow(2, "node", 0.0, [-0.1, -0.1, nan], unc=[])
+    b["scorable_domains"] = 2
+    (d / "npmi_cross.json").write_text(json.dumps({"top_n": 7, "rows": [a, b]}))
+    out = rm.score_run(d)
+    m = out["cross"]["node"]["domains"]["measurement"]
+    assert m["rows_thin_not_scored"] == 1 and m["rows_cant_tell"] == 1
+    c = out["cross"]["node"]["domains"]["condition"]
+    assert c["rows_scorable"] == 2 and c["rows_flaggable"] == 1
+    assert out["top_n"] == 7
+
+
+def test_compare_prints_background_deltas_and_pairing_unavailable(tmp_path, capsys):
+    nan = float("nan")
+    runs = []
+    for n, w in (("a", 0.1), ("b", 0.3)):
+        d = _run(tmp_path, n, [_lam(set(), K=3)] * 3)
+        (d / "npmi_cross.json").write_text(json.dumps({"rows": [
+            _xrow(0, "bg", w, [w, w, w]), _xrow(1, "node", w, [w, w, w]),
+            _xrow(2, "node", w, [w, w, w])]}))
+        runs.append(d)
+    rm.compare(*runs)
+    out = capsys.readouterr().out
+    assert "bg: topics uncoupled" in out and "median whole NPMI all +0.2000" in out
+    assert "node pairing unavailable" in out

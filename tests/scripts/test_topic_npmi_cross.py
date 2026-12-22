@@ -1,10 +1,11 @@
 """run_npmi_cross helpers (analysis/cloud/topic_npmi.py); the counting itself is
 tested in spark-vi/tests/eval/test_cross_npmi.py."""
-import os
+import json
 import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CLOUD = REPO_ROOT / "analysis" / "cloud"
@@ -13,6 +14,7 @@ for _p in (str(CLOUD), str(REPO_ROOT / "spark-vi")):
         sys.path.insert(0, _p)
 
 import topic_npmi as tn  # noqa: E402
+from spark_vi.dag.layout import DagLayout  # noqa: E402
 from spark_vi.eval.topic.credible import credible_words  # noqa: E402
 from spark_vi.eval.topic.cross_npmi import concat_tops  # noqa: E402
 
@@ -45,13 +47,6 @@ def test_shown_tops_pads_unbacked_slots():
     back = credible_words({0: lam}, 0.01, min_data=20.0)
     t = tn.shown_tops([lam], back, top_n=5)[0]
     assert (t[0, :2] >= 0).all() and (t[0, 2:] == -1).all()
-
-
-import json  # noqa: E402
-
-import pytest  # noqa: E402
-
-from spark_vi.dag.layout import DagLayout  # noqa: E402
 
 
 @pytest.mark.slow
@@ -92,3 +87,9 @@ def test_run_npmi_cross_end_to_end(spark, tmp_path):
     assert len(js["rows"]) == 4 and keys <= set(js["rows"][0])
     md = (run / "npmi_cross_t.md").read_text()
     assert "node topics" in md and "node two" not in md
+
+
+def test_single_domain_run_skips_the_pass(tmp_path):
+    out = tn.run_npmi_cross(None, tmp_path, lay=None, lams=[np.full((2, 4), 1.0)],
+                            eta=[0.01], n_bg=1, int2cid={}, names={}, feat_cols=["f"])
+    assert out == [] and not (tmp_path / "npmi_cross.json").exists()

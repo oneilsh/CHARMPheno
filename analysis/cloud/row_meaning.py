@@ -36,7 +36,9 @@ def eta_of(manifest):
     tc = (manifest or {}).get("topic_concentration")
     if not tc or tc.get("eta") is None:
         raise ValueError("manifest has no topic_concentration.eta: this run predates "
-                         "the saved prior; re-fit or pass --eta")
+                         "the saved prior; re-fit, or score it with "
+                         "`row_meaning.py score <run> --eta a,b,...` (the readout "
+                         "has no --eta)")
     return [float(x) for x in np.atleast_1d(tc["eta"])]
 
 
@@ -71,7 +73,10 @@ def score_run(run_dir, *, tag=None, eta=None):
     K = lams[0].shape[0]
     groups = {"node": [k for k in range(K) if k >= n_bg],
               "bg": [k for k in range(K) if k < n_bg]}
-    out = {"run": run_dir.name, "n_bg": n_bg, "K": K, "domains": names[:len(lams)],
+    cj = run_dir / (("npmi_cross_" + tag if tag else "npmi_cross") + ".json")
+    cross_js = json.loads(cj.read_text()) if cj.exists() else None
+    top_n = int((cross_js or {}).get("top_n", TOP_N))
+    out = {"run": run_dir.name, "top_n": top_n, "n_bg": n_bg, "K": K, "domains": names[:len(lams)],
            "tag": tag, "backing": {}, "cross": None}
     for g, ks in groups.items():
         out["backing"][g] = {}
@@ -79,30 +84,37 @@ def score_run(run_dir, *, tag=None, eta=None):
             thin = int(sum(bool(b.thin[k]) for k in ks))
             slots = hidden = 0
             for k in ks:
-                top = np.argsort(-lam[k], kind="stable")[:TOP_N]
+                if b.thin[k]:
+                    continue        # thin rows are reported as thin, not scored here
+                top = np.argsort(-lam[k], kind="stable")[:top_n]
                 slots += len(top)
                 hidden += int((~b.shown[k, top]).sum())
             out["backing"][g][names[m] if m < len(names) else str(m)] = dict(
                 rows=len(ks), rows_thin=thin, rows_thin_share=_share(thin, len(ks)),
                 words_hidden_share=_share(hidden, slots))
-    cj = run_dir / (("npmi_cross_" + tag if tag else "npmi_cross") + ".json")
     if len(lams) == 1:
         out["cross"] = "single domain"
-    elif cj.exists():
-        rows = json.loads(cj.read_text())["rows"]
+    elif cross_js is not None:
+        rows = cross_js["rows"]
         cross = {}
         for g in ("node", "bg"):
             rs = [r for r in rows if r["kind"] == g]
             per = {}
             for m in range(len(lams)):
-                cm = [r["coupling_all"].get(str(m), r["coupling_all"].get(m, float("nan")))
-                      for r in rs]
-                scorable = [x for x in cm if x is not None and not math.isnan(x)]
-                unc = sum(1 for r in rs if m in r["uncoupled_rows"])
+                def cpl(r, m=m):
+                    return r["coupling_all"].get(str(m), r["coupling_all"].get(m, float("nan")))
+                thin = [r for r in rs if m in r.get("thin_domains", [])]
+                live = [r for r in rs if m not in r.get("thin_domains", [])]
+                scorable = [r for r in live if cpl(r) is not None and not math.isnan(cpl(r))]
+                # a row is flagged only in topics with 3+ scorable domains
+                flaggable = [r for r in scorable if r["scorable_domains"] >= 3]
+                unc = sum(1 for r in flaggable if m in r["uncoupled_rows"])
                 per[names[m] if m < len(names) else str(m)] = dict(
-                    rows_scorable=len(scorable), rows_uncoupled=unc,
-                    rows_uncoupled_share=_share(unc, len(scorable)),
-                    rows_cant_tell=len(rs) - len(scorable))
+                    rows_scorable=len(scorable), rows_flaggable=len(flaggable),
+                    rows_uncoupled=unc,
+                    rows_uncoupled_share=_share(unc, len(flaggable)),
+                    rows_cant_tell=len(live) - len(scorable),
+                    rows_thin_not_scored=len(thin))
             cross[g] = dict(
                 domains=per, topics=len(rs),
                 topics_uncoupled=int(sum(bool(r["topic_uncoupled"]) for r in rs)),
@@ -115,7 +127,7 @@ def score_run(run_dir, *, tag=None, eta=None):
     for g in ("node", "bg"):
         for dn, v in out["backing"][g].items():
             L.append(f"- {g} · {dn}: {v['rows_thin']}/{v['rows']} rows thin "
-                     f"({v['rows_thin_share']:.1%}) · hidden top-{TOP_N} words "
+                     f"({v['rows_thin_share']:.1%}) · hidden top-{top_n} words (non-thin rows) "
                      f"{v['words_hidden_share']:.1%}")
     if out["cross"] == "single domain":
         L.append("- cross-domain coupling: single domain")
@@ -128,8 +140,12 @@ def score_run(run_dir, *, tag=None, eta=None):
                      f"median whole NPMI all {c['median_whole_all']:+.4f} / gated "
                      f"{c['median_whole_gated']:+.4f}")
             for dn, v in c["domains"].items():
-                L.append(f"    {dn}: {v['rows_uncoupled']}/{v['rows_scorable']} rows "
-                         f"uncoupled · {v['rows_cant_tell']} can't tell")
+                L.append(f"    {dn}: {v['rows_uncoupled']}/{v['rows_flaggable']} rows "
+                         f"uncoupled · {v['rows_cant_tell']} can't tell · "
+                         f"{v['rows_thin_not_scored']} thin, not scored")
+    if isinstance(out["cross"], dict):
+        L.append("- note: a row is flagged uncoupled only in topics with 3+ scorable "
+                 "domains; two-domain topics are flagged as a whole (topics uncoupled).")
     (run_dir / f"{stem}.md").write_text("\n".join(L) + "\n")
     print("\n".join(L))
     return out
@@ -157,6 +173,10 @@ def compare(run_a, run_b, *, tag=None):
                 if vb:
                     L.append(f"{g} · {dn}: uncoupled rows "
                              f"{_fmt(vb['rows_uncoupled_share'] - va['rows_uncoupled_share'])}")
+            L.append(f"{g}: topics uncoupled "
+                     f"{_fmt(_share(cb[g]['topics_uncoupled'], cb[g]['topics']) - _share(ca[g]['topics_uncoupled'], ca[g]['topics']))}"
+                     f" · median whole NPMI all "
+                     f"{cb[g]['median_whole_all'] - ca[g]['median_whole_all']:+.4f}")
     try:
         def by_cid(run):
             rd = json.loads((Path(run) / "readout_dag.json").read_text())
@@ -171,8 +191,8 @@ def compare(run_a, run_b, *, tag=None):
         if d:
             L.append(f"node topics paired by Mondo id: median whole NPMI B−A "
                      f"{np.median(d):+.4f} · B better on {_fmt(sum(x > 0 for x in d) / len(d))}")
-    except (FileNotFoundError, KeyError):
-        pass
+    except (FileNotFoundError, KeyError) as e:
+        L.append(f"node pairing unavailable ({type(e).__name__}: {e})")
     print("\n".join(L))
     return L
 

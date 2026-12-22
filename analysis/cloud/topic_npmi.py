@@ -110,6 +110,12 @@ def run_npmi_cross(train_df, run_dir, *, lay, lams, eta, n_bg, int2cid, names,
                               min_data=float(EGRESS_FLOOR))
     tops = shown_tops(lams, backings, top_n=top_n, exclude=exclude)
     sizes = [x.shape[1] for x in lams]
+    n_excluded = len(exclude or {})
+    print(f"[npmi-cross]   own-code exclusion on {n_excluded} topics (domain 0)",
+          flush=True)
+    if len(lams) < 2:
+        print("[npmi-cross]   single domain, nothing to couple; skipped", flush=True)
+        return []
     _, pos_domain = concat_tops(tops, sizes)
     df = train_df.cache()
     try:
@@ -138,8 +144,10 @@ def run_npmi_cross(train_df, run_dir, *, lay, lams, eta, n_bg, int2cid, names,
             topic_uncoupled=bool(s["topic_uncoupled"])))
     stem = "npmi_cross" + (f"_{tag}" if tag else "")
     (run_dir / f"{stem}.json").write_text(json.dumps(
-        {"top_n": top_n, "min_pair_count": EGRESS_FLOOR, "rows": rows}, indent=1))
-    md = [f"# {run_dir.name} — cross-domain NPMI (top {top_n} shown words, train split)"]
+        {"top_n": top_n, "min_pair_count": EGRESS_FLOOR,
+         "topics_with_condition_codes_excluded": n_excluded, "rows": rows}, indent=1))
+    md = [f"# {run_dir.name} — cross-domain NPMI (top {top_n} shown words, train split)",
+          f"- topics with condition codes excluded: {n_excluded}"]
     for kind in ("node", "bg"):
         rs = [r for r in rows if r["kind"] == kind]
         if not rs:
