@@ -1,7 +1,7 @@
 ---
 id: 191
 slug: per-doc-mean-prior-k20
-status: planned
+status: done
 model_class: dag_gated
 cohort: population_mondo_all
 cohort_def: population_mondo_all
@@ -122,7 +122,69 @@ sleep 5; ls -la "$L"; tail -f "$L"
 ## Run log
 
 - 2026-12-22. Planned.
+- 2026-12-22. Ran to `### DONE 0191` (fit 6,566 s). Results below.
 
 ## Results
 
-Pending.
+Fit and readouts finished; `DOCUMENT SET: MATCHES 0190` (284,710 fit documents,
+71,013 test persons). **Verdict: fails as a reference model (coverage and
+description collapse), but improves prediction on the nodes it keeps.** Not adopted;
+an intermediate k is the follow-up.
+
+**Prior as resolved.** Mean tokens per training document: condition 85.7,
+measurement 49.2, drug 38.4, gene 1.36. η = [0.3428, 0.1968, 0.4262, 0.007303], i.e.
+flat prior mass per row of about 1,714 / 984 / 768 / 27 tokens (0190: 1 token per
+row in every domain).
+
+**The planning estimate was wrong.** The "Risk to watch" above put the prior at about
+20% of a small node's data. 0190's `node_statistics.tsv` (pooled quantiles of data
+mass λ − η per node and domain) says otherwise: for nodes with support < 500 the
+median data mass is 223 (condition), 47 (measurement), 77 (drug) and 4 (gene)
+tokens; over all nodes the 25th percentiles are 266 / 68 / 102 / 3. A node topic
+receives only a slice of each document's tokens, so "k documents' worth" is many
+times a typical node's data at k = 20.
+
+| | 0190 | 0191 |
+|---|--:|--:|
+| node blocks flat before the drop (> 0.9) | 42 (1.4%) | 1,357 (46.5%) |
+| flat (> 0.5) | 42 | 1,487 |
+| flat among nodes with support ≥ 5,000 | 0 / 845 | 108 / 845 |
+| nodes kept | 2,879 | 1,564 |
+| census: signature / starved block topics | 2,816 / 0 | 1,425 / 93 |
+| background topics with top gene ≥ 0.3 | 133 | 128 |
+
+Trace: starved node topics 6.2% at iteration 40, 35.2% at 60, 46.0% at 140. The rise
+follows the full gate opening at iteration 56. Reading: a node topic whose row is
+mostly flat prior explains its documents' codes less sharply than the background
+topics, loses tokens to them, and becomes more prior-dominated (insight 0110).
+
+**Readouts against 0190.**
+
+| | 0190 | 0191 |
+|---|--:|--:|
+| detection, root head / stacked (AUC) | 0.8206 | 0.8200 |
+| detection, flat max (AUC) | 0.7064 | 0.6997 |
+| ranking within parent cohort, macro AUC | 0.7405 (962 nodes) | 0.7625 (692 nodes; not paired) |
+| new diagnoses, history_stacked, 650 shared nodes | 0.6984 | 0.7105; median B−A +0.0088; 0191 better on 475/650 |
+| new diagnoses, history_flat, 650 shared nodes | 0.6027 | 0.6128; median +0.0072; better on 433/650 |
+| Mendelian or Genetic (9 nodes), stacked | 0.7665 | 0.7929; +0.0234; 6/9 |
+| every other category (191 nodes), stacked | 0.7280 | 0.7431; +0.0116; 141/191 |
+
+The new-diagnosis gain is paired over the same nodes and holds in every band of
+incident positives (+0.003 to +0.015 stacked; smallest nodes gain most). The ranking
+row is not paired: 0191 lost about 270 ranked nodes, so part of its gain is which
+nodes survived. Paired NPMI (training split): condition +0.002 gated / +0.005
+all-documents; drug −0.001 / −0.009.
+
+**Genes.** Positive controls that survived keep the expected gene first (PKD1 in
+both polycystic kidney nodes, LDLR, MYBPC3, FBN1, F8, BRCA1 in breast and ovarian);
+dilated cardiomyopathy lost TTN. The surviving small nodes' gene rows are near flat
+(support fraction 0.6–0.7), as intended; the cost is that the clinical rows of many
+nodes went flat too.
+
+**Reading.** Two explanations fit the prediction gain and this run cannot separate
+them: (1) smoothing (a smoother topic-word matrix gives less overfit topic
+proportions on new documents; Asuncion et al. 2009, "On smoothing and inference for
+topic models"); (2) fewer, broader features for the L2-penalised node heads (1,764
+topics against 3,079). An intermediate k that keeps most nodes separates them: the
+gain surviving with few nodes dropped points to (1).
