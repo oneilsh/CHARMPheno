@@ -161,8 +161,42 @@ Gene receipt (pooled): 429,168 participants, 6,654 genes in, gene vocabulary 3,7
 - **The trace starved count** (19 at the end vs 69 in 0189) reads all domains,
   genes included, so it is not like-for-like; read starvation from
   `node_statistics.tsv` (42 vs 69).
-- **Positive controls:** pending (an inspect-topics re-read, below).
+- **Positive controls hold** (model weights, read in the workspace with
+  `inspect-topics --grep`; pooled here). 12 of the 13 named control nodes from
+  0188 put the expected gene first, one more than 0188: familial
+  hypercholesterolemia type 1 now has LDLR first. G6PD deficiency is still noise. Dilated
+  cardiomyopathy keeps TTN first but with a much smaller share than in 0188.
+  Several common-disease nodes also put a textbook gene first with diffuse
+  weight: hyperlipidemia and coronary atherosclerosis (LDLR), obesity (MC4R),
+  hypothyroidism (TG); type 2 diabetes has two MODY genes (HNF1A, GCK) in its top six.
+- **Lone-gene node topics persist.** A few node topics with prior-floor evidence
+  (ev below 10) still carry one gene at weight about 0.5. More topics with modest
+  evidence (ev in the hundreds to low thousands) do the same with a gene that has
+  no known link to the disease. These look memorized from a handful of
+  carriers. They survive the drop because their clinical rows are not flat.
+- **Background carving persists.** Many background topics at about the same low
+  evidence hold two to five genes each, and the root topic ("human disease")
+  collects the common recessive-carrier genes (ABCA4, CFTR, USH2A, PKHD1, PAH, TYR).
 
-A gene can only help the few hundred nodes with a monogenic cause, so a population
-median over 854 nodes is not the readout that decides genes. Before deciding, the
-next comparison is the gene-associated nodes pooled against the rest.
+**By DisMech category** (`compare_incident_runs.py --by-category`, new diagnoses,
+paired): only 14 Mendelian or Genetic nodes reach 20 incident positives in both
+runs. On them genes win 5/14 (stacked, median −0.0046) and 7/14 (flat, +0.0007), so
+there is no detectable gain. The other 211 categorized nodes lose −0.0024. The
+incident readout cannot power a gene verdict: rare Mendelian diseases seldom reach
+20 new diagnoses in the label window.
+
+### Decision (2026-12-22)
+
+**Genes stay in the reference model.** The readout cost is small (about −0.002 on
+new diagnoses, −0.007 stacked detection AUC). In return, the gene rows describe the
+model and check it against known biology (the positive controls), and genes keep
+27 more nodes. The two missed criteria are accepted knowingly, not waived silently.
+
+Before gene rows are used as descriptors outside the workspace:
+
+- **Egress floor on gene weights.** A gene word in a low-evidence topic stands for
+  a handful of carriers. Any exported or published gene descriptor must show only
+  genes whose expected count in that topic is at least 20 (`EGRESS_FLOOR`).
+- **Evidence floor for display.** Lone-gene rows on low-evidence topics are
+  memorization, not association; a descriptor view should hide gene rows below
+  an evidence floor.

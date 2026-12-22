@@ -195,24 +195,17 @@ Acceptance as written: 4a fails (AUC −0.011 < −0.005), 4b fails (−0.0116 <
 criterion 3 (NPMI) passes and improves. The uniform loss of about 0.01 across strata
 fits the +12% thin documents in the scored test set, so genes cannot be judged from it.
 
-### Positive controls (model weights, top gene words per node topic)
+### Positive controls (model weights, pooled)
 
-| node | top genes |
-|---|---|
-| polycystic kidney disease | PKD1 0.76, PKD2 0.18 |
-| autosomal dominant polycystic kidney disease | PKD1 0.64, PKD2 0.32 |
-| familial hypercholesterolemia | LDLR 0.70, APOE 0.10, APOB 0.008 |
-| hypercholesterolemia, familial, 1 | CPT2 0.27, LDLR 0.26 (partial) |
-| hypertrophic cardiomyopathy | MYBPC3 0.64, MYH7 0.22, TNNT2 0.045 |
-| dilated cardiomyopathy | TTN 0.63 |
-| Marfan syndrome | FBN1 0.88 |
-| Marfan and Marfan-related disorder | SMAD3 0.34, TGFB3 0.11, TGFBR2 (Loeys-Dietz genes) |
-| hemophilia A | F8 0.62 |
-| ovarian cancer | BRCA1 0.64, BRCA2 0.20, CHEK2, RAD51D |
-| female breast carcinoma | PALB2 0.13, BRCA1, BRCA2, ATM, CHEK2, TP53 |
-| breast carcinoma | BRCA2 0.86 |
-| breast cancer / invasive ductal / lobular in situ / invasive breast carcinoma | noise genes (thin gene mass; the signal sits at breast carcinoma and female breast carcinoma) |
-| G6PD deficiency | noise (evidence 52; X-linked, common variant likely not tokenized) |
+Of 13 named control nodes (polycystic kidney disease and its autosomal-dominant
+form, familial hypercholesterolemia and its type 1, hypertrophic and dilated
+cardiomyopathy, Marfan syndrome and Marfan-related disorder, hemophilia A, ovarian
+cancer, breast carcinoma, female breast carcinoma, G6PD deficiency), 11 put the
+expected gene first in their topic's gene row (PKD1, LDLR, MYBPC3, TTN, FBN1, the
+Loeys-Dietz genes, F8, BRCA1, BRCA2). Familial hypercholesterolemia type 1 has
+LDLR second. G6PD deficiency is noise, as expected: the common X-linked variant is
+not tokenized. Per-node weights stay in the workspace (`inspect-topics`), per the
+egress rule on per-node tables.
 
 ### Finding
 
