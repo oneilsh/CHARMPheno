@@ -319,6 +319,7 @@ def test_digest_is_compact_and_marks_cliff(tmp_path):
     dig = it.build_digest(tmp_path, exemplars=3, t_words=5,
                           bundle_meta_path=tmp_path / "meta.json")
     assert "digest" in dig and "fed exemplars" in dig
+    assert "raw view: words not checked against the data floor" in dig
     # the compact block is far smaller than the verbose report on the same fit
     rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=5,
                           bundle_meta_path=tmp_path / "meta.json")
