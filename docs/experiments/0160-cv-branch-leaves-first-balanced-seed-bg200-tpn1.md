@@ -80,6 +80,7 @@ spark_conf:
 gate_warm: 3   # leaves-first: iters per height level, then the full gate
 gate_open_seed: true   # seed each block when it opens (subtree word counts)
 gate_seed_mode: balanced   # each child's share equally + the parent's own docs; descendants' own codes removed
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0160 — cardiovascular branch, leaves-first, child-balanced seed, 200 background topics

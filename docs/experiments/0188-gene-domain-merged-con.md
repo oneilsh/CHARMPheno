@@ -62,6 +62,7 @@ gene_carriers_uri: gs://dataproc-staging-wb-astute-amaranth-4999/gene_carriers/v
 gene_min_gq: 20
 gene_max_per_person: 20
 gene_flagged_samples_uri: gs://dataproc-staging-wb-astute-amaranth-4999/gene_carriers/v9/flagged_samples.tsv
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0188 — E1 fit with the merged_con gene domain

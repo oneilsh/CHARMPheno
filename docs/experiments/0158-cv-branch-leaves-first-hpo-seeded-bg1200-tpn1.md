@@ -80,6 +80,7 @@ spark_conf:
 gate_warm: 3   # leaves-first: iters per height level, then the full gate
 gate_open_seed: true   # seed each block when it opens (subtree word counts)
 gate_seed_profile: /home/dataproc/workspace/dataproc-staging-getting-started-with-registered-tier-data-copy/runs/0152-whole-mondo-hierarchical-tpn1-bg1200-v6codemap/profile_marks.tsv   # HPO profile seed where a node has one; histogram elsewhere
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0158 — cardiovascular branch, leaves-first, HPO profile seed (histogram fallback), 1,200 bg

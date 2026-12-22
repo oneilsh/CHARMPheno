@@ -61,6 +61,7 @@ eval_every: 0
 num_partitions: 96
 seed: 42
 cache_uri: hdfs:///user/dataproc/charm/case_finding_cache
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0094 — Mondo cardiovascular: head-SATURATION ridge probe (the confirming test)

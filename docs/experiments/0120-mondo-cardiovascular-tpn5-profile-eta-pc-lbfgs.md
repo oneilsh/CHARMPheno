@@ -144,6 +144,7 @@ spark_conf:
   # --driver-memory can't be set from spark_conf — see the run command).
   spark.ui.enabled: "false"
   spark.cleaner.referenceTracking.blocking: "true"
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0120 — profile-eta + controlled PC, matrix-free L-BFGS head (the fair PC test)

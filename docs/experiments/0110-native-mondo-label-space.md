@@ -163,6 +163,7 @@ spark_conf:
   # `disk_telemetry:` line every 120s into the persisted job log, so the next run
   # says whether this is the mechanism or only a partial mitigation.
   spark.cleaner.periodicGC.interval: "5min"
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0110 — Native Mondo label space: map-and-roll labels, keep what's supported

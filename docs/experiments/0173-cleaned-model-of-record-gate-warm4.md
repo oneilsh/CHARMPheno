@@ -60,6 +60,7 @@ spark_conf:
 # pinned 2026-12-15: ran on CHARMPheno's native ladder (condition_era labels); the driver now defaults to the aou-on-mondo ladder
 mondo_ladder: native
 measurement_presence: true   # pinned 2026-12-15: the run kept the bare-presence measurement tokens
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0173 — The first cleaned model of record (0172's configuration, unsupported nodes dropped)

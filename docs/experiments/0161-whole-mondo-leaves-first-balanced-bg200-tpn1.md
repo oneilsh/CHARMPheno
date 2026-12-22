@@ -79,6 +79,7 @@ spark_conf:
   spark.cleaner.periodicGC.interval: "5min"
 gate_warm: 2   # leaves-first; whole Mondo is deeper than the CV branch (heights 0..7 there)
 gate_seed_mode: balanced   # exp 0160
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0161 — whole Mondo, leaves-first + balanced seed, 200 background topics

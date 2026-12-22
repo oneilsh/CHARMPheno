@@ -75,6 +75,7 @@ spark_conf:
 gate_warm: 2   # leaves-first; whole Mondo is deeper than the CV branch (heights 0..7 there)
 gate_seed_mode: balanced   # exp 0160
 gate_seed_leaves: true   # exp 0162: leaf blocks start from their own documents' word counts
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0163 — whole Mondo, 0161 with the spectral init replaced by the leaf seed

@@ -58,6 +58,7 @@ eval_every: 20
 num_partitions: 96
 seed: 42
 cache_uri: hdfs:///user/dataproc/charm/case_finding_cache   # ignored on the fresh multi-domain path
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0077 — Multi-domain Gated-PC (conditions + drug), rare6

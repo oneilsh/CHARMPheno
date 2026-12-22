@@ -50,13 +50,39 @@ def test_doc_floor_mode_front_matter_reaches_fit_argv(monkeypatch):
     assert args[args.index("--doc-floor-mode") + 1] == "total"
 
 
-def test_doc_floor_mode_cli_default_is_per_domain():
+def test_doc_floor_mode_cli_default_is_total():
     import dag_gated_fit as gpc
     ns = gpc.parse_args(["--cdr", "c", "--billing", "b", "--out-dir", "o"])
-    assert ns.doc_floor_mode == "per_domain"
-    ns = gpc.parse_args(
-        ["--cdr", "c", "--billing", "b", "--out-dir", "o", "--doc-floor-mode", "total"])
     assert ns.doc_floor_mode == "total"
+    ns = gpc.parse_args(
+        ["--cdr", "c", "--billing", "b", "--out-dir", "o", "--doc-floor-mode", "per_domain"])
+    assert ns.doc_floor_mode == "per_domain"
+
+
+def test_pre_0189_multidomain_experiments_pin_per_domain():
+    """The default moved to total on 2026-12-22. Every earlier multi-domain gated
+    experiment must say per_domain in its front matter, so re-running it rebuilds
+    the corpus it actually ran on."""
+    from pathlib import Path
+    root = Path(rex.__file__).resolve().parents[1]
+    missing = []
+    for doc in sorted((root / "docs" / "experiments").glob("[0-9][0-9][0-9][0-9]-*.md")):
+        try:
+            fm = rex.read_frontmatter(doc)
+        except ValueError:  # a log entry without front matter is not runnable
+            continue
+        if not fm or fm.get("model_class") not in ("dag_gated", "gated_pc") or int(fm.get("id", 0)) >= 189:
+            continue
+        if "cohort" not in fm:  # readout-only docs on an earlier run: nothing to fit
+            continue
+        try:
+            defaults = rex.load_defaults(fm["cohort"], rex.DEFAULTS_DIR)
+        except FileNotFoundError:  # a cohort whose defaults file is gone cannot re-run
+            continue
+        eff = rex.merge_config(defaults, fm)
+        if eff.get("extra_domains") and fm.get("doc_floor_mode") != "per_domain":
+            missing.append(doc.name)
+    assert not missing, missing
 
 
 def test_driver_flags_reach_the_estimator():

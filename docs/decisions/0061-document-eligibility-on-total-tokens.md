@@ -22,6 +22,14 @@ node drop reads only the counting domains. This supersedes the per-domain floor 
 the recommended mode. `per_domain` stays the default so existing manifests (0181
 and earlier) reproduce their corpus.
 
+**Amended 2026-12-22.** After 0189 (total floor safe: +3% documents, readouts
+slightly up) and 0190 (genes kept in the reference model), `total` became the fit
+driver's default. Reproducibility is kept explicitly: every earlier multi-domain
+gated experiment carries `doc_floor_mode: per_domain` in its front matter (a test
+guards this), and a manifest without the field still reads as `per_domain`, so old
+cache keys are byte-identical. The hashed assembler's own default is unchanged
+(no cache drop).
+
 ## Alternatives considered
 
 Keeping per-domain floors with the gene floor raised: a person with 6 conditions

@@ -1480,9 +1480,12 @@ def parse_args(argv=None):
     p.add_argument("--source-table", default="condition_era")
     p.add_argument("--gene-domain", choices=("", "merged_all", "merged_con"), default="")
     p.add_argument("--doc-floor-mode", choices=("per_domain", "total"),
-                   default="per_domain",
-                   help="document eligibility: per_domain (any domain's own floor) or "
-                        "total (summed clinical tokens; genes never count)")
+                   default="total",
+                   help="document eligibility: total (default since 2026-12-22, exps "
+                        "0189/0190: summed clinical tokens; genes never count) or "
+                        "per_domain (each domain's own floor; every multi-domain run "
+                        "before 0189). A manifest without the field still means "
+                        "per_domain.")
     p.add_argument("--gene-carriers-uri", default="")
     p.add_argument("--gene-min-gq", type=int, default=20)
     p.add_argument("--gene-max-per-person", type=int, default=20)

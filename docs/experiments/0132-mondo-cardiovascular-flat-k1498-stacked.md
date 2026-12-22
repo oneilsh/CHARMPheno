@@ -123,6 +123,7 @@ spark_conf:
   spark.executor.instances: 20
   spark.excludeOnFailure.timeout: 10m
   spark.cleaner.periodicGC.interval: "5min"
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0132 — cardiovascular branch, FLAT topics at K=1498 + stacked closure heads (HSLDA-like)

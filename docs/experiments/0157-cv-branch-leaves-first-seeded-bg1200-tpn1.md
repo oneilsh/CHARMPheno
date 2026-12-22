@@ -79,6 +79,7 @@ spark_conf:
   spark.cleaner.periodicGC.interval: "5min"
 gate_warm: 3   # leaves-first: iters per height level, then the full gate
 gate_open_seed: true   # seed each block when it opens (subtree word counts)
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0157 — cardiovascular branch, leaves-first, histogram seed, 1,200 background topics

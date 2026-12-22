@@ -60,6 +60,7 @@ spark_conf:
 mondo_ladder: aou            # aou-on-mondo 9b0ecb2 (guards-v5), vendored
 hpo_version: 2026-06-23      # the HPO rung's xrefs
 measurement_presence: false  # drop the "measured" tokens (physical measurements, range-less labs)
+doc_floor_mode: per_domain   # explicit since the default became total (2026-12-22, exps 0189/0190)
 ---
 
 # 0181 — The clinical paper's label space: aou-on-mondo labels, measurements cleaned
