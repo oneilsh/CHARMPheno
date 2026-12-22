@@ -77,8 +77,8 @@ def run_npmi(train_df, test_df, run_dir, *, lay, lams, n_bg, int2cid, names,
 def shown_tops(lams, backings, *, top_n=10, exclude=None):
     """Per domain a (K, top_n) int array of the row's top words among the words the
     data backs (`backing.shown`), ranked by λ within the row, -1 padded where a row
-    shows fewer than top_n. `exclude` {topic: word idx} (the own-code map of
-    `own_code_exclusions`) is applied to domain 0 BEFORE ranking, so an excluded
+    shows fewer than top_n. `exclude` {topic: word idx} (the map `own_code_exclusions`
+    builds from the condition codes Mondo lists for each node and its descendants) is applied to domain 0 BEFORE ranking, so an excluded
     code never forms a cross-domain pair."""
     out = []
     for m, (lam, b) in enumerate(zip(lams, backings)):
@@ -101,17 +101,19 @@ def shown_tops(lams, backings, *, top_n=10, exclude=None):
 def run_npmi_cross(train_df, run_dir, *, lay, lams, eta, n_bg, int2cid, names,
                    feat_cols, top_n=10, tag=None, exclude=None):
     """Cross-domain NPMI of every topic (docs: `spark_vi.eval.topic.cross_npmi`) on the
-    training split: each row's shown top-N (credible words, own codes excluded on
+    training split: each row's shown top-N (credible words, the condition codes Mondo lists for the node and its descendants excluded on
     domain 0), one pass. Writes npmi_cross[_<tag>].json (per topic,
     workspace-internal) and .md (pooled counts and medians only)."""
     run_dir = Path(run_dir)
     lams = [np.asarray(x) for x in lams]
     backings = credible_words({m: x for m, x in enumerate(lams)}, eta,
                               min_data=float(EGRESS_FLOOR))
+    from row_meaning import row_states
+    states = [row_states(b) for b in backings]
     tops = shown_tops(lams, backings, top_n=top_n, exclude=exclude)
     sizes = [x.shape[1] for x in lams]
     n_excluded = len(exclude or {})
-    print(f"[npmi-cross]   own-code exclusion on {n_excluded} topics (domain 0)",
+    print(f"[npmi-cross]   condition codes Mondo lists for the node (and descendants) excluded on {n_excluded} topics (domain 0)",
           flush=True)
     if len(lams) < 2:
         print("[npmi-cross]   single domain, nothing to couple; skipped", flush=True)
@@ -135,7 +137,12 @@ def run_npmi_cross(train_df, run_dir, *, lay, lams, eta, n_bg, int2cid, names,
             node=(None if u is None else int(u)), cid=cid,
             name=(names.get(cid) if cid is not None else None),
             depth=(lay.depth(u) if u is not None else -1),
+            # "nothing shown": no word passes the credible bound (either failure below)
             thin_domains=[m for m, b in enumerate(backings) if bool(b.thin[k])],
+            # no word reaches the 20-token data floor
+            thin_data_domains=[m for m, st in enumerate(states) if bool(st[0][k])],
+            # data present, but no word clears the corpus-rate bound
+            no_credible_domains=[m for m, st in enumerate(states) if bool(st[1][k])],
             coupling_all={int(m): v for m, v in s["coupling_all"].items()},
             coupling_gated={int(m): v for m, v in s["coupling_gated"].items()},
             whole_all=s["whole_all"], whole_gated=s["whole_gated"],

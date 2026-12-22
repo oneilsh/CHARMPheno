@@ -438,7 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "npmi[_<acq-tag>].md (pooled) and .json (workspace-internal).")
     p.add_argument("--npmi-cross", action="store_true",
                    help="Row meaning: CROSS-DOMAIN NPMI of every topic's shown top words "
-                        "(credible words, own codes excluded) on the training split; "
+                        "(credible words; the condition codes Mondo lists for the node and its descendants excluded) on the training split; "
                         "eta from the manifest. Writes npmi_cross[_<acq-tag>].md/.json. "
                         "Runs alone or with --npmi.")
     p.add_argument("--npmi-top", type=int, default=10, help="(--npmi) top-N words")

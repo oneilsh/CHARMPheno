@@ -72,10 +72,15 @@ def test_single_domain_run(tmp_path):
 def test_compare_reports_share_deltas(tmp_path, capsys):
     a = _run(tmp_path, "a", [_lam({1}), _lam({1})])
     b = _run(tmp_path, "b", [_lam(set()), _lam({1})])
+    for d in (a, b):
+        (d / "npmi_cross.json").write_text(json.dumps({"rows": [
+            dict(_xrow(1, "node", 0.1, [0.1, 0.1]), cid=11),
+            dict(_xrow(2, "node", 0.1, [0.1, 0.1]), cid=12)]}))
     rm.compare(a, b)
     out = capsys.readouterr().out
-    assert "condition: thin rows -50.0%" in out
-    assert "drug: thin rows +0.0%" in out
+    assert "2 shared" in out
+    assert "node · condition: thin rows -50.0 pp" in out
+    assert "node · drug: thin rows +0.0 pp" in out
 
 
 def _xrow(topic, kind, whole, cpl, unc=(), topic_unc=False):
@@ -145,3 +150,45 @@ def test_compare_prints_background_deltas_and_pairing_unavailable(tmp_path, caps
     out = capsys.readouterr().out
     assert "bg: topics uncoupled" in out and "median whole NPMI all +0.2000" in out
     assert "node pairing unavailable" in out
+
+
+def _lam_mixed(K=3, V=40):
+    """row 0: thin (at the prior); row 1: data but flat at the corpus rate (every word
+    equal, well above the floor); row 2: concentrated on its own words."""
+    lam = np.full((K, V), ETA)
+    lam[1, 6:9] = 5000.0             # same profile as row 2: nothing above the corpus rate
+    lam[2, 6:9] = 5000.0
+    return lam
+
+
+def test_thin_and_no_credible_are_reported_separately(tmp_path):
+    d = _run(tmp_path, "m", [_lam_mixed(), _lam_mixed()], n_bg=0)
+    out = rm.score_run(d)
+    v = out["backing"]["node"]["condition"]
+    assert v["rows_thin"] == 1 and v["rows_no_credible"] == 2
+    # the thin row is not scored; a no-credible row counts as fully hidden
+    assert v["words_hidden_share"] == pytest.approx(1.0)
+    md = (d / "row_meaning.md").read_text()
+    assert "nothing over the corpus rate" in md
+
+
+def test_compare_pairs_shared_nodes_only(tmp_path, capsys):
+    rowsA = [_xrow(0, "bg", 0.1, [0.1] * 3), _xrow(1, "node", 0.1, [0.1] * 3),
+             _xrow(2, "node", 0.1, [0.1] * 3, unc=[2])]
+    rowsB = [_xrow(0, "bg", 0.1, [0.1] * 3), _xrow(1, "node", 0.1, [0.1] * 3)]
+    for r, c in zip(rowsA[1:], (101, 102)):
+        r["cid"] = c
+    rowsB[1]["cid"] = 101
+    a = _run(tmp_path, "a", [_lam(set())] * 3, n_bg=1)
+    b = _run(tmp_path, "b", [_lam(set())] * 3, n_bg=1)
+    for d, rows in ((a, rowsA), (b, rowsB)):
+        (d / "npmi_cross.json").write_text(json.dumps({"rows": rows}))
+    # B only has topics 0 and 1: shrink its lambda to 2 topics
+    np.savez(b / "gated_pc_result.npz",
+             **{f"lambda_{m}": _lam(set(), K=2) for m in range(3)})
+    rm.compare(a, b)
+    out = capsys.readouterr().out
+    assert "1 shared (A has 2, B has 1)" in out
+    assert "unpaired" in out and "pp" in out
+    # on the shared node (cid 101) neither run has an uncoupled row
+    assert "node · measurement: uncoupled rows +0.0 pp" in out

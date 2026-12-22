@@ -588,7 +588,9 @@ def topic_word_lines(t, lams, inv_maps, names, name_by_id, dom_names, t_words,
 
     `backing` (one `RowBacking` per domain, from `credible_words`, computed once
     per report) hides the words the data does not back, appends '(+n hidden)' for
-    the top-N slots that hid, and renders a thin row as '_(row hidden: thin)_'.
+    the top-N slots that hid, and renders a row with no word at the data floor as '_(row hidden: thin)_' and one with
+    data but no word above its corpus rate as '_(row hidden: no word above its corpus
+    rate)_'.
     `uncoupled` (set of domain indices) appends ' · uncoupled' to those rows.
     """
     out = []
@@ -597,7 +599,10 @@ def topic_word_lines(t, lams, inv_maps, names, name_by_id, dom_names, t_words,
         dom = dom_names[d] if d < len(dom_names) else f"dom{d}"
         b = backing[d] if (backing is not None and d < len(backing)) else None
         if b is not None and bool(b.thin[t]):
-            out.append(f"{indent}  - **{dom}:** _(row hidden: thin)_")
+            from row_meaning import row_states
+            td = bool(row_states(b)[0][t])
+            why = "thin" if td else "no word above its corpus rate"
+            out.append(f"{indent}  - **{dom}:** _(row hidden: {why})_")
             continue
         hid = []
         tw = top_words_ranked(np.asarray(lam[t]), inv,
@@ -721,6 +726,12 @@ def build_report(run_dir, *, top_topics, top_loadings, t_words,
                              "unhidden view)") from None
         backing = credible_words({m: x for m, x in enumerate(lams)}, eta,
                                  min_data=float(EGRESS_FLOOR))
+        if cross_tag is None:
+            _cands = sorted(Path(run_dir).glob("npmi_cross*.json"))
+            if len(_cands) == 1:
+                cross_tag = (_cands[0].stem[len("npmi_cross_"):]
+                             if _cands[0].stem != "npmi_cross" else None)
+                print(f"[inspect] cross-domain NPMI: using {_cands[0].name}", flush=True)
         cross_rows = load_cross_rows(run_dir, cross_tag)
 
     def _wl(t, dom_names_, indent=""):
@@ -1191,6 +1202,7 @@ def build_digest(run_dir, *, exemplars=8, t_words=6, bundle_meta_path=None,
 
     L = []
     w = L.append
+    w("> raw view: words not checked against the data floor")
     w(f"# {Path(run_dir).name} — digest")
     w(f"K={K} ({n_bg} bg + {K - n_bg} node, tpn={tpn}) · C={C} · "
       f"{100 * starved / max(fg.size, 1):.0f}% starved (frac>0.5) · "
@@ -2203,7 +2215,9 @@ def main():
                          "(needs the run's saved eta; this flag does not)")
     ap.add_argument("--cross-tag", default=None, metavar="TAG",
                     help="read npmi_cross_<TAG>.json for the uncoupled markers "
-                         "(default: npmi_cross.json if present, else none)")
+                         "(default: npmi_cross.json if present; else the one "
+                         "npmi_cross*.json in the run dir if exactly one exists; "
+                         "else none)")
     args = ap.parse_args()
 
     run_dir = resolve_run_dir(args.run_dir, who="inspect_topics")

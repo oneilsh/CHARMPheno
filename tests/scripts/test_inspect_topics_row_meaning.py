@@ -108,3 +108,14 @@ def test_report_flags_uncoupled_from_cross_json(tmp_path):
     assert "domains uncoupled" in _report(p)
     p2 = _run(tmp_path / "x" if (tmp_path / "x").mkdir() is None else tmp_path)
     assert "uncoupled" not in _report(p2)
+
+
+def test_no_credible_row_gets_its_own_marker():
+    wd = np.full((1, 6), 100.0)          # data above the floor, nothing shown
+    b = SimpleNamespace(shown=np.zeros((1, 6), bool), thin=np.array([True]), word_data=wd)
+    (line,) = _lines(backing=[b])
+    assert "_(row hidden: no word above its corpus rate)_" in line
+    b2 = SimpleNamespace(shown=np.zeros((1, 6), bool), thin=np.array([True]),
+                         word_data=np.zeros((1, 6)))
+    (line2,) = _lines(backing=[b2])
+    assert "_(row hidden: thin)_" in line2

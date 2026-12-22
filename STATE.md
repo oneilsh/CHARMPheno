@@ -44,6 +44,6 @@ sleep 5; ls -la "$L"; tail -f "$L"
 
 When `### DONE 0192`: write Results (pooled shares per run, the two compares) against the expectations in the doc.
 
-Last pushed commit: see `git log`.
+Last pushed commit: parent 1aa05501 plus the final fix wave (this commit; see `git log -1`).
 
 Good checkpoint to run `/compact` (or `/clear` if moving to a new task).

@@ -7,7 +7,7 @@ set -euo pipefail
 : "${RUNS_DIR:?export RUNS_DIR=<the workspace mount>/runs first}"
 export RUNS_DIR
 export PYTHONPATH="$PWD:$PWD/spark-vi:$PWD/charmpheno:$PWD/analysis/cloud"
-SPARK="DGR_SPARK_CONF=spark.eventLog.enabled=false"
+SPARK="DGR_SPARK_CONF=spark.eventLog.enabled=false spark.driver.maxResultSize=6g"
 out="$RUNS_DIR/0192-row-meaning-readout"
 mkdir -p "$out"
 
@@ -30,11 +30,7 @@ for n in "${ids[@]}"; do
       DGR_ARGS="--npmi-cross --npmi-top 10 --npmi-min-pair-count 20 --acq-tag top10" \
       > "$run/npmi_cross_job_log.md" 2>&1; then
     if python3 analysis/cloud/row_meaning.py score "$run" --tag top10; then
-      if [ -f "$run/row_meaning_top10.md" ]; then
-        cat "$run/row_meaning_top10.md"
-      else
-        echo "WARN: no row_meaning_top10.md in $run"
-      fi
+      :   # score prints the pooled table itself
     else
       echo "WARN: row_meaning score failed for $run"
     fi
@@ -42,6 +38,21 @@ for n in "${ids[@]}"; do
     echo "WARN: cross-domain NPMI failed for $n. See $run/npmi_cross_job_log.md"
   fi
 done
+
+# Positive controls on 0190, with the data-backing and uncoupled markers. Workspace-
+# internal: the per-topic view stays in the run dir; the job log names the file only
+# (the pooled k/13 is counted by hand from it).
+run190="$RUNS_DIR/${names[190]}"
+echo "### Positive controls 0190 (row meaning; model weights, workspace-internal)"
+if [ -f "$run190/npmi_cross_top10.json" ]; then
+  make -s -C analysis/cloud inspect-topics ID=190 RESOLVE_NAMES=1 \
+    INSPECT_ARGS="--grep 'polycystic kidney|hypercholesterol|hypertrophic cardiomyopath|dilated cardiomyopath|Marfan|hemophilia A|ovarian cancer|breast carcinoma|G6PD' --cross-tag top10" \
+    > "$run190/controls_0192.md" 2>&1 &&
+    echo "controls written to $run190/controls_0192.md (workspace-internal)" ||
+    echo "WARN: controls inspect failed. See $run190/controls_0192.md"
+else
+  echo "WARN: no npmi_cross_top10.json for 0190; controls skipped"
+fi
 
 compare_pair() {
   local a="$RUNS_DIR/$1" b="$RUNS_DIR/$2"
