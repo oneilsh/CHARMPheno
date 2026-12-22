@@ -27,7 +27,7 @@ def _run(tmp_path, name, lams, *, eta=True, n_bg=1):
     else:
         np.savez(d / "gated_pc_result.npz", **{f"lambda_{m}": x for m, x in enumerate(lams)})
     man = {"K": lams[0].shape[0], "n_bg": n_bg,
-           "domain_names": ["condition", "drug"][:len(lams)]}
+           "domain_names": ["condition", "drug", "measurement"][:len(lams)]}
     if eta:
         man["topic_concentration"] = {"eta": [ETA] * len(lams)}
     (d / "manifest.json").write_text(json.dumps(man))
@@ -76,3 +76,41 @@ def test_compare_reports_share_deltas(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "condition: thin rows -50.0%" in out
     assert "drug: thin rows +0.0%" in out
+
+
+def _xrow(topic, kind, whole, cpl, unc=(), topic_unc=False):
+    return dict(topic=topic, kind=kind, node=(topic if kind == "node" else None),
+                cid=None, name=None, depth=1, thin_domains=[],
+                coupling_all={str(m): v for m, v in enumerate(cpl)},
+                coupling_gated={str(m): v for m, v in enumerate(cpl)},
+                whole_all=whole, whole_gated=whole, scorable_domains=3,
+                uncoupled_rows=list(unc), topic_uncoupled=topic_unc)
+
+
+def test_score_run_reads_the_cross_json(tmp_path):
+    nan = float("nan")
+    d = _run(tmp_path, "x", [_lam(set(), K=4), _lam(set(), K=4), _lam(set(), K=4)],
+             n_bg=2)
+    rows = [
+        _xrow(0, "bg", 0.2, [0.2, 0.2, 0.2]),
+        _xrow(1, "bg", -0.1, [nan, nan, nan], topic_unc=True),
+        _xrow(2, "node", 0.3, [0.4, 0.4, -0.1], unc=[2]),
+        _xrow(3, "node", 0.1, [0.1, 0.1, nan]),
+    ]
+    (d / "npmi_cross.json").write_text(json.dumps({"top_n": 10, "rows": rows}))
+    out = rm.score_run(d)
+    node, bg = out["cross"]["node"], out["cross"]["bg"]
+    dom2 = node["domains"]["measurement"]
+    assert dom2["rows_uncoupled"] == 1 and dom2["rows_scorable"] == 1
+    assert dom2["rows_uncoupled_share"] == pytest.approx(1.0)
+    assert dom2["rows_cant_tell"] == 1
+    assert node["domains"]["condition"]["rows_uncoupled"] == 0
+    assert node["domains"]["condition"]["rows_scorable"] == 2
+    assert node["topics"] == 2 and node["topics_uncoupled"] == 0
+    assert node["median_whole_all"] == pytest.approx(0.2)
+    assert bg["topics_uncoupled"] == 1 and bg["median_whole_all"] == pytest.approx(0.05)
+    assert bg["domains"]["condition"]["rows_cant_tell"] == 1
+    assert bg["domains"]["condition"]["rows_scorable"] == 1
+    md = (d / "row_meaning.md").read_text()
+    assert "topic 2" not in md.lower() and "topic 3" not in md.lower()
+    assert all(not ln.lstrip("- ").startswith(("topic", "t2", "t3")) for ln in md.splitlines())
