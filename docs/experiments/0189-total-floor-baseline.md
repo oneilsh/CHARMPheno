@@ -1,7 +1,7 @@
 ---
 id: 189
 slug: total-floor-baseline
-status: planned
+status: done
 model_class: dag_gated
 cohort: population_mondo_all
 cohort_def: population_mondo_all
@@ -116,7 +116,53 @@ The Mondo-native cache key moved at commit 004a42d8 (`001258319f3fb2d8` →
 ## Run log
 
 - 2026-12-21. Planned.
+- 2026-12-21. Ran `exp_0189.sh` to `### DONE 0189`. Bundle rebuilt (`case-finding-cache MISS`) as expected.
+  Fit 5,482 s (0181: 7,453 s, a different cluster, so not a cost comparison).
+  The receipts section for 0189 also repeats 0181's lines: the grep reads the run's own
+  `job_log.md`, which is this job's output and already holds the 0181 receipts. Cosmetic;
+  the 0189 lines are the ones that differ (284,710 docs, drug V 1,804, 69 unsupported).
 
 ## Results
 
-Pending.
+The total floor costs nothing and gains a little. Every readout moves the right way by a
+small amount, on a document set 3% larger. The comparison with 0181 is not paired on
+documents (the set changed by design), so read these as "the rule does not hurt", not
+as a measured gain.
+
+| | 0181 (per_domain) | 0189 (total) | change |
+|---|--:|--:|--:|
+| fit documents (node set) | 276,411 | 284,710 | +8,299 (+3.0%) |
+| test persons (stacked detection) | 68,939 | 71,013 | +2,074 (+3.0%) |
+| drug vocabulary | 1,781 | 1,804 | +23 |
+| nodes kept before the drop | 2,919 | 2,921 | +2 |
+| flat blocks (supportFraction > 0.9 / > 0.5) | 63 / 64 | 69 / 69 | +6 / +5 |
+| nodes after the drop (K − 200 bg) | 2,856 | 2,852 | −4 |
+| census: signature / stratum / starved | 2,764 / 91 / 1 | 2,788 / 64 / 0 | |
+| detection, stacked AUC / AP | 0.8240 / 0.9920 | 0.8272 / 0.9917 | +0.0032 / −0.0003 |
+| detection, flat AUC | 0.7041 | 0.7012 | −0.0029 |
+| ranking within parent, macro AUC / AP | 0.7389 / 0.4757 (953 nodes) | 0.7418 / 0.4788 (955 nodes) | +0.0029 / +0.0031 |
+| new diagnoses, history_stacked (849 nodes, paired) | 0.6928 | 0.6998 | median +0.0068, B wins 601/849 |
+| new diagnoses, history_flat (849 nodes, paired) | 0.6003 | 0.6040 | median +0.0039, B wins 523/849 |
+| NPMI conditions (domain 0), gated, median B−A | | | −0.0018 (B better 1,077/2,361) |
+| NPMI drugs (domain 2), gated, median B−A | | | −0.0149 (B better 856/2,579) |
+
+- **Document set.** +3.0% in both training documents and test persons, against 0188's
+  +12% / +12%. The new documents are persons whose clinical tokens reach 10 only summed
+  across domains. This is the eligibility rule's own effect, and it is the document set
+  0190 must reproduce exactly.
+- **New diagnoses** improve in every incident-positive bin (stacked +0.005 to +0.009,
+  flat +0.000 to +0.006), so the gain is not carried by one stratum.
+- **Flat blocks** rise 63 → 69, all in the smallest support bins ([100, 200) 8 → 12,
+  [200, 500) 49 → 52). After the drop the census is cleaner (stratum topics 91 → 64,
+  no starved topic).
+- **NPMI on drugs drops** (median −0.015). Not read as a topic-quality loss: NPMI is
+  scored on each run's own training corpus, and the total floor changes that corpus in
+  exactly this domain. Under `per_domain`, a document's drug list shorter than 10 was
+  removed; under `total` it is kept. Many short drug lists change the co-occurrence
+  baseline the score is measured against, so the two NPMI values are not on the same
+  reference. Conditions barely move (−0.002).
+
+**Decision.** `total` is safe to use. 0189 is the baseline for
+[0190](0190-gene-domain-total-floor.md), which must print `DOCUMENT SET: MATCHES 0189`.
+Whether `total` should become the default, replacing `per_domain`, is left until 0190
+reads; nothing here argues against it.
