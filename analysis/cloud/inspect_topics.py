@@ -518,9 +518,14 @@ def top_words(lam_row, inv_map, names, name_by_id, t_words):
 
 
 def top_words_ranked(lam_row, inv_map, names, name_by_id, t_words, *, pw=None,
-                     rel_lambda=None):
+                     rel_lambda=None, shown=None, hidden_out=None):
     """`top_words` with an optional relevance ranking (`rel_lambda`, with the
-    domain's word marginal `pw`); frequency when either is None."""
+    domain's word marginal `pw`); frequency when either is None.
+
+    `shown` (V,) bool restricts the display to words the data backs
+    (`credible_words`). The ranking is taken over ALL words first; `hidden_out`
+    (a list) receives, as its one item, how many of the unrestricted top
+    `t_words` the mask hid -- the words that would have filled display slots."""
     row = np.asarray(lam_row, dtype=np.float64)
     s = row.sum()
     if s <= 0:
@@ -528,7 +533,13 @@ def top_words_ranked(lam_row, inv_map, names, name_by_id, t_words, *, pw=None,
     beta = row / s
     key = (relevance_scores(beta, pw, rel_lambda)
            if (pw is not None and rel_lambda is not None) else beta)
-    idx = np.argsort(key)[::-1][:t_words]
+    order = np.argsort(key)[::-1]
+    if shown is not None:
+        shown = np.asarray(shown, dtype=bool)
+        if hidden_out is not None:
+            hidden_out.append(int((~shown[order[:t_words]]).sum()))
+        order = order[shown[order]]
+    idx = order[:t_words]
     out = []
     for i in idx:
         cid = inv_map.get(int(i)) if inv_map else None
@@ -540,23 +551,65 @@ def top_words_ranked(lam_row, inv_map, names, name_by_id, t_words, *, pw=None,
     return out
 
 
+def load_cross_rows(run_dir, tag=None):
+    """{topic: row} from `npmi_cross[_<tag>].json` (topic_npmi.run_npmi_cross), or
+    None when the file is absent (no uncoupled markers, no error). Same file and
+    naming as `row_meaning.score_run`."""
+    cj = Path(run_dir) / (("npmi_cross_" + tag if tag else "npmi_cross") + ".json")
+    if not cj.exists():
+        return None
+    return {int(r["topic"]): r for r in json.loads(cj.read_text())["rows"]}
+
+
+def uncoupled_marks(row):
+    """(set of flagged row domains, topic-level flag) from one cross-JSON row.
+    A row is flagged only in topics with 3+ scorable domains; a two-domain topic
+    carries the flag on the topic ('domains uncoupled') -- the row_meaning rule."""
+    if not row:
+        return set(), False
+    if int(row.get("scorable_domains", 0)) >= 3:
+        return {int(m) for m in row.get("uncoupled_rows", [])}, False
+    return set(), bool(row.get("topic_uncoupled"))
+
+
+def topic_flag(cross_rows, t):
+    """' · domains uncoupled' for a flagged two-domain topic header, else ''."""
+    return " · domains uncoupled" if uncoupled_marks((cross_rows or {}).get(t))[1] else ""
+
+
 def topic_word_lines(t, lams, inv_maps, names, name_by_id, dom_names, t_words,
-                     *, indent=""):
+                     *, indent="", backing=None, uncoupled=None):
     """Markdown lines for topic t's top words in EVERY domain (one line each).
 
     Each domain is its own sub-line so the block reads as a list rather than a
     `·`-run-on, and all domains show (not just the dominant one) so a topic that
     splits its mass across labs/conditions/drugs is legible. `indent` prefixes
     every line (for the depth-indented tree tour).
+
+    `backing` (one `RowBacking` per domain, from `credible_words`, computed once
+    per report) hides the words the data does not back, appends '(+n hidden)' for
+    the top-N slots that hid, and renders a thin row as '_(row hidden: thin)_'.
+    `uncoupled` (set of domain indices) appends ' · uncoupled' to those rows.
     """
     out = []
     for d, lam in enumerate(lams):
         inv = inv_maps[d] if (inv_maps and d < len(inv_maps)) else None
         dom = dom_names[d] if d < len(dom_names) else f"dom{d}"
-        tw = top_words(np.asarray(lam[t]), inv,
-                       names_for_domain(names, dom), name_by_id, t_words)
+        b = backing[d] if (backing is not None and d < len(backing)) else None
+        if b is not None and bool(b.thin[t]):
+            out.append(f"{indent}  - **{dom}:** _(row hidden: thin)_")
+            continue
+        hid = []
+        tw = top_words_ranked(np.asarray(lam[t]), inv,
+                              names_for_domain(names, dom), name_by_id, t_words,
+                              shown=(b.shown[t] if b is not None else None),
+                              hidden_out=hid)
         body = (" · ".join(f"{nm} ({p:.3f})" for nm, p, _ in tw) if tw
                 else "_(no vocab map — supply --bundle-meta/--vocab-map)_")
+        if hid and hid[0]:
+            body += f" (+{hid[0]} hidden)"
+        if uncoupled and d in uncoupled:
+            body += " · uncoupled"
         out.append(f"{indent}  - **{dom}:** {body}")
     return out
 
@@ -567,7 +620,8 @@ def topic_word_lines(t, lams, inv_maps, names, name_by_id, dom_names, t_words,
 def build_report(run_dir, *, top_topics, top_loadings, t_words,
                  vocab_path=None, names_path=None, sort_by="sharpness",
                  bundle_meta_path=None, readout_label="gated_pc",
-                 tour_per_depth=0, redundancy=0, grep_pattern=None):
+                 tour_per_depth=0, redundancy=0, grep_pattern=None,
+                 show_all_words=False, cross_tag=None):
     npz, manifest = load_run(run_dir)
     lams = domain_lambdas(npz)
     K = int(manifest["K"]); C = int(manifest["C"])
@@ -653,6 +707,28 @@ def build_report(run_dir, *, top_topics, top_loadings, t_words,
     if names_path:
         names = load_concept_names(names_path)
 
+    # Word hiding (credible_words, once per report) only matters when words are
+    # rendered; --show-all-words restores the raw view and never needs eta.
+    backing = cross_rows = None
+    if inv_maps and not show_all_words:
+        from charmpheno.egress import EGRESS_FLOOR
+        from row_meaning import eta_of
+        from spark_vi.eval.topic.credible import credible_words
+        try:
+            eta = eta_of(manifest)
+        except ValueError as e:
+            raise ValueError(f"{e} (or pass --show-all-words for the raw, "
+                             "unhidden view)") from None
+        backing = credible_words({m: x for m, x in enumerate(lams)}, eta,
+                                 min_data=float(EGRESS_FLOOR))
+        cross_rows = load_cross_rows(run_dir, cross_tag)
+
+    def _wl(t, dom_names_, indent=""):
+        unc = uncoupled_marks((cross_rows or {}).get(t))[0]
+        return topic_word_lines(t, lams, inv_maps, names, name_by_id, dom_names_,
+                                t_words, indent=indent, backing=backing,
+                                uncoupled=unc)
+
     L = []
     w = L.append
     w(f"# Topics view -- {Path(run_dir).name}")
@@ -702,9 +778,9 @@ def build_report(run_dir, *, top_topics, top_loadings, t_words,
         w(f"Background words (top {t_words} per domain):")
         w("")
         for t in range(n_bg):
-            w(f"- **BG{t}** — ev {sh['evidence'][t]:.3g}, support {sh['support'][t]:.0f}")
-            for line in topic_word_lines(t, lams, inv_maps, names, name_by_id,
-                                         dom_names, t_words):
+            w(f"- **BG{t}** — ev {sh['evidence'][t]:.3g}, support {sh['support'][t]:.0f}"
+              f"{topic_flag(cross_rows, t)}")
+            for line in _wl(t, dom_names):
                 w(line)
         w("")
 
@@ -870,9 +946,9 @@ def build_report(run_dir, *, top_topics, top_loadings, t_words,
     else:
         for t in word_order:
             w(f"- **{labels[t]}** — ev {sh['evidence'][t]:.3g}, "
-              f"support {sh['support'][t]:.0f}, frac {sh['support_frac'][t]:.2f}")
-            for line in topic_word_lines(t, lams, inv_maps, names, name_by_id,
-                                         dom_names, t_words):
+              f"support {sh['support'][t]:.0f}, frac {sh['support_frac'][t]:.2f}"
+              f"{topic_flag(cross_rows, t)}")
+            for line in _wl(t, dom_names):
                 w(line)
         w("")
 
@@ -897,9 +973,8 @@ def build_report(run_dir, *, top_topics, top_loadings, t_words,
                 starved = " · STARVED (flat prior)" if sh["support_frac"][t] > 0.5 else ""
                 w(f"{ind}- `d{dep}` **{labels[t]}** — ev {sh['evidence'][t]:.3g}, "
                   f"support {sh['support'][t]:.0f}/{lams[int(np.argmax(sh['dom_mass'][t]))].shape[1]}"
-                  f"{starved}{flag}")
-                for line in topic_word_lines(t, lams, inv_maps, names, name_by_id,
-                                             dom_names, t_words, indent=ind):
+                  f"{starved}{flag}{topic_flag(cross_rows, t)}")
+                for line in _wl(t, dom_names, indent=ind):
                     w(line)
         w("")
 
@@ -2122,6 +2197,13 @@ def main():
                          "background cosine; own-code words are marked †. "
                          "--digest marks † automatically when the run has a "
                          "code_map.tsv.")
+    ap.add_argument("--show-all-words", action="store_true",
+                    help="show every top word and thin row as fitted (the raw view); "
+                         "default hides words the data does not back and thin rows "
+                         "(needs the run's saved eta; this flag does not)")
+    ap.add_argument("--cross-tag", default=None, metavar="TAG",
+                    help="read npmi_cross_<TAG>.json for the uncoupled markers "
+                         "(default: npmi_cross.json if present, else none)")
     args = ap.parse_args()
 
     run_dir = resolve_run_dir(args.run_dir, who="inspect_topics")
@@ -2171,7 +2253,8 @@ def main():
             names_path=args.concept_names, sort_by=args.sort,
             bundle_meta_path=args.bundle_meta, readout_label=args.readout_label,
             tour_per_depth=args.tour, redundancy=args.redundancy,
-            grep_pattern=args.grep)
+            grep_pattern=args.grep, show_all_words=args.show_all_words,
+            cross_tag=args.cross_tag)
         default_out = "topics_report.md"
 
     print(report)

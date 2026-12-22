@@ -85,7 +85,7 @@ def test_sharpness_separates_sharp_from_flat(tmp_path):
 
 def test_report_renders_and_flags_starvation(tmp_path):
     _make_run(tmp_path)
-    rep = it.build_report(tmp_path, top_topics=10, top_loadings=3, t_words=5)
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=5)
     assert "Topics view" in rep
     assert "node1" in rep and "Node topics" in rep
     # self-weight column shows the node's own-topic readout weight (+2.000)
@@ -107,7 +107,7 @@ def test_prefers_real_readout_heads_over_cofit(tmp_path):
     V[2, 3] = 9.0
     np.savez(tmp_path / "readout_heads_gated_pc.npz",
              V=V, b_raw=b, degenerate=degen)
-    rep = it.build_report(tmp_path, top_topics=10, top_loadings=3, t_words=5)
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=5)
     assert "readout_heads_gated_pc.npz" in rep and "raw-θ decoder" in rep
     # no checkpoint present -> loadings fall back to raw V, caveated
     assert "INFLATED" in rep
@@ -132,7 +132,7 @@ def test_loadings_prefer_standardized_ckpt_over_raw_heads(tmp_path):
     np.savez(tmp_path / "readout_ckpt_gated_pc.npz",
              W_std=W, b_std=np.zeros(C), iter=np.int64(200),
              fingerprint=np.str_("fp"))
-    rep = it.build_report(tmp_path, top_topics=10, top_loadings=3, t_words=5)
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=5)
     # decoder is the raw heads, but loadings come from the standardized ckpt
     assert "raw-θ decoder" in rep and "standardized W_std from ckpt iter 200" in rep
     assert "+1.500" in rep and "99999" not in rep   # modest std weight, not exploded raw
@@ -146,7 +146,7 @@ def test_falls_back_to_checkpoint_when_no_heads(tmp_path):
     np.savez(tmp_path / "readout_ckpt_gated_pc.npz",
              W_std=W, b_std=np.zeros(C), iter=np.int64(120),
              fingerprint=np.str_("fp"))
-    rep = it.build_report(tmp_path, top_topics=10, top_loadings=3, t_words=5)
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=5)
     assert "readout_ckpt_gated_pc.npz" in rep
     assert "checkpoint iter 120" in rep
     assert "+4.000" in rep
@@ -160,7 +160,7 @@ def test_vocab_words_named_when_map_given(tmp_path):
     names = tmp_path / "names.csv"
     names.write_text("concept_id,concept_name\n"
                      + "\n".join(f"{200+i},concept_{i}" for i in range(10)))
-    rep = it.build_report(tmp_path, top_topics=10, top_loadings=3, t_words=5,
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=5,
                           vocab_path=tmp_path / "vocab.json", names_path=names)
     assert "Top 5 concepts" in rep
     # words render as per-domain sub-bullets under each node bullet (fixture
@@ -187,7 +187,7 @@ def test_tree_tour_indents_by_depth(tmp_path):
             "vocab_maps": [{str(200 + i): i for i in range(10)},
                            {str(300 + i): i for i in range(10)}]}
     (tmp_path / "meta.json").write_text(json.dumps(meta))
-    rep = it.build_report(tmp_path, top_topics=10, top_loadings=3, t_words=5,
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=5,
                           bundle_meta_path=tmp_path / "meta.json", tour_per_depth=2)
     assert "Tree tour" in rep
     # depth marker + depth-proportional indentation (node2 is at depth 2 -> engine
@@ -215,7 +215,7 @@ def test_bundle_meta_gives_depth_and_words(tmp_path):
     assert depths[1] == 1 and depths[2] == 2 and depths[3] == 3
     assert depths[4] == 2 and depths[5] == 2
 
-    rep = it.build_report(tmp_path, top_topics=10, top_loadings=3, t_words=5,
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=5,
                           bundle_meta_path=tmp_path / "meta.json", sort_by="depth")
     assert "depth" in rep and "Sharpness by depth" in rep
     # words render straight from the meta's vocab_maps (no separate --vocab-map)
@@ -265,14 +265,14 @@ def test_sibling_redundancy_flags_uniform_collapse(tmp_path):
     # the identical pair pushes max fed-cos to ~1
     assert root["max_cos_fed"] > 0.99
 
-    rep = it.build_report(tmp_path, top_topics=10, top_loadings=3, t_words=3,
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=3,
                           bundle_meta_path=tmp_path / "meta.json", redundancy=10)
     assert "Sibling redundancy" in rep and "uniform collapse" in rep
 
 
 def test_grep_looks_up_named_nodes(tmp_path):
     _make_run(tmp_path)  # nodes node1/node2/node3
-    rep = it.build_report(tmp_path, top_topics=10, top_loadings=3, t_words=3,
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=3,
                           grep_pattern="node2")
     assert "Matched nodes" in rep and "`--grep node2`" in rep
     # node2 present in the matched section, node1/node3 not forced in by grep
@@ -288,7 +288,7 @@ def test_wrong_bundle_meta_is_flagged(tmp_path):
            "vocab_maps": [{str(700 + i): i for i in range(7)},
                           {str(800 + i): i for i in range(7)}]}
     (tmp_path / "bad_meta.json").write_text(json.dumps(bad))
-    rep = it.build_report(tmp_path, top_topics=10, top_loadings=3, t_words=5,
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=5,
                           bundle_meta_path=tmp_path / "bad_meta.json")
     assert "WARNING" in rep and "DIFFERENT bundle" in rep
     assert "vocab sizes" in rep
@@ -320,7 +320,7 @@ def test_digest_is_compact_and_marks_cliff(tmp_path):
                           bundle_meta_path=tmp_path / "meta.json")
     assert "digest" in dig and "fed exemplars" in dig
     # the compact block is far smaller than the verbose report on the same fit
-    rep = it.build_report(tmp_path, top_topics=10, top_loadings=3, t_words=5,
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=10, top_loadings=3, t_words=5,
                           bundle_meta_path=tmp_path / "meta.json")
     assert len(dig) < len(rep) / 2
     # depth rollup present; depth 2 is all-flat -> cliff marker + verdict there
@@ -360,7 +360,7 @@ def test_single_domain_lambda_key(tmp_path):
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     npz, _ = it.load_run(tmp_path)
     assert len(it.domain_lambdas(npz)) == 1
-    rep = it.build_report(tmp_path, top_topics=5, top_loadings=2, t_words=3)
+    rep = it.build_report(tmp_path, show_all_words=True, top_topics=5, top_loadings=2, t_words=3)
     assert "node topics" in rep.lower()
 
 
