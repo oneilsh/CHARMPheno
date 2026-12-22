@@ -184,18 +184,22 @@ Gene receipt (pooled): 429,168 participants, 6,654 genes in, gene vocabulary 3,7
   | 0189 (no genes) | 145 | 41 | 14 | 0 |
   | 0190 (genes, attach-only) | 147 | 41 | 12 | 133 (107) |
 
-  Without genes, 145 of 200 background topics already hold little evidence. With
-  genes the evidence distribution barely moves, so genes mostly fill topics that
-  were nearly unused rather than taking ones doing clinical work. The other 26
-  carved topics carry real evidence with a gene attached. Carving doubles against 0188
+  Evidence is the topic's posterior pseudo-count mass. Below 5e4 is small, not
+  unused: about 3.5e4 token assignments each, with an effective vocabulary of about
+  50, so these are small, sharp background patterns. With genes the evidence
+  distribution barely moves, so genes attach to the smaller background topics
+  without taking clinical evidence from them. The other 26 carved topics are
+  larger ones with a gene attached. Carving doubles against 0188
   because gene tokens no longer have documents of their own: each must be explained
   inside a clinical document, and a sparsely used background topic is the cheapest
   place for it. The root topic ("human disease") collects the common
   recessive-carrier genes (ABCA4, CFTR, USH2A, PKHD1, PAH, TYR). Background gene
   rows are noise for description; hide them in any descriptor view. Zygosity and
   carrier filtering stay deferred: the readout cost is not in the background.
-  Separately, about three quarters of the 200 background topics are nearly unused
-  even without genes; `n_bg` may be oversized (not tested).
+  These counts do not show that `n_bg` is oversized: small background topics are
+  still readout features, and background width moved the root head before
+  ([insight 0095](../insights/0095-under-the-stacked-head-the-topic-side-is-second-order-four-topic-sides-decode-within-002-the-blend-restores-the-root-head-0811-and-tpn1-is-the-legible-choice.md):
+  1,200 strata took it from 0.781 to 0.811).
 
 **By DisMech category** (`compare_incident_runs.py --by-category`, new diagnoses,
 paired): only 14 Mendelian or Genetic nodes reach 20 incident positives in both
