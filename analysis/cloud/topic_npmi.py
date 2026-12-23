@@ -137,8 +137,10 @@ def run_npmi_cross(train_df, run_dir, *, lay, lams, eta, n_bg, int2cid, names,
             node=(None if u is None else int(u)), cid=cid,
             name=(names.get(cid) if cid is not None else None),
             depth=(lay.depth(u) if u is not None else -1),
-            # "nothing shown": no word passes the credible bound (either failure below)
-            thin_domains=[m for m, b in enumerate(backings) if bool(b.thin[k])],
+            # "nothing shown" (thin or no-credible; the key predates spark-vi #27 and
+            # keeps this meaning so earlier cross JSONs read the same)
+            thin_domains=[m for m, b in enumerate(backings)
+                          if not bool(b.shown[k].any())],
             # no word reaches the 20-token data floor
             thin_data_domains=[m for m, st in enumerate(states) if bool(st[0][k])],
             # data present, but no word clears the corpus-rate bound

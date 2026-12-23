@@ -16,7 +16,10 @@ change is listed here.
 - `spark_vi.eval.topic.credible_words(lam, eta, q=0.05, min_data=20)`: which words of a
   topic-word row the data backs, per vocabulary domain. A word is shown when it has
   at least `min_data` expected tokens and the lower `q` quantile of its marginal
-  Beta weight in the row exceeds its corpus rate; a row with no word shown is thin.
+  Beta weight in the row exceeds its corpus rate. Each row is exactly one of `thin`
+  (no word has `min_data` expected tokens: too little data), `no_credible` (enough
+  data, but no word over its corpus rate: the row mirrors the corpus), or shown
+  (#27). `min_data` must be positive.
 - `DagGatedLDAModel.nodeStatistics` and `dropUnsupportedNodes` take
   `supportDomains` (domain indices, default None = all): the domains whose
   support fraction decides whether a node's block is flat. A domain that only

@@ -598,10 +598,8 @@ def topic_word_lines(t, lams, inv_maps, names, name_by_id, dom_names, t_words,
         inv = inv_maps[d] if (inv_maps and d < len(inv_maps)) else None
         dom = dom_names[d] if d < len(dom_names) else f"dom{d}"
         b = backing[d] if (backing is not None and d < len(backing)) else None
-        if b is not None and bool(b.thin[t]):
-            from row_meaning import row_states
-            td = bool(row_states(b)[0][t])
-            why = "thin" if td else "no word above its corpus rate"
+        if b is not None and not bool(b.shown[t].any()):
+            why = "thin" if bool(b.thin[t]) else "no word above its corpus rate"
             out.append(f"{indent}  - **{dom}:** _(row hidden: {why})_")
             continue
         hid = []

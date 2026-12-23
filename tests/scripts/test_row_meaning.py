@@ -131,7 +131,7 @@ def test_thin_rows_are_not_cant_tell_and_two_domain_topics_are_not_flagged(tmp_p
     (d / "npmi_cross.json").write_text(json.dumps({"top_n": 7, "rows": [a, b]}))
     out = rm.score_run(d)
     m = out["cross"]["node"]["domains"]["measurement"]
-    assert m["rows_thin_not_scored"] == 1 and m["rows_cant_tell"] == 1
+    assert m["rows_nothing_shown_not_scored"] == 1 and m["rows_cant_tell"] == 1
     c = out["cross"]["node"]["domains"]["condition"]
     assert c["rows_scorable"] == 2 and c["rows_flaggable"] == 1
     assert out["top_n"] == 7

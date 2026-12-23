@@ -14,7 +14,21 @@ Beta(λ_kmw, Λ_km − λ_kmw), with Λ_km the row's λ sum. A word is *shown* w
 Rule 2 alone is not enough: a mean-field posterior is narrower than the true
 posterior (overconfident), so the credible bound is lenient. `min_data` is the
 absolute backstop: a word or row with only a handful of tokens behind it is never
-shown, however sharp its λ looks. A row with no word shown is *thin*.
+shown, however sharp its λ looks.
+
+Every row falls in exactly one of three states, and they mean different things:
+
+- **thin**: no word of the row carries `min_data` expected tokens. The row is mostly
+  prior; the fit has not learned it, so it says nothing either way. The floor is per
+  word, so a row whose data is spread thinly over many words (60 tokens as 15 + 15 +
+  15 + 15) is thin, too: no single word is backed.
+- **no_credible**: some word clears the floor, but none is over-represented against
+  its corpus rate. The row is fed but mirrors the corpus (a row of generic, frequent
+  words): it is learned, and what it learned is not specific to the topic.
+- **shown**: at least one word passes both rules (`shown.any(axis=1)`).
+
+A score that pools "rows hidden" should report thin and no_credible apart: the first
+is a power problem (too few tokens reach the row), the second a specificity problem.
 
 Domain-neutral: it needs only λ (one (K, V) array, or a dict of per-domain arrays) and
 the Dirichlet prior η (a scalar, or one value per domain).
@@ -34,13 +48,19 @@ class RowBacking:
     shown: (K, V_m) bool, the words the data backs in each topic row.
     word_data: (K, V_m) λ − η floored at 0 (expected tokens behind each word).
     row_data: (K,) sum of word_data over the row.
-    thin: (K,) bool, True when no word of the row is shown.
+    thin: (K,) bool, True when no word of the row has `min_data` expected tokens
+        (not enough data to say anything).
+    no_credible: (K,) bool, True when the row is not thin but no word is shown
+        (enough data, but nothing over its corpus rate).
     corpus_rate: (V_m,) each word's share of the domain's total data over all topics.
+
+    Each row is exactly one of `thin`, `no_credible`, or `shown.any(axis=1)`.
     """
     shown: np.ndarray
     word_data: np.ndarray
     row_data: np.ndarray
     thin: np.ndarray
+    no_credible: np.ndarray
     corpus_rate: np.ndarray
 
 
@@ -48,8 +68,12 @@ def credible_words(lam, eta, *, q=0.05, min_data=20.0):
     """One `RowBacking` per vocabulary domain of `lam` (see the module docstring).
 
     `lam`: a (K, V) array or a per-domain dict of (K, V_m) arrays. `eta`: the prior
-    as a scalar or one value per domain (required: λ − η is the data). `q` is the
-    credible tail (default 0.05); `min_data` the expected-token floor per word."""
+    as a scalar or one value per domain (required: λ − η is the data); per-domain
+    values follow the order of `sharpness.lambda_domains` (a dict's keys sorted as
+    integers). `q` is the credible tail (default 0.05); `min_data` the expected-token
+    floor per word, which must be positive (at 0, words with no data would qualify)."""
+    if min_data <= 0:
+        raise ValueError(f"min_data must be positive, got {min_data}")
     if eta is None:
         raise ValueError("credible_words needs eta (the topic-word prior): "
                          "lambda minus eta is the data")
@@ -73,6 +97,8 @@ def credible_words(lam, eta, *, q=0.05, min_data=20.0):
             b = np.broadcast_to(row_mass, d.shape)[rows, cols] - a
             lower = _beta.ppf(q, a, np.maximum(b, 1e-12))
             shown[rows, cols] = lower > rate[cols]
+        thin = ~cand.any(axis=1)
         out.append(RowBacking(shown=shown, word_data=data, row_data=data.sum(axis=1),
-                              thin=~shown.any(axis=1), corpus_rate=rate))
+                              thin=thin, no_credible=~thin & ~shown.any(axis=1),
+                              corpus_rate=rate))
     return out

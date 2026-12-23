@@ -3,8 +3,10 @@
 Two checks, pooled into one score per run (spec
 docs/superpowers/specs/2026-12-22-domain-row-meaning-design.md):
   * data backing: `spark_vi.eval.topic.credible.credible_words` says which words of a
-    row the data supports; a row with none is thin, and a top-10 slot holding an
-    unbacked word is a hidden word.
+    row the data supports. A row with no word shown is either thin (no word reaches
+    the data floor: too little data) or no-credible (enough data, nothing over its
+    corpus rate: it mirrors the corpus); spark-vi's `RowBacking` reports both. A
+    top-N slot of a row that is not thin holding an unbacked word is a hidden word.
   * cross-domain coupling: `npmi_cross[_<tag>].json` (topic_npmi.run_npmi_cross,
     written by `dag_gated_readout --npmi-cross`) says whether a row's words co-occur
     with the topic's other rows' words beyond chance.
@@ -61,19 +63,13 @@ def _share(a, b):
 
 
 def row_states(b):
-    """(thin_data, no_credible), each (K,) bool, from one domain's `RowBacking`.
+    """(thin, no_credible), each (K,) bool, from one domain's `RowBacking`.
 
-    thin_data: no word of the row reaches the data floor (λ − η >= EGRESS_FLOOR); the
-    row learned nothing there. no_credible: the row has data but none of its words
-    clears the credible bound over the corpus rate (`credible_words` calls both
-    `thin`, meaning "nothing shown"). A backing without `word_data` falls back to
-    `thin` for thin_data."""
-    wd = getattr(b, "word_data", None)
-    if wd is None:
-        td = np.asarray(b.thin, dtype=bool)
-    else:
-        td = ~(np.asarray(wd) >= EGRESS_FLOOR).any(axis=1)
-    return td, np.asarray(b.thin, dtype=bool) & ~td
+    thin: no word of the row reaches the data floor (λ − η >= min_data); the row
+    learned nothing there. no_credible: the row has data, but no word clears the
+    credible bound over its corpus rate. spark-vi computes both (`credible_words`,
+    spark-vi #27); a row with neither has at least one shown word."""
+    return np.asarray(b.thin, dtype=bool), np.asarray(b.no_credible, dtype=bool)
 
 
 def _cross_path(run_dir, tag):
@@ -142,7 +138,8 @@ def _aggregate(meta, entries):
             for m in range(ndom):
                 def cpl(r, m=m):
                     return r["coupling_all"].get(str(m), r["coupling_all"].get(m, float("nan")))
-                # `thin_domains` from the cross run means "nothing shown"
+                # `thin_domains` in the cross JSON means "nothing shown" (thin or
+                # no-credible): such a row has no words to pair, so it is not scored
                 thin = [r for r in rs if m in r.get("thin_domains", [])]
                 live = [r for r in rs if m not in r.get("thin_domains", [])]
                 scorable = [r for r in live if cpl(r) is not None and not math.isnan(cpl(r))]
@@ -153,7 +150,7 @@ def _aggregate(meta, entries):
                     rows_scorable=len(scorable), rows_flaggable=len(flaggable),
                     rows_uncoupled=unc, rows_uncoupled_share=_share(unc, len(flaggable)),
                     rows_cant_tell=len(live) - len(scorable),
-                    rows_thin_not_scored=len(thin))
+                    rows_nothing_shown_not_scored=len(thin))
             cross[g] = dict(
                 domains=per, topics=len(rs),
                 topics_uncoupled=int(sum(bool(r["topic_uncoupled"]) for r in rs)),
@@ -186,7 +183,7 @@ def _lines(title, agg, top_n):
             for dn, v in c["domains"].items():
                 L.append(f"    {dn}: {v['rows_uncoupled']}/{v['rows_flaggable']} rows "
                          f"uncoupled · {v['rows_cant_tell']} can't tell · "
-                         f"{v['rows_thin_not_scored']} nothing shown, not scored")
+                         f"{v['rows_nothing_shown_not_scored']} nothing shown, not scored")
         L.append("- note: a row is flagged uncoupled only in topics with 3+ scorable "
                  "domains; two-domain topics are flagged as a whole (topics uncoupled). "
                  f"Pairs need a joint count >= {EGRESS_FLOOR}, so rare-word pairs read "
