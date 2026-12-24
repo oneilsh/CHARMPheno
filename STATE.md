@@ -1,17 +1,17 @@
 # STATE
 
-Last update: 2026-12-22. Branch: `claude/dismech-ribbon`.
+Last update: 2026-12-24. Branch: `claude/dismech-ribbon`.
 
 ## Experiment queue (run in this order)
 
 | # | what | status | launch |
 |---|---|---|---|
-| [0192](docs/experiments/0192-row-meaning-readout.md) | row-meaning re-readout of 0188-0191 (no refit) | **running** (launched 2026-12-22) | doc's Run block |
-| [0193](docs/experiments/0193-per-doc-mean-prior-k1.md) | refit 0190 with prior k = 1 (smoothing vs fewer features, after 0191) | planned, queued behind 0192 | doc's Run block |
+| [0192](docs/experiments/0192-row-meaning-readout.md) | row-meaning re-readout of 0188-0191 (no refit) | done 2026-12-23; results written (controls k/13 pending) | — |
+| [0193](docs/experiments/0193-per-doc-mean-prior-k1.md) | refit 0190 with prior k = 1 (smoothing vs fewer features, after 0191) | **next**: launch now | doc's Run block |
 
 Later candidates, not planned: n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch.
 
-Do not `git pull` on the cluster while 0192 runs: its steps read the checked-out code as they go.
+The cluster was recreated (checkout back on `main`): the preamble is needed, and 0193 rebuilds the bundle cache (`case-finding-cache MISS`).
 
 ## Active work
 
@@ -38,10 +38,13 @@ Do not `git pull` on the cluster while 0192 runs: its steps read the checked-out
 
 ## Cluster
 
-0192 running: `$RUNS_DIR/0192-row-meaning-readout/job_log.md` (per run: `<run>/npmi_cross_job_log.md`). 0188 runs first and is the end-to-end smoke test of `--npmi-cross`.
+0193 to launch (see its doc). Run dirs: 0188-0192 under `$RUNS_DIR`.
 
 ## Exact next step
 
-When `### DONE 0192`: paste the job log; write 0192 Results (pooled shares per run, the two compares; count the k/13 controls by hand from `0190-gene-domain-total-floor/controls_0192.md`). Then launch 0193 from its doc.
+1. Maintainer pastes the 0190 controls gene rows (from `controls_0192.md`); fill the k/13 line in the 0192 Results.
+2. Launch 0193; when `### DONE 0193`, write Results against 0190 and 0191 (prediction gain vs nodes lost; row-meaning compare).
 
-Last pushed commit: see the commit that adds 0193 (after 2f6dc650).
+0192 findings: background gene rows 88% uncoupled in 0188 → 39% in 0190 (eligibility fix cleaned carving); clinical rows ~never uncoupled; k = 20 makes measurement/drug rows thin (+35/+31 pp on shared nodes).
+
+Last pushed commit: the 0192 results commit (after 2b1f77ad).
