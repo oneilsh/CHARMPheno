@@ -105,7 +105,16 @@ Rows with data but nothing over the corpus rate are essentially absent (0 in
   is a lower bound.
 - *Node gene rows:* 86.5% of node topics have a thin gene row (too few carriers
   reach the node). Of the 389 that are scorable, 30% are uncoupled (0188: 60%).
-  Positive controls: counted by hand from `controls_0192.md` (pending).
+  Positive controls (0190, default backed view, counted by hand from
+  `controls_0192.md`): of 18 matched control nodes, 7 show a gene row and every one
+  of them puts the expected gene first (BRCA2, BRCA1, MYBPC3 with MYH7, LDLR, PKD1
+  with PKD2 in both polycystic nodes, FBN1); none is flagged uncoupled. The other 11
+  gene rows are hidden as thin. That includes the two controls the raw view already
+  read as weak or noise (dilated cardiomyopathy's TTN, G6PD deficiency). It also
+  includes real signals below the 20-token floor that the raw view read correctly:
+  hemophilia A's F8, LDLR in familial hypercholesterolemia type 1, and BRCA1 in
+  female breast carcinoma. The rule shows no wrong gene; what it costs is recall, at
+  the floor egress already requires.
 - *Clinical rows are coupled:* 0–6 uncoupled clinical rows per run out of about
   1,700 scorable per domain. Cross-domain coupling singles out the gene domain, as
   intended.

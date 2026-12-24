@@ -6,7 +6,7 @@ Last update: 2026-12-24. Branch: `claude/dismech-ribbon`.
 
 | # | what | status | launch |
 |---|---|---|---|
-| [0192](docs/experiments/0192-row-meaning-readout.md) | row-meaning re-readout of 0188-0191 (no refit) | done 2026-12-23; results written (controls k/13 pending) | — |
+| [0192](docs/experiments/0192-row-meaning-readout.md) | row-meaning re-readout of 0188-0191 (no refit) | done 2026-12-23; results written | — |
 | [0193](docs/experiments/0193-per-doc-mean-prior-k1.md) | refit 0190 with prior k = 1 (smoothing vs fewer features, after 0191) | **next**: launch now | doc's Run block |
 
 Later candidates, not planned: n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch.
@@ -42,8 +42,7 @@ The cluster was recreated (checkout back on `main`): the preamble is needed, and
 
 ## Exact next step
 
-1. Maintainer pastes the 0190 controls gene rows (from `controls_0192.md`); fill the k/13 line in the 0192 Results.
-2. Launch 0193; when `### DONE 0193`, write Results against 0190 and 0191 (prediction gain vs nodes lost; row-meaning compare).
+1. Launch 0193 (if not yet); when `### DONE 0193`, write Results against 0190 and 0191 (prediction gain vs nodes lost; row-meaning compare).
 
 0192 findings: background gene rows 88% uncoupled in 0188 → 39% in 0190 (eligibility fix cleaned carving); clinical rows ~never uncoupled; k = 20 makes measurement/drug rows thin (+35/+31 pp on shared nodes).
 
