@@ -2,6 +2,12 @@
 
 Last update: 2026-12-25. Branch: `claude/dismech-ribbon`.
 
+## Repository integrity review
+
+- [Audit of the tree at `6d842173`](docs/reports/2026-12-25-repository-integrity-audit.md). Git records repeated misleading sign-off entries. The evidence examined does not establish malicious intent.
+- Open scientific questions concern the subgroup denominators in 0191 / insight 0110 and the membership check behind 0190 and 0193. Read the audit before citing those claims. Verification requires the run artifacts inside the approved workspace.
+- Only the audit report and this pointer changed during the review. The report records the synthetic checks and local unit-suite blockers.
+
 ## Experiment queue
 
 | # | what | status |
@@ -33,7 +39,7 @@ Nothing queued. Candidates (none approved; the maintainer picks):
 - `--digest` is a raw view (banner); workspace-only.
 - "Uncoupled" is a lower bound (joint-count floor 20); "coupled" leans optimistic.
 - Commands use `RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs` (works on cluster and workspace VM).
-- Use `scripts/jobs/paired_doc_set.py` for document-set matching. Makefile `ID=` takes integers without a leading zero.
+- Use `scripts/jobs/paired_doc_set.py` to compare cohort sizes. Its MATCHES verdict establishes equal counts only. Makefile `ID=` takes integers without a leading zero.
 - A fresh cluster clones `main`: use the preamble; the bundle cache rebuilds (`case-finding-cache MISS`).
 
 ## Cluster
@@ -44,4 +50,4 @@ None running (maintainer on a workspace VM). Run dirs 0188-0193 under `$RUNS_DIR
 
 Ask the maintainer which candidate to run. If the readout head test: write exp 0194 as a readout-only re-read of 0190 (pattern: `docs/experiments/0159-gated-npmi-on-0153-0158.md`, job like `scripts/jobs/exp_0192.sh`) sweeping `--readout-l2` (e.g. 100 / 300 / 1000) with `--readout-stacked --readout-hierarchy mondo --readout-nodes analysis/cloud/label_sets/dismech_ribbon.tsv --prev-history`, each into its own tag, then `compare_incident_runs.py` against 0190 at l2 100.
 
-Last pushed commit: this STATE commit (after ba3e4b65).
+Last pushed commit before the audit checkpoint: `6d842173`.
