@@ -1,17 +1,17 @@
 # STATE
 
-Last update: 2026-12-24. Branch: `claude/dismech-ribbon`.
+Last update: 2026-12-25. Branch: `claude/dismech-ribbon`.
 
 ## Experiment queue (run in this order)
 
 | # | what | status | launch |
 |---|---|---|---|
 | [0192](docs/experiments/0192-row-meaning-readout.md) | row-meaning re-readout of 0188-0191 (no refit) | done 2026-12-23; results written | — |
-| [0193](docs/experiments/0193-per-doc-mean-prior-k1.md) | refit 0190 with prior k = 1 (smoothing vs fewer features, after 0191) | **next**: launch now | doc's Run block |
+| [0193](docs/experiments/0193-per-doc-mean-prior-k1.md) | refit 0190 with prior k = 1 (smoothing vs fewer features, after 0191) | finished 2026-12-24/25 (per maintainer); **results not yet written** | — |
 
 Later candidates, not planned: n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch.
 
-The cluster was recreated (checkout back on `main`): the preamble is needed, and 0193 rebuilds the bundle cache (`case-finding-cache MISS`).
+No cluster right now (fresh workspace VM). Run dirs live on the persistent `runs` disk; reading logs needs no cluster.
 
 ## Active work
 
@@ -38,12 +38,21 @@ The cluster was recreated (checkout back on `main`): the preamble is needed, and
 
 ## Cluster
 
-0193 to launch (see its doc). Run dirs: 0188-0192 under `$RUNS_DIR`.
+None running. Run dirs 0188-0193 under `$RUNS_DIR` (`/home/dataproc/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs`).
 
 ## Exact next step
 
-1. Launch 0193 (if not yet); when `### DONE 0193`, write Results against 0190 and 0191 (prediction gain vs nodes lost; row-meaning compare).
+Maintainer pastes the trimmed 0193 job log (the awk command in the 0193 doc's Run
+section; no cluster needed). Then write 0193 Results
+against 0190 and 0191:
+- kept nodes / flat blocks (0190: 2,879 / 42; 0191: 1,564 / 1,357);
+- new-diagnosis gain on shared nodes vs nodes lost (0191: +0.0088 at 1,315 lost);
+- row-meaning compare 0190 -> 0193 on shared nodes (0191 thinned measurement/drug
+  rows +35/+31 pp);
+- controls and background carving (raw view).
+Verdict: smoothing (gain kept with few nodes lost: k = 1 candidate reference) vs
+fewer features (gain tracks nodes lost: look at the readout head penalty instead).
 
 0192 findings: background gene rows 88% uncoupled in 0188 → 39% in 0190 (eligibility fix cleaned carving); clinical rows ~never uncoupled; k = 20 makes measurement/drug rows thin (+35/+31 pp on shared nodes).
 
-Last pushed commit: the 0192 results commit (after 2b1f77ad).
+Last pushed commit: this STATE commit (after 8fb6eaae).

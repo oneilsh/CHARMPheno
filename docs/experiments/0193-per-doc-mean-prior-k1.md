@@ -126,9 +126,26 @@ nohup bash scripts/jobs/exp_0193.sh > "$L" 2>&1 &
 sleep 5; ls -la "$L"; tail -f "$L"
 ```
 
+Trimmed log for the write-up. It skips the base run's receipts and memory hints and
+the "unpaired" compare lines, and keeps only the named controls' gene rows. It needs
+no cluster:
+
+```bash
+export RUNS_DIR=/home/dataproc/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+L="$RUNS_DIR/0193-per-doc-mean-prior-k1/job_log.md"
+awk '/^### / { skip = ($0 ~ /^### (Receipts 0190|Driver peak-memory)/); ctrl = ($0 ~ /^### Positive controls/); print; next }
+     skip { next }
+     /^  unpaired/ { next }
+     ctrl { if ($0 ~ /^ *- \*\*(condition|measurement|drug):\*\*/) next;
+            if ($0 ~ /^ *- \*\*gene:\*\*/) { if (keep) print "    " substr($0, 1, 200); next }
+            h = $0; sub(/ — .*/, "", h); keep = (h ~ /polycystic kidney|hypercholesterol|hypertrophic cardiomyopath|dilated cardiomyopath|Marfan|hemophilia A|ovarian cancer|breast carcinoma|G6PD/) && !(h in seen); if (keep) { seen[h] = 1; print substr($0, 1, 140) }; next }
+     { print substr($0, 1, 260) }' "$L"
+```
+
 ## Run log
 
 - 2026-12-22. Planned (queued behind exp 0192).
+- 2026-12-24. Launched after 0192; finished per the maintainer (results pending).
 
 ## Results
 
