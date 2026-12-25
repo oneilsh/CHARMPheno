@@ -36,3 +36,11 @@ explanations fit:
 **Implication.** Prior strength trades description and coverage against predictive
 smoothness. Judge it with both the kept-node count and the paired readouts, never
 one alone. An intermediate k separates the two explanations.
+
+**Update (exp 0193, k = 1, 2026-12-25).** k = 1 kept 2,643 nodes (278 flat before
+the drop) and left new-diagnosis AUC unchanged on 829 shared nodes (median −0.0005,
+400/829). It also thinned the condition and drug rows by about 10 pp (exp 0192's
+row checks). The prior buys no prediction between `inv_vocab` and k = 1, and
+0191's gain shows up only once half the node topics are gone. That favours the
+fewer-features explanation; the lever to test next is the readout head (penalty
+or feature set), not the prior. `inv_vocab` stays the reference prior.

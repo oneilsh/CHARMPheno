@@ -140,5 +140,4 @@ their corpus rate. Background rows lose 0–3% of their clinical words.
 - they show that a strong flat prior (k = 20) costs descriptions on the nodes it
   keeps.
 
-The open question from 0191 moves to 0193 (k = 1): whether some of the prediction
-gain can be had without losing the measurement and drug rows.
+The open question from 0191 moved to 0193 (k = 1). There, prediction did not move, and the condition and drug rows thinned by about 10 pp, so `inv_vocab` stays.

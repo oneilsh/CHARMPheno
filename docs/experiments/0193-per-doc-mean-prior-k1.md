@@ -1,7 +1,7 @@
 ---
 id: 193
 slug: per-doc-mean-prior-k1
-status: planned
+status: done
 model_class: dag_gated
 cohort: population_mondo_all
 cohort_def: population_mondo_all
@@ -145,8 +145,49 @@ awk '/^### / { skip = ($0 ~ /^### (Receipts 0190|Driver peak-memory)/); ctrl = (
 ## Run log
 
 - 2026-12-22. Planned (queued behind exp 0192).
-- 2026-12-24. Launched after 0192; finished per the maintainer (results pending).
+- 2026-12-24. Launched after 0192 (bundle cache rebuilt on the new cluster); `### DONE 0193`, 0 WARNs (fit 6,734 s).
 
 ## Results
 
-Pending.
+`DOCUMENT SET: MATCHES 0190` (284,710 fit documents, 71,013 test persons). η as
+resolved: [0.01714, 0.009842, 0.02131, 0.0003652].
+
+**Verdict: no gain, some cost. k = 1 is not a reference candidate; `inv_vocab` stays.**
+
+| | 0190 (inv_vocab) | 0193 (k = 1) | 0191 (k = 20) |
+|---|--:|--:|--:|
+| node blocks flat before the drop (> 0.9) | 42 | 278 | 1,357 |
+| nodes kept | 2,879 | 2,643 | 1,564 |
+| flat among nodes with support 1,000–5,000 | 0 / 724 | 55 / 724 | 243 / 724 |
+| starved node topics, last trace | 0 | 5.2% | 46.0% |
+| detection, root / stacked (AUC) | 0.8206 | 0.8217 | 0.8200 |
+| ranking within parent cohort (macro AUC; not paired) | 0.7405 (962) | 0.7428 (926) | 0.7625 (692) |
+| new diagnoses, stacked, median B − A on shared nodes | — | −0.0005 (400/829) | +0.0088 (475/650) |
+| new diagnoses, flat, median B − A | — | −0.0000 (401/829) | +0.0072 (433/650) |
+| Mendelian or Genetic, stacked | — | +0.0048 (7/13) | +0.0234 (6/9) |
+
+- **Prediction:** null. New-diagnosis AUC is flat in every band of incident
+  positives (−0.003 to +0.002). Detection and ranking move by about 0.001–0.002.
+  Paired NPMI is flat (condition −0.002 all-documents, drug 0).
+- **Coverage:** 236 nodes lost (278 flat before the drop). The losses now reach
+  nodes with 1,000–5,000 supporting documents (55 of 724). Starvation reappears
+  after the full gate (0 at iteration 60, 5.2% by 140): the same feedback as 0191,
+  much weaker.
+- **Descriptions** (row meaning, paired on 2,626 shared nodes, 0190 → 0193): thin
+  condition rows +10.0 pp, thin drug rows +10.7 pp, thin measurement rows +6.4 pp.
+  Hidden words and uncoupled rows barely move; background gene hidden words
+  +13.6 pp. Background gene carving (raw view, top gene ≥ 0.3): 160 of 200 against
+  133.
+- **Positive controls** (raw view) hold. PKD1, LDLR (both hypercholesterolemia
+  nodes), MYBPC3, FBN1, F8, BRCA1 and BRCA2 come first. "Marfan and Marfan-related
+  disorder" puts SMAD3 first. Dilated cardiomyopathy has TTN second, behind BBS1.
+
+**Reading (insight 0110, updated).** Between `inv_vocab` (k ≈ 0.01–0.03) and k = 1
+the prior buys nothing for prediction, yet already costs nodes and descriptions.
+0191's gain appears only at k = 20, where half the node topics are gone. That
+pattern fits the fewer-features explanation better than smoothing: the node heads
+did better with about 1,760 inputs than with about 3,080. Smoothing that only pays
+off once half the topics starve cannot be told apart from losing those topics.
+The next test belongs on the readout side, with no refit: re-read 0190 with a
+stronger per-node head penalty, or a reduced feature set, and see whether
+new-diagnosis AUC moves the way 0191's did.
