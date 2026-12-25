@@ -10,6 +10,7 @@ Last update: 2026-12-25. Branch: `claude/dismech-ribbon`.
 | [0193](docs/experiments/0193-per-doc-mean-prior-k1.md) | 0190 refit with prior k = 1 | done; results written: no gain, costs 236 nodes |
 
 Nothing queued. Candidates (none approved; the maintainer picks):
+
 - **Readout head test (proposed next, no refit):** re-read 0190 with a stronger per-node head penalty (`--readout-l2`, now 100) or a reduced feature set, to test whether 0191's new-diagnosis gain came from fewer features (insight 0110 update).
 - n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch.
 
