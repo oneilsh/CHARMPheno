@@ -38,7 +38,7 @@ No cluster right now (fresh workspace VM). Run dirs live on the persistent `runs
 
 ## Cluster
 
-None running. Run dirs 0188-0193 under `$RUNS_DIR` (`/home/dataproc/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs`).
+None running. Run dirs 0188-0193 under `$RUNS_DIR` (`$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs`).
 
 ## Exact next step
 

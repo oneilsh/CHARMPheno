@@ -119,7 +119,7 @@ comparison has 0190's cross-domain file; the fit itself does not depend on 0192.
 
 ```bash
 cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
-export RUNS_DIR=/home/dataproc/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+export RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
 mkdir -p "$RUNS_DIR/0193-per-doc-mean-prior-k1"
 L="$RUNS_DIR/0193-per-doc-mean-prior-k1/job_log.md"
 nohup bash scripts/jobs/exp_0193.sh > "$L" 2>&1 &
@@ -131,7 +131,7 @@ the "unpaired" compare lines, and keeps only the named controls' gene rows. It n
 no cluster:
 
 ```bash
-export RUNS_DIR=/home/dataproc/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+export RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
 L="$RUNS_DIR/0193-per-doc-mean-prior-k1/job_log.md"
 awk '/^### / { skip = ($0 ~ /^### (Receipts 0190|Driver peak-memory)/); ctrl = ($0 ~ /^### Positive controls/); print; next }
      skip { next }
