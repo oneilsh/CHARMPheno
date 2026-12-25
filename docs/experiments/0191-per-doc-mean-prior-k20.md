@@ -188,3 +188,24 @@ proportions on new documents; Asuncion et al. 2009, "On smoothing and inference 
 topic models"); (2) fewer, broader features for the L2-penalised node heads (1,764
 topics against 3,079). An intermediate k that keeps most nodes separates them: the
 gain surviving with few nodes dropped points to (1).
+
+**Were the dropped nodes thin? (added 2026-12-25)** No, mostly not. The 1,315
+nodes 0191 dropped, described as 0190 fitted them (0190's row checks from exp 0192,
+node statistics and new-diagnosis readout; pooled):
+
+| | dropped by 0191 | kept by both |
+|---|--:|--:|
+| nodes | 1,315 | 1,564 |
+| clinical rows with a backed word: 0 / 1 / 2 / 3 | 244 / 326 / 363 / 382 | 4 / 25 / 151 / 1,384 |
+| condition row thin | 23% | 0% |
+| median support / condition data mass | 355 / 253 | 4,310 / 4,330 |
+| median whole-topic NPMI (all documents) | 0.126 | 0.123 |
+| new-diagnosis AUC: nodes with a readout, median | 264, 0.695 | 571, 0.687 |
+| AUC ≥ 0.70 / ≥ 0.75 | 126 / 64 | 247 / 131 |
+
+About 570 of the dropped nodes had at most one backed clinical row, so dropping
+them is a cleanup. The other ~745 had two or three backed rows, were as coherent as
+the kept nodes, and predicted new diagnoses at least as well: real signal thrown
+away. The k = 20 prior drops small nodes (median support 355), not meaningless
+ones. Exp 0193 (k = 1) drops 253 nodes of the same kind on a smaller scale: 132
+with at most one backed clinical row, 121 with two or three.

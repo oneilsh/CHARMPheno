@@ -44,3 +44,12 @@ row checks). The prior buys no prediction between `inv_vocab` and k = 1, and
 0191's gain shows up only once half the node topics are gone. That favours the
 fewer-features explanation; the lever to test next is the readout head (penalty
 or feature set), not the prior. `inv_vocab` stays the reference prior.
+
+**Update (dropped-node audit, 2026-12-25).** Read in 0190, the 1,315 nodes 0191
+dropped split into about 570 with at most one backed clinical row (cleanup) and
+about 745 with two or three backed rows. Those 745 were as coherent (whole-topic
+NPMI 0.126 vs 0.123) and predicted new diagnoses as well (median AUC 0.695 vs 0.687
+on the nodes with a readout) as the nodes 0191 kept. A prior selects nodes by size,
+not by meaning. 0190 itself keeps 248 nodes with no backed clinical row and 351 with
+one. The row checks, not the prior, are the instrument to hide or flag nodes by
+meaning.
