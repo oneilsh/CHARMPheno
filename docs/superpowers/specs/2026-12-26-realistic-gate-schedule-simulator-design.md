@@ -225,6 +225,74 @@ and `balanced` over a new rule.
 - **Committed results.** Results tables and per-node simulator output may be committed
   in full, since they are synthetic. The inputs stay uncommitted and fetched.
 
+## Calls made after the builder check (mine; check these)
+
+The maintainer asked for the build to go ahead without a further round of questions,
+so each of these is my call.
+
+1. **Node-topic structure.**
+   - A node's planted distribution has three parts:
+     - its specific concepts, 60% of its mass;
+     - its shared layer, 30% (interior nodes only; for a leaf this mass goes to specific);
+     - partly shared sets it belongs to, 10%.
+   - Within each part, weights are Dirichlet(1) over its concepts, so moderately spiky.
+   - A labelled document's disease tokens are split equally across its label's closure:
+     each ancestor contributes its shared layer, and the label node contributes its whole
+     distribution.
+   - **Overlap.** A node concept is "common" if it is in the top 500 of the
+     Hugging Face mass. About a third of node concepts are, by construction where
+     needed. This is a fixed world.
+   - **One swept knob.** The shared layer's share is swept {15%, 30%, 45%} in phase 3,
+     so the result's sensitivity to the main realism lever is measured, not tuned.
+2. **Unlabelled documents and what the fit sees.**
+   - 50% of documents are unlabelled (background only), matching a whole-population
+     background.
+   - The fit gets the true labels: no noise, no leakage strip. This simulator is about
+     the schedule, not label quality.
+   - Interior-only documents carry their interior labels only.
+3. **Verdicts.**
+   - **Win condition.** A variant wins if leak or shared-layer capture improves by more
+     than 2 paired standard deviations, *and* the other does not worsen by more than 1
+     paired standard deviation, *and* leaf specific capture does not fall by more than 1
+     paired standard deviation, *and* starved blocks do not rise.
+   - **Phase 2 baseline.** The baseline is `balanced` within the same timing.
+   - **Still in contention after phase 1:**
+     - `start`, as the baseline;
+     - any timing that wins;
+     - any timing within 1 paired standard deviation of the best timing on both scores.
+
+     At most two timings go on.
+   - **Multiplicity.** None is applied beyond the 2-sd bar and the requirement to hold on
+     the other scores. It is a ranking device, not a hypothesis test, and the doc says
+     so.
+4. **Which spark-vi.** Until PR #30 is merged and vendored, the simulator runs against
+   the spark-vi clone on branch `claude/gate-schedule-options` (PYTHONPATH). After
+   vendoring it runs against `spark-vi/` unchanged; the API is the same.
+5. **Intersection seed as an in-fit hook.**
+   - **Mechanism.** A CHARMPheno subclass overrides the opening step's seeding for newly
+     opened node rows.
+   - **Seed row.** For each newly opened block: the per-word minimum, over its
+     children, of their normalised data rows (λ − η), renormalised.
+   - **Mass.** The same mass every open-time seed gets today: the mean mass of the open
+     node rows. Only the shape differs from balanced, so seed strength is not confounded.
+   - **Children.** A multi-parent child contributes its row to each parent. Children
+     always open before their parents (height ordering), so none is closed.
+   - **A single-child parent** opens as a copy of its child, and that case is recorded.
+   - **Leaves and the background** keep their current seeds.
+6. **Vocabulary coverage.**
+   - Every planted node concept is in the vocabulary regardless of Hugging Face mass, so
+     "real mapped codes" always hold.
+   - Padding applies only to nodes with fewer than 3 mapped concepts. They take the
+     concepts that co-load most with their family on Hugging Face topics.
+   - Branches are chosen among those with good coverage.
+   - The experiment doc reports the share of node concepts that also carry Hugging Face
+     mass.
+7. **Support threshold at laptop scale.**
+   - The corpus is about 30,000 documents.
+   - The threshold is chosen so the chosen branches keep about 200–400 nodes after the
+     real prune and splice (expect about 15–30 documents).
+   - It is stated in the experiment doc and fixed across variants.
+
 ## Left to the builder
 
 - Package layout and module split. Generator, world calibration and scoring should be
