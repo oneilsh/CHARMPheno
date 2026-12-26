@@ -20,8 +20,8 @@ Nothing queued. Candidates (none approved): readout head test (`--readout-l2` on
 
 ## Active work / results this round
 
-- **Gate-schedule options** (spark-vi #29, **PR [#30](https://github.com/oneilsh/spark-vi/pull/30) open, head 17e92d4**):
-  - `clock` and `background_open`; `background_seed_scale` was removed at the maintainer's request.
+- **Gate-schedule options** (spark-vi #29, **PR [#30](https://github.com/oneilsh/spark-vi/pull/30) open, head 938e905**):
+  - `clock`, `background_open` and `background_init` (`gateBackgroundInit`: the background seeded at iteration 0 with corpus counts, opt-in and off by default until a cluster run checks it; exp 0196); `background_seed_scale` was removed at the maintainer's request.
   - Defaults are byte-identical. The realistic simulator needs `background_open`.
   - The plan's Tasks 4–5 (re-vendor, driver flags, refit) are superseded: no refit is planned.
 - **Realistic simulator** (`analysis/sim/`: world, fit, score, run; tests in `tests/sim`):
@@ -58,4 +58,7 @@ None running (maintainer on a workspace VM). Run dirs 0188-0193 under `$RUNS_DIR
 
 ## Exact next step
 
-Maintainer decides on spark-vi PR #30: merge it (opt-in, defaults byte-identical; it lets the simulator run on vendored spark-vi), or close it and keep the simulator pinned to the clone branch. If merged: `.venv/bin/python scripts/pull_spark_vi.py --public ../spark-vi --ref main`, then tripwires. Otherwise pick from the candidates above.
+Maintainer decides on spark-vi PR #30 (merge, or close and keep the simulator pinned to the clone). After a merge:
+1. Re-vendor with `.venv/bin/python scripts/pull_spark_vi.py --public ../spark-vi --ref main` and run the tripwires.
+2. Add driver flags for `gate_clock`, `background_open` and `background_init` (`dag_gated_fit.py` `_FLAG_TO_PARAM`, `scripts/run_experiment.py`).
+3. Write a cluster refit of 0190 with `background_init: corpus`, ideally bundled with the next refit for another reason, to decide whether it becomes the default.
