@@ -12,17 +12,27 @@ Last update: 2026-12-26. Branch: `claude/dismech-ribbon`.
 
 | # | what | status |
 |---|---|---|
-| [0194](docs/experiments/0194-gate-schedule-simulator.md) | gate-schedule variants on a planted DAG (local) | results written; pass rule pre-registered (6a5ec6ea) before the run |
-| 0195 | refit of block/after_leaves and global/after_leaves against 0190 | to write after the spark-vi merge (plan Task 5) |
+| [0194](docs/experiments/0194-gate-schedule-simulator.md) | gate-schedule variants, toy planted DAG | done; refit decision resolved by 0195: no refit |
+| [0195](docs/experiments/0195-realistic-gate-schedule-simulator.md) | timing × seed rule on a realistic simulated world (usage export + HF topics) | done: no variant beats `start` + `balanced` |
 
-Other candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch.
+Nothing queued. Candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch; a modelling look at parents' shared-layer gap (insight 0111).
 
-## Active work: gate schedule (plan executing, subagent-driven)
+## Active work / results this round
 
-- [Spec](docs/superpowers/specs/2026-12-25-gate-schedule-clocks-and-background-timing-design.md), [plan](docs/superpowers/plans/2026-12-25-gate-schedule-plan.md); ledger `.superpowers/sdd/2026-12-25-gate-schedule-plan/progress.md` (git-ignored).
-- Tasks 1-3 done in spark-vi (issue #29, **PR [#30](https://github.com/oneilsh/spark-vi/pull/30), head 17e92d4, awaiting the maintainer's merge**): `set_gate_schedule(clock=, background_open=, tau0=, kappa=)`, shim Params `gateClock` / `gateBackgroundOpen` (`gateBackgroundSeedScale` removed 2026-12-26), `examples/dag_gated_schedule_sim.py`. Defaults byte-identical (golden at bf0e43a). spark-vi slow tier: 1,037 passed + the regenerated metadata fixture.
-- 0194: late background lowers background leak in every seed (-0.016 to -0.029) and lifts parents without their own documents (+0.09 to +0.13); the per-block clock alone does little. Four variants pass; tie-break picks block/after_leaves and global/after_leaves. Caveats: interior gains only 1-1.6 paired sd; late background = timing + corpus-count seed (confounded); no dead blocks.
-- Earlier this round: 0192/0193 done; ADR 0062 (Perks prior stays).
+- **Gate-schedule options** (spark-vi #29, **PR [#30](https://github.com/oneilsh/spark-vi/pull/30) open, head 17e92d4**):
+  - `clock` and `background_open`; `background_seed_scale` was removed at the maintainer's request.
+  - Defaults are byte-identical. The realistic simulator needs `background_open`.
+  - The plan's Tasks 4–5 (re-vendor, driver flags, refit) are superseded: no refit is planned.
+- **Realistic simulator** (`analysis/sim/`: world, fit, score, run; tests in `tests/sim`):
+  - [spec](docs/superpowers/specs/2026-12-26-realistic-gate-schedule-simulator-design.md), [plan](docs/superpowers/plans/2026-12-26-realistic-sim-plan.md); ledger `.superpowers/sdd/2026-12-26-realistic-sim-plan/progress.md`.
+  - It runs against the spark-vi clone branch until PR #30 is vendored.
+  - Inputs are fetched into `data/cache/` (usage JSON via `git show origin/claude/mondo-usage-dashboard:...`).
+- **0195 findings:**
+  - `after_leaves` vs `start` is a tiny trade in all 6 settings, never a win.
+  - `last` is worse (leak +0.054).
+  - Seed rules trade parent capture for child specificity; intersection collapses interior specificity.
+  - Warm 4 beats 1–2 on leak.
+  - Parents keep only about 1/3 of their shared layer; about 65% stays in children ([insight 0111](docs/insights/0111-parents-keep-a-third-of-their-shared-layer-and-no-schedule-or-seed-fixes-it-for-free.md)).
 
 ## Decisions
 
@@ -30,6 +40,7 @@ Other candidates (none approved): readout head test (`--readout-l2` on 0190, no 
 - Topic-word prior: Perks prior `inv_vocab` stays ([ADR 0062](docs/decisions/0062-topic-word-prior-perks.md)); 0190/0193/0191 = the paper's prior-strength ablation. Corpus-centred / learned / proportional priors parked.
 - `thin` lives in spark-vi; the cross JSON key `thin_domains` means "nothing shown".
 - Rejected: a frozen or shared gene background; a stronger topic-word prior.
+- Gate schedule stays `start` background + `balanced` seed, warm 4, global clock (0195). Rejected: `last` (worse leak), intersection and subtree seeds (cost the children's specificity), `background_seed_scale` (unneeded hyperparameter).
 
 ## Traps
 
@@ -46,4 +57,4 @@ None running (maintainer on a workspace VM). Run dirs 0188-0193 under `$RUNS_DIR
 
 ## Exact next step
 
-Maintainer merges spark-vi PR #30 (or authorises the merge). Then plan Task 4: `.venv/bin/python scripts/pull_spark_vi.py --public ../spark-vi --ref main`, check `git status spark-vi` (no `dag/ops.py`/`layout.py`), tripwires, driver flags `--gate-clock/--background-open`; then Task 5: re-run the simulator from the vendored copy (expect the 0194 table), mark 0194 done, write 0195 + `scripts/jobs/exp_0195.sh`.
+Maintainer decides on spark-vi PR #30: merge it (opt-in, defaults byte-identical; it lets the simulator run on vendored spark-vi), or close it and keep the simulator pinned to the clone branch. If merged: `.venv/bin/python scripts/pull_spark_vi.py --public ../spark-vi --ref main`, then tripwires. Otherwise pick from the candidates above.
