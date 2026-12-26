@@ -5,6 +5,7 @@ verdicts are computable from the numbers in the test. The score keys are the one
 `analysis.sim.run.KEYS` names; a dict built here carries only those keys.
 """
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -202,6 +203,7 @@ def test_phase2_leaders_empty_when_only_start_and_nothing_wins():
 # ---------------------------------------------------------------- save / rescore
 
 @pytest.mark.slow
+@pytest.mark.gate_options
 @pytest.mark.parametrize("rule", ["balanced", "intersection"])
 def test_saved_params_rescore_to_the_same_scores(tiny_world, tmp_path, rule):
     from analysis.sim.fit import run_variant
@@ -285,23 +287,30 @@ def test_contention_excludes_best_on_one_score_but_worse_on_the_other():
     assert in_contention(res, KEYMAP) == ["start"]
 
 
-def test_reused_record_must_match_its_task(tmp_path):
+def test_reused_record_must_match_its_task(tmp_world_setting):
     import json as _json
-    from analysis.sim.run import (DEFAULT_WORLD, RecordMismatch, make_task,
-                                  run_tasks)
-    kw = dict(DEFAULT_WORLD, target_nodes=list(DEFAULT_WORLD["target_nodes"]))
-    task = make_task(tmp_path, "default", kw, 18, 4, "start+balanced", 0)
+    from analysis.sim.run import RecordMismatch, run_tasks, world_stamp
+    runs, kw, thr, world, task = tmp_world_setting
     stored = {k: v for k, v in task.items() if k != "out"}
     stored["world_kw"] = dict(kw, n_docs=4000)
-    out = tmp_path / "default" / "warm4" / "start+balanced" / "seed0.json"
-    assert task["out"] == str(out)          # the real default layout is unchanged
+    out = Path(task["out"])
     out.parent.mkdir(parents=True)
-    out.write_text(_json.dumps({"task": stored, "score": {}}))
+    out.write_text(_json.dumps({"task": stored, "world": world_stamp(world),
+                                "score": {}}))
     with pytest.raises(RecordMismatch, match="n_docs"):
         run_tasks([task], workers=1, log=lambda m: None)
     stored["world_kw"] = kw
-    out.write_text(_json.dumps({"task": stored, "score": {"leak": 0.1}}))
+    out.write_text(_json.dumps({"task": stored, "world": world_stamp(world),
+                                "score": {"leak": 0.1}}))
     assert run_tasks([task], workers=1, log=lambda m: None)[0]["score"] == {"leak": 0.1}
+
+
+def test_the_real_default_layout_is_unchanged(tmp_path):
+    from analysis.sim.run import DEFAULT_WORLD, make_task
+    kw = dict(DEFAULT_WORLD, target_nodes=list(DEFAULT_WORLD["target_nodes"]))
+    task = make_task(tmp_path, "default", kw, 18, 4, "start+balanced", 0)
+    assert task["out"] == str(tmp_path / "default" / "warm4" / "start+balanced"
+                              / "seed0.json")
 
 
 def test_smoke_settings_get_their_own_run_path(tmp_path):
@@ -314,3 +323,149 @@ def test_smoke_settings_get_their_own_run_path(tmp_path):
                            "start+balanced", 0)["out"]
     assert len({real, smoke_iters, smoke_docs}) == 3
     assert "default@" in smoke_iters and "default@" in smoke_docs
+
+
+# ---------------------------------------------------------------- final-review fixes
+
+@pytest.fixture
+def tmp_world_setting(tmp_path, monkeypatch):
+    """A runs directory whose tasks build the tiny world (the conftest sources), in
+    process (`workers=1`), with the worker's world cache emptied. Returns
+    `(runs, world_kw, threshold, world, task)`."""
+    import analysis.sim.run as R
+    from analysis.sim.world import build_world
+    from .conftest import TINY_KW, tiny_sources
+    monkeypatch.setattr(R, "_SOURCES", tiny_sources())
+    monkeypatch.setattr(R, "_WORLDS", {})
+    monkeypatch.setattr(R, "_DONE", set())
+    kw = dict(TINY_KW, n_docs=600, branches=list(TINY_KW["branches"]),
+              target_nodes=list(TINY_KW["target_nodes"]))
+    thr = build_world(tiny_sources(), seed=0, threshold=None,
+                      **dict(kw, target_nodes=tuple(kw["target_nodes"])))
+    thr = int(thr.meta["threshold"])
+    world = R._world(kw, 0, thr)
+    task = R.make_task(tmp_path, "tiny", kw, thr, 4, "start+balanced", 0)
+    return tmp_path, kw, thr, world, task
+
+
+def _write_record(task, world_stamp, score=None):
+    import json as _json
+    out = Path(task["out"])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(_json.dumps({"task": {k: v for k, v in task.items() if k != "out"},
+                                "world": world_stamp, "score": score or {"leak": 0.1}}))
+    return out
+
+
+def test_world_constant_change_makes_reuse_raise(tmp_world_setting, monkeypatch):
+    # A record stamped with the world's fingerprint; then a world constant changes
+    # (document length), which leaves V, the kept nodes and the threshold as they
+    # were: only the fingerprint can tell, and reuse must refuse the record.
+    import analysis.sim.run as R
+    import analysis.sim.world as W
+    runs, kw, thr, world, task = tmp_world_setting
+    stamp = R.world_stamp(world)
+    assert set(stamp) == {"threshold", "n_kept", "V", "fingerprint"}
+    _write_record(task, stamp)
+    assert R.run_tasks([task], workers=1, log=lambda m: None)[0]["score"] == {"leak": 0.1}
+    monkeypatch.setattr(W, "DOC_LEN_MEDIAN", W.DOC_LEN_MEDIAN + 7)
+    monkeypatch.setattr(R, "_WORLDS", {})
+    monkeypatch.setattr(R, "_DONE", set())
+    changed = R._world(kw, 0, thr)
+    assert {k: changed.meta[k] for k in ("threshold", "n_kept", "V")} == {
+        k: stamp[k] for k in ("threshold", "n_kept", "V")}
+    with pytest.raises(R.RecordMismatch, match="fingerprint"):
+        R.run_tasks([task], workers=1, log=lambda m: None)
+    # and on rescore
+    with pytest.raises(R.RecordMismatch, match="fingerprint"):
+        R.check_world(_json_load(task["out"]), changed, task["out"])
+
+
+def _json_load(path):
+    import json as _json
+    return _json.loads(Path(path).read_text())
+
+
+def test_record_without_fingerprint_is_checked_weakly(tmp_world_setting):
+    import analysis.sim.run as R
+    runs, kw, thr, world, task = tmp_world_setting
+    weak = {k: v for k, v in R.world_stamp(world).items() if k != "fingerprint"}
+    _write_record(task, weak)
+    logs = []
+    R.run_tasks([task], workers=1, log=logs.append)
+    assert any("weak" in m for m in logs)
+    assert R.check_world(_json_load(task["out"]), world, task["out"]) == "weak"
+    _write_record(task, dict(weak, V=weak["V"] + 1))
+    R._DONE.clear()
+    with pytest.raises(R.RecordMismatch, match="V"):
+        R.run_tasks([task], workers=1, log=lambda m: None)
+    _write_record(task, None)
+    R._DONE.clear()
+    with pytest.raises(R.RecordMismatch, match="world"):
+        R.run_tasks([task], workers=1, log=lambda m: None)
+
+
+def test_world_fingerprint_follows_vocab_parents_and_lengths(tiny_world):
+    import copy
+    from analysis.sim.world import world_fingerprint
+    fp = world_fingerprint(tiny_world)
+    assert fp == world_fingerprint(copy.copy(tiny_world))
+    w = copy.copy(tiny_world)
+    w.vocab = tiny_world.vocab[::-1].copy()
+    assert world_fingerprint(w) != fp
+    w = copy.copy(tiny_world)
+    w.docs = list(tiny_world.docs[1:]) + [tiny_world.docs[0]]
+    assert world_fingerprint(w) != fp
+
+
+def test_verdict_raises_when_a_pass_rule_metric_drops_a_seed():
+    for key in ("leak", "capture", "leaf"):
+        var = _scores(_shift(BASE_LEAK, CLEAR), BASE_CAP, BASE_LEAF)
+        var[2][KEYS[key]] = float("nan")
+        with pytest.raises(ValueError, match=key):
+            verdict({"b": BASE, "v": var}, "b", "v")
+    var = _scores(_shift(BASE_LEAK, CLEAR), BASE_CAP, BASE_LEAF)
+    del var[4]                                  # a seed missing from the variant
+    with pytest.raises(ValueError, match="seed"):
+        verdict({"b": BASE, "v": var}, "b", "v")
+
+
+def test_out_refuses_to_append_a_phase_heading_twice(tmp_path):
+    from analysis.sim.run import _append
+    doc = tmp_path / "doc.md"
+    doc.write_text("# exp\n")
+    _append(doc, "## Phase 1 results: x\n\nbody")
+    with pytest.raises(FileExistsError, match="Phase 1"):
+        _append(doc, "## Phase 1 results: x\n\nbody again")
+    assert doc.read_text().count("## Phase 1 results: x") == 1
+    _append(doc, "## Phase 1 results: x\n\nbody again", force=True)
+    assert doc.read_text().count("## Phase 1 results: x") == 2
+
+
+def test_tables_only_never_fits(tmp_world_setting, monkeypatch):
+    import analysis.sim.run as R
+    runs, kw, thr, world, task = tmp_world_setting
+    monkeypatch.setattr(R, "MODE", "tables")
+    monkeypatch.setattr(R, "run_task", lambda t: pytest.fail("tables-only fitted"))
+    with pytest.raises(FileNotFoundError, match="tables"):
+        R.run_tasks([task], workers=1, log=lambda m: None)
+    _write_record(task, R.world_stamp(world), {"leak": 0.2})
+    assert R.run_tasks([task], workers=1, log=lambda m: None)[0]["score"] == {"leak": 0.2}
+
+
+def test_tables_only_refuses_out(capsys):
+    from analysis.sim.run import main
+    with pytest.raises(SystemExit):
+        main(["--phase", "1", "--tables-only", "--out", "x.md"])
+    assert "stdout" in capsys.readouterr().err
+
+
+def test_score_diff_ignores_wall_times_and_matches_nan():
+    from analysis.sim.run import score_diff
+    a = {"leak": 0.1, "js_by_height": {"0": float("nan")}, "starved_nodes": [3],
+         "score_s": 4.0, "attribution_s": 3.0}
+    b = {"leak": 0.1, "js_by_height": {"0": float("nan")}, "starved_nodes": [3],
+         "score_s": 9.0, "attribution_s": 1.0}
+    assert score_diff(a, b) == ([], 0.0)
+    bad, worst = score_diff(a, dict(b, leak=0.1 + 1e-6, starved_nodes=[3, 4]))
+    assert bad == ["leak", "starved_nodes"] and worst == pytest.approx(1e-6)

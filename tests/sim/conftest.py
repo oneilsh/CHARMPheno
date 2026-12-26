@@ -6,11 +6,32 @@ parents (`M`, under `A2` and `B1`), one node too small to survive the node-set
 threshold (`A1c`), a parent with four children (`A1`, so it carries a partly shared
 set whichever children are reached), and a 3-topic β over 50 concepts. Nothing here
 is copied from the real inputs.
+
+Tests marked `gate_options` need spark-vi PR #30's gate-schedule options
+(`set_gate_schedule(background_open=)`, `leaves_first_seeds(background=)`); they are
+skipped when the spark-vi on the path lacks them (the vendored copy before PR #30 is
+merged and vendored).
 """
 import numpy as np
 import pytest
 
 from analysis.sim.world import Sources, UsageNode
+
+GATE_OPTIONS_REASON = "needs spark-vi PR #30 (gate-schedule options)"
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", f"gate_options: {GATE_OPTIONS_REASON}")
+
+
+def pytest_collection_modifyitems(config, items):
+    from analysis.sim.fit import gate_options_available
+    if gate_options_available():
+        return
+    skip = pytest.mark.skip(reason=GATE_OPTIONS_REASON)
+    for item in items:
+        if "gate_options" in item.keywords:
+            item.add_marker(skip)
 
 # id: (parents, count, std_concepts)
 _NODES = {

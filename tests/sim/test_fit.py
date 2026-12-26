@@ -124,6 +124,7 @@ def test_multi_parent_child_contributes_to_each_parent():
                                    want, rtol=1e-10)
 
 
+@pytest.mark.gate_options
 def test_background_and_other_rows_match_base_rule():
     # Under a late background the background rows are the base rule's seed, and
     # every row other than the newly opened node rows is identical to the base step.
@@ -163,6 +164,7 @@ def test_no_open_step_is_base_step():
 
 
 @pytest.mark.slow
+@pytest.mark.gate_options
 @pytest.mark.parametrize("timing", ["start", "after_leaves", "last"])
 @pytest.mark.parametrize("seed_rule", ["balanced", "subtree", "intersection"])
 def test_run_variant_small_world_runs(tiny_world, timing, seed_rule):
@@ -192,3 +194,16 @@ def test_run_variant_rejects_bad_names(tiny_world):
         run_variant(tiny_world, timing="soon", seed_rule="balanced", seed=0, iters=2)
     with pytest.raises(ValueError):
         run_variant(tiny_world, timing="start", seed_rule="mean", seed=0, iters=2)
+
+
+def test_run_variant_names_pr30_when_the_options_are_missing(tiny_world, monkeypatch):
+    # a spark-vi without the gate-schedule options (the vendored copy before PR #30):
+    # `leaves_first_seeds` has no `background` argument
+    import analysis.sim.fit as F
+
+    def old_seeds(docs, lay, V, *, mode="subtree", own_idx=None, leaves=False):
+        raise AssertionError("must not be called")
+    monkeypatch.setattr(F, "leaves_first_seeds", old_seeds)
+    assert not F.gate_options_available()
+    with pytest.raises(RuntimeError, match="PR #30"):
+        run_variant(tiny_world, timing="start", seed_rule="balanced", seed=0, iters=2)

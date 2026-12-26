@@ -242,6 +242,10 @@ def test_load_sources_renormalises_and_floors(tmp_path):
     np.testing.assert_allclose(s.hf_beta.sum(axis=1), 1.0)
     assert list(s.hf_concepts) == [5, 6, 7]
     assert s.hf_usage.min() > 0 and abs(s.hf_usage.sum() - 1) < 1e-12
+    # the inputs' sha256 travel with the sources, for World.meta
+    import hashlib
+    for name in ("mondo_usage.json", "lda_beta_topk.parquet"):
+        assert s.files[name] == hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
 
 
 def test_closure_weights():
@@ -320,3 +324,17 @@ def test_token_meta(tiny_world):
     assert 0 < r["min"] <= r["p10"] <= r["median"] <= 1
     assert 0 <= m["bg_mass_on_planted_specific"] <= 1
     assert 0 <= m["common_mass_share_kept"] <= 1
+
+
+def test_usage_ref_is_pinned_to_a_commit():
+    import re
+    assert re.fullmatch(r"[0-9a-f]{40}:mondo-usage-dashboard/mondo_usage\.json",
+                        W.USAGE_REF)
+
+
+def test_input_hashes_in_world_meta():
+    import dataclasses
+    files = {"mondo_usage.json": "a" * 64, "lda_beta_topk.parquet": "b" * 64}
+    src = dataclasses.replace(tiny_sources(), files=files)
+    w = W.build_world(src, seed=1, n_docs=600, **TINY_KW)
+    assert w.meta["input_sha256"] == files

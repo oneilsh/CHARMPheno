@@ -9,16 +9,22 @@ A variant is a background timing x an open-time seed rule
 - seed rule: `balanced` and `subtree` (`gated_init.leaves_first_seeds(mode=...)`), or
   `intersection` (`IntersectionSeedLDA`, below).
 
+The two options this needs (`set_gate_schedule(background_open=...)` and
+`leaves_first_seeds(background=...)`) exist only on spark-vi PR #30 (branch
+`claude/gate-schedule-options`) until it is merged and vendored, so run against that
+clone (`run.py`, "Running"); `run_variant` raises naming PR #30 when they are missing.
+
 Every rule seeds the leaves the same way (their `leaves_first_seeds` rows, applied at
 iteration 0 through `init_seed`) and, under a late background, the background rows the
 same way (all documents' word counts, from `open_seed`). The intersection rule takes
 the `balanced` seeds for those, and replaces only the node rows at opening.
 
-`own_idx` is never passed. In production `mode="balanced"` subtracts the descendants'
-"own codes" (the source codes Mondo lists for each label); this simulator's documents
-are bags of planted concept tokens, with no own-code channel separate from the tokens,
-so there is nothing to subtract and the balanced seed is the equal-weight mean of the
-children's subtree distributions plus the node's own documents.
+`own_idx` is never passed. In production `mode="balanced"` subtracts, for each
+descendant, the source codes in its Mondo label's cross-references (`own_idx`); this
+simulator's documents are bags of planted concept tokens, with no channel for those
+codes separate from the tokens, so there is nothing to subtract and the balanced seed
+is the equal-weight mean of the children's subtree distributions plus the node's own
+documents (those whose frontier holds the node).
 
 Settings follow the plan's Global Constraints: alpha 0.5, eta = 1/V, one topic per node,
 `n_bg` from `world.lay`, minibatch SVI (`mini_batch_fraction=0.1`, tau0 = 64,
@@ -28,6 +34,7 @@ background's own round under `last`).
 """
 from __future__ import annotations
 
+import inspect
 import time
 from dataclasses import dataclass, field
 
@@ -44,6 +51,18 @@ MB_FRACTION = 0.1
 TAU0 = 64.0
 KAPPA = 0.51
 POST_GATE_ITERS = 60
+GATE_OPTIONS_PR = ("spark-vi PR #30 (gate-schedule options, branch "
+                   "claude/gate-schedule-options)")
+
+
+def gate_options_available() -> bool:
+    """Whether the spark-vi on the path has the two options `run_variant` uses:
+    `DagGatedOnlineLDA.set_gate_schedule(background_open=...)` and
+    `leaves_first_seeds(background=...)` (module docstring). Read from the current
+    module-level names, so a test can stand in an older signature."""
+    return ("background_open" in inspect.signature(
+                DagGatedOnlineLDA.set_gate_schedule).parameters
+            and "background" in inspect.signature(leaves_first_seeds).parameters)
 
 
 class IntersectionSeedLDA(DagGatedOnlineLDA):
@@ -184,6 +203,11 @@ def run_variant(world, *, timing: str, seed_rule: str, clock: str = "global",
         raise ValueError(f"timing must be one of {TIMINGS}, got {timing!r}")
     if seed_rule not in SEED_RULES:
         raise ValueError(f"seed_rule must be one of {SEED_RULES}, got {seed_rule!r}")
+    if not gate_options_available():
+        raise RuntimeError(
+            f"the spark-vi on PYTHONPATH lacks set_gate_schedule(background_open=) / "
+            f"leaves_first_seeds(background=): needs {GATE_OPTIONS_PR}. Put that "
+            f"clone on PYTHONPATH (analysis/sim/run.py, 'Running').")
     lay, V = world.lay, world.V
     if iters is None:
         iters = default_iters(lay, timing, warm=warm)

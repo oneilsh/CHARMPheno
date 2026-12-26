@@ -240,6 +240,7 @@ def test_score_keys_and_ranges():
 
 
 @pytest.mark.slow
+@pytest.mark.gate_options
 def test_score_a_tiny_fit(tiny_world):
     from analysis.sim.fit import run_variant
     f = run_variant(tiny_world, timing="start", seed_rule="balanced", seed=0, iters=30)

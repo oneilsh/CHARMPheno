@@ -25,6 +25,18 @@ settings, wall times) is written as JSON to
 already on disk is reused, so a phase can resume, and phase 2 reads phase 1's
 balanced fits from the same paths.
 
+Records and the world they were made in
+---------------------------------------
+Every record stores its task (`check_record`), the stamp of its world (threshold,
+kept-node count, V and `world.world_fingerprint`; `check_world`) and the git HEADs of
+CHARMPheno and of the spark-vi on the path (`code_heads`, for the record only, never
+checked). Before a record is reused, re-scored or tabled, its world is rebuilt from
+the current `world.py` and must match the stamp; otherwise `RecordMismatch`. Records
+made before fingerprints existed carry only threshold, kept count and V: those are
+checked weakly, on those three, and the run says so; `--stamp` adds the fingerprint
+to such a record after checking that re-scoring its saved fit reproduces every stored
+score.
+
 The support threshold (spec call 7) is fixed per world setting: the threshold
 `build_world` chooses at seed 0 is passed to every seed of that setting, so all seeds
 of a setting prune with one rule (`thresholds.json` in the runs directory).
@@ -42,11 +54,38 @@ variant **wins** if
 - and starved blocks do not rise (mean d <= 0).
 
 `leak` is the share of background tokens attributed to node blocks over the
-documents whose gate holds a node block (the maintainer's ruling; `leak_all` is
-recorded beside it). "Starved blocks" counts the union of the score's `starved_nodes`
+documents whose gate holds a node block (an agent ruling, SDD ledger Ruling 8, for the
+maintainer to check; `leak_all` is recorded beside it). "Starved blocks" counts the union of the score's `starved_nodes`
 (data mass < 1) and `flat_nodes` (the production flat-block rule): the spec's
 "Starved blocks" score names both. No multiplicity correction beyond the 2-sd bar and
-the conditions on the other scores: a ranking device, not a hypothesis test.
+the conditions on the other scores: a ranking device, not a hypothesis test. Every
+pass-rule score must be finite for every seed of both variants; `verdict` raises
+rather than compare fewer seeds.
+
+A node's **own documents** ("own docs" in the tables) are the documents whose
+frontier holds the node. The "own docs" / "no own docs" capture columns split the
+interior nodes by whether they have any.
+
+Running
+-------
+From the CHARMPheno root. The fits need spark-vi PR #30's gate-schedule options
+(`fit.py`), so `SPARK_VI_CLONE` is a clone of github.com/oneilsh/spark-vi checked out
+at branch `claude/gate-schedule-options` (the vendored `spark-vi/` lacks them until PR
+#30 is merged and vendored):
+
+    export PYTHONPATH=.:$SPARK_VI_CLONE:charmpheno
+    .venv/bin/python -m analysis.sim.run --phase 1 --out docs/experiments/<exp>.md
+
+- `--out <doc>` appends the phase's tables to the doc, and refuses if the doc already
+  holds that phase's heading (a rerun would duplicate them); `--force` appends anyway.
+- `--tables-only` prints a phase's tables to stdout from the records on disk, fitting
+  nothing (it still rebuilds each world to check the records' stamps, a few minutes).
+  Exp 0195's supplementary tables are
+  `--phase 3 --variants after_leaves+balanced start+subtree --tables-only`.
+- `--rescore` re-scores the phase's saved fits with the current `score.py` and appends
+  the tables again, marked rescored.
+- `--stamp` re-scores the phase's saved fits and, only where every score reproduces,
+  writes the world fingerprint into the record; it changes no score.
 
 Depends on numpy, pandas (spikiness check only) and the other `analysis.sim` modules.
 """
@@ -57,10 +96,12 @@ import hashlib
 import json
 import math
 import os
+import subprocess
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from functools import lru_cache
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -112,6 +153,9 @@ PHASE3_SETTINGS = (
     ("shared share 0.45", "sh45", {"shared_share": 0.45}, DEFAULT_WARM),
 )
 RUNS = Path("data/runs/sim")
+PHASE_TITLES = {"1": "## Phase 1 results: background timing × balanced",
+                "2": "## Phase 2 results: seed rule × timings in contention",
+                "3": "## Phase 3 results: robustness, one axis at a time"}
 # the registered world settings: name -> overrides of DEFAULT_WORLD
 WORLD_SETTINGS = {"default": {}, **{w: over for _, w, over, _ in PHASE3_SETTINGS}}
 
@@ -204,6 +248,13 @@ def verdict(results: dict, baseline_key: str, variant_key: str) -> Verdict:
     leaf = paired(results, baseline_key, variant_key, KEYS["leaf"])
     stv = paired(results, baseline_key, variant_key, starved_count)
     diffs = {"leak": leak, "capture": cap, "leaf": leaf, "starved": stv}
+    n_seeds = len(set(results[baseline_key]) | set(results[variant_key]))
+    short = [f"{k} n = {d[2]}" for k, d in diffs.items() if d[2] != n_seeds]
+    if short:
+        raise ValueError(
+            f"{variant_key} vs {baseline_key}: {', '.join(short)} of {n_seeds} seed(s); "
+            f"a pass-rule score is missing or non-finite for some seed, and the verdict "
+            f"rule compares every seed")
     (lm, ls, _), (cm, cs, _) = leak, cap
     leak_better = _beyond(-lm, WIN_SD, ls)
     cap_better = _beyond(cm, WIN_SD, cs)
@@ -434,22 +485,179 @@ def rebuild_fit(world, global_params: dict, rec: dict):
                      iters=rec["iters"], settings=st)
 
 
+def world_stamp(world) -> dict:
+    """What a record stores of its world: threshold, kept-node count, V and
+    `world_fingerprint` (module docstring, "Records and the world they were made
+    in")."""
+    from analysis.sim.world import world_fingerprint
+    return {"threshold": int(world.meta["threshold"]), "n_kept": int(world.meta["n_kept"]),
+            "V": int(world.meta["V"]), "fingerprint": world_fingerprint(world)}
+
+
+def check_world(rec: dict, world, path) -> str:
+    """Raise `RecordMismatch` unless the record's world stamp matches `world`, the
+    world rebuilt for it from the current `world.py`. Returns "strong" when the
+    stamp has a fingerprint, "weak" when it has only threshold, kept count and V
+    (a record made before fingerprints existed)."""
+    have = rec.get("world")
+    if not isinstance(have, dict):
+        raise RecordMismatch(f"{path} has no world stamp; it cannot be checked "
+                             f"against the rebuilt world")
+    now = world_stamp(world)
+    keys = ["threshold", "n_kept", "V"] + (["fingerprint"] if "fingerprint" in have else [])
+    diff = [k for k in keys if have.get(k) != now[k]]
+    if diff:
+        detail = "; ".join(f"{k}: stored {have.get(k)!r}, rebuilt {now[k]!r}" for k in diff)
+        raise RecordMismatch(f"{path} was made in a different world ({detail}): a "
+                             f"world.py constant or input changed since. Move it aside "
+                             f"or use another --runs directory.")
+    return "strong" if "fingerprint" in have else "weak"
+
+
+def _git(path, *args):
+    try:
+        r = subprocess.run(["git", "-C", str(path), *args], capture_output=True,
+                           text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+@lru_cache(maxsize=1)
+def code_heads() -> dict:
+    """The git HEADs of CHARMPheno and of the spark-vi tree on the path (with its
+    `VENDORED_FROM` line when it is the vendored copy), and whether `analysis/sim` /
+    the spark-vi tree had uncommitted changes; None where git cannot say. For the
+    record only."""
+    import spark_vi
+    from analysis.sim.world import REPO_ROOT
+
+    def dirty(path, spec):
+        st = _git(path, "status", "--porcelain", "--untracked-files=no", "--", spec)
+        return None if st is None else bool(st)
+    sv = Path(spark_vi.__file__).resolve().parents[1]
+    out = {"charmpheno": {"head": _git(REPO_ROOT, "rev-parse", "HEAD"),
+                          "sim_dirty": dirty(REPO_ROOT, "analysis/sim")},
+           "spark_vi": {"path": str(sv), "head": _git(sv, "rev-parse", "HEAD"),
+                        "dirty": dirty(sv, ".")}}
+    vf = sv / "VENDORED_FROM"
+    if vf.exists():
+        out["spark_vi"]["vendored_from"] = vf.read_text().splitlines()[0]
+    return out
+
+
+# the score dict's wall times (`score.score`): not scores, never compared
+SCORE_WALL_KEYS = ("attribution_s", "score_s")
+
+
+def score_diff(a, b, rel=1e-9, abs_tol=1e-12):
+    """Compare two score dicts (JSON-normal) leaf by leaf, wall times
+    (`SCORE_WALL_KEYS`) aside: `(paths that differ, largest absolute difference over
+    numeric leaves)`. NaN matches NaN; numbers match within `rel` relative or
+    `abs_tol` absolute."""
+    a = {k: v for k, v in a.items() if k not in SCORE_WALL_KEYS}
+    b = {k: v for k, v in b.items() if k not in SCORE_WALL_KEYS}
+    bad, worst = [], 0.0
+
+    def walk(x, y, path):
+        nonlocal worst
+        if isinstance(x, dict) and isinstance(y, dict):
+            for k in sorted(set(x) | set(y), key=str):
+                if k not in x or k not in y:
+                    bad.append(f"{path}{k}")
+                else:
+                    walk(x[k], y[k], f"{path}{k}.")
+        elif isinstance(x, list) and isinstance(y, list):
+            if len(x) != len(y):
+                bad.append(path.rstrip("."))
+                return
+            for i, (u, v) in enumerate(zip(x, y)):
+                walk(u, v, f"{path}{i}.")
+        elif (isinstance(x, (int, float)) and isinstance(y, (int, float))
+              and not isinstance(x, bool) and not isinstance(y, bool)):
+            if math.isnan(x) and math.isnan(y):
+                return
+            if math.isnan(x) or math.isnan(y):
+                bad.append(path.rstrip("."))
+                return
+            if math.isfinite(x) and math.isfinite(y):
+                worst = max(worst, abs(x - y))
+            if not (x == y or math.isclose(x, y, rel_tol=rel, abs_tol=abs_tol)):
+                bad.append(path.rstrip("."))
+        elif x != y:
+            bad.append(path.rstrip("."))
+    walk(a, b, "")
+    return bad, worst
+
+
 def rescore_task(task: dict) -> dict:
-    """Recompute a fit's scores from its saved npz and the rebuilt world; the
-    record's previous scores are kept under `score_prev`."""
+    """Recompute a fit's scores from its saved npz and the rebuilt world (checked
+    against the record's world stamp first); the record's previous scores are kept
+    under `score_prev`."""
     from analysis.sim.score import score
     t0 = time.perf_counter()
     out = Path(task["out"])
     rec = json.loads(out.read_text())
     check_record(rec, task, out)
     world = _world(task["world_kw"], task["seed"], task["threshold"])
+    how = check_world(rec, world, out)
     fit = rebuild_fit(world, load_params(out.with_suffix(".npz")), rec)
     rec["score_prev"] = rec["score"]
     rec["score"] = score(world, fit)
     rec["rescored_s"] = round(time.perf_counter() - t0, 2)
     rec["rescored_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     out.write_text(json.dumps(_jsonable(rec), indent=1))
+    rec["_world_check"] = how
     return rec
+
+
+def stamp_task(task: dict) -> dict:
+    """Add the world fingerprint to a record made before fingerprints existed: the
+    world is rebuilt and checked weakly (`check_world`), the saved fit re-scored, and
+    the fingerprint written only if every re-scored value reproduces the stored one
+    (`score_diff`); else `RecordMismatch` and the record is left as it was. The
+    scores are not changed. A record that already has a fingerprint is only
+    checked."""
+    from analysis.sim.score import score
+    t0 = time.perf_counter()
+    out = Path(task["out"])
+    rec = json.loads(out.read_text())
+    check_record(rec, task, out)
+    world = _world(task["world_kw"], task["seed"], task["threshold"])
+    if check_world(rec, world, out) == "strong":
+        rec["_tag"] = "already stamped; fingerprint matches"
+        return rec
+    fit = rebuild_fit(world, load_params(out.with_suffix(".npz")), rec)
+    bad, worst = score_diff(_norm(rec["score"]), _norm(score(world, fit)))
+    if bad:
+        raise RecordMismatch(f"{out}: re-scoring does not reproduce the stored scores "
+                             f"({len(bad)} differ, e.g. {bad[:3]}; largest |diff| "
+                             f"{worst:.3g}); not stamped")
+    stamp = world_stamp(world)
+    rec["world"]["fingerprint"] = stamp["fingerprint"]
+    rec["stamp"] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "score_max_abs_diff": worst, "code": code_heads(),
+                    "s": round(time.perf_counter() - t0, 2)}
+    out.write_text(json.dumps(_jsonable(rec), indent=1))
+    partial = out.with_suffix(".fit.json")
+    if partial.exists():
+        prec = json.loads(partial.read_text())
+        if _norm(prec.get("task")) == _norm(rec["task"]) and isinstance(
+                prec.get("world"), dict):
+            prec["world"]["fingerprint"] = stamp["fingerprint"]
+            partial.write_text(json.dumps(_jsonable(prec), indent=1))
+    rec["_tag"] = f"stamped; every score reproduces (largest |diff| {worst:.1e})"
+    return rec
+
+
+def verify_group(group: list) -> list:
+    """Check the world stamps of records on disk that share one world (same
+    kwargs, seed and threshold): build it once, `check_world` each. Returns
+    `[(record path, "strong" | "weak")]`."""
+    t = group[0]
+    world = _world(t["world_kw"], t["seed"], t["threshold"])
+    return [(u["out"], check_world(json.loads(Path(u["out"]).read_text()), world,
+                                   u["out"])) for u in group]
 
 
 def run_task(task: dict) -> dict:
@@ -464,9 +672,11 @@ def run_task(task: dict) -> dict:
     npz, partial = out.with_suffix(".npz"), out.with_suffix(".fit.json")
     world = _world(task["world_kw"], task["seed"], task["threshold"])
     t_world = time.perf_counter() - t0
+    how = "strong"
     if npz.exists() and partial.exists():
         rec = json.loads(partial.read_text())
         check_record(rec, task, partial)
+        how = check_world(rec, world, partial)
         fit = rebuild_fit(world, load_params(npz), rec)
         rec["scored_from_saved_fit"] = True
     else:
@@ -480,7 +690,7 @@ def run_task(task: dict) -> dict:
             "fit_s": round(fit.wall_s, 2), "iters": fit.iters,
             "settings": fit.settings,
             "world_s": round(t_world, 2), "world_build_s": world.meta["build_s"],
-            "world": {k: world.meta[k] for k in ("threshold", "n_kept", "V")},
+            "world": world_stamp(world), "code": code_heads(),
             "intersection": None if log is None else {
                 "n_openings": len(log),
                 "n_single_child": sum(r["single_child"] for r in log),
@@ -493,6 +703,7 @@ def run_task(task: dict) -> dict:
     rec["score_wall_s"] = round(time.perf_counter() - t1, 2)
     rec["total_s"] = round(time.perf_counter() - t0, 2)
     out.write_text(json.dumps(_jsonable(rec), indent=1))
+    rec["_world_check"] = how
     return rec
 
 
@@ -502,52 +713,118 @@ def _set_thread_env():
         os.environ[v] = "1"
 
 
-RESCORE = False          # set by --rescore: re-score saved fits instead of fitting
+MODE = "fit"             # "fit", "rescore", "stamp" or "tables" (set by main's flags)
+_DONE: set = set()       # record paths checked, re-scored or stamped in this invocation
+
+
+def _map(fn, items: list, workers: int):
+    """`(item, result, exception)` for each item: in this process when `workers <= 1`
+    (so a test's monkeypatches apply), else one spawned worker process per item at a
+    time (`ProcessPoolExecutor`, one BLAS thread each), in completion order."""
+    if workers <= 1:
+        for it in items:
+            try:
+                yield it, fn(it), None
+            except Exception as e:                  # the caller decides
+                yield it, None, e
+        return
+    _set_thread_env()                               # inherited by the spawned workers
+    with ProcessPoolExecutor(max_workers=min(workers, len(items)),
+                             mp_context=get_context("spawn")) as ex:
+        futs = {ex.submit(fn, it): it for it in items}
+        for f in as_completed(futs):
+            try:
+                yield futs[f], f.result(), None
+            except Exception as e:
+                yield futs[f], None, e
+
+
+def _world_key(t: dict):
+    return (json.dumps(t["world_kw"], sort_keys=True), t["seed"], t["threshold"])
+
+
+def _verify(tasks: list, workers: int, log) -> None:
+    """Check the world stamps of records on disk that will be used as they are
+    (`verify_group`, one rebuilt world per group); raise the first mismatch."""
+    todo = [t for t in tasks if t["out"] not in _DONE]
+    if not todo:
+        return
+    groups = {}
+    for t in sorted(todo, key=lambda t: (t["world_name"], t["seed"], t["warm"])):
+        groups.setdefault(_world_key(t), []).append(t)
+    t0, weak = time.perf_counter(), []
+    for grp, res, err in _map(verify_group, list(groups.values()), workers):
+        if err is not None:
+            raise err
+        weak += [o for o, how in res if how == "weak"]
+        _DONE.update(t["out"] for t in grp)
+    msg = (f"world check: {len(todo)} record(s) on disk against {len(groups)} rebuilt "
+           f"world(s), {len(todo) - len(weak)} by fingerprint")
+    if weak:
+        msg += (f", {len(weak)} weakly (no fingerprint: threshold, n_kept and V only; "
+                f"--stamp adds one)")
+    log(f"{msg} ({time.perf_counter() - t0:.0f}s)")
 
 
 def run_tasks(tasks: list, workers: int, log=print) -> list:
-    """Run the tasks whose JSON is not on disk, in parallel; return every record.
-    Under `RESCORE`, re-score every task from its saved npz instead (each must be
-    on disk)."""
-    fn = rescore_task if RESCORE else run_task
-    if RESCORE:
+    """Every task's record, by `MODE` (main's flags):
+
+    - "fit": run the tasks whose JSON is not on disk, in parallel; check the world
+      stamps of those on disk (`_verify`) and reuse them;
+    - "rescore" / "stamp": re-score / stamp every task from its saved npz (each must
+      be on disk; each checks its own world);
+    - "tables": fit nothing; every record must be on disk, and its world stamp is
+      checked.
+
+    Every record on disk is first checked against its task (`check_record`)."""
+    fn = {"fit": run_task, "rescore": rescore_task, "stamp": stamp_task,
+          "tables": None}[MODE]
+    if MODE in ("rescore", "stamp"):
         missing = [t["out"] for t in tasks
                    if not Path(t["out"]).with_suffix(".npz").exists()]
         if missing:
             raise FileNotFoundError(f"no saved params for {len(missing)} fit(s), "
                                     f"e.g. {missing[0]}")
-        todo = list(tasks)
+        todo = [t for t in tasks if t["out"] not in _DONE]
+    elif MODE == "tables":
+        missing = [t["out"] for t in tasks if not Path(t["out"]).exists()]
+        if missing:
+            raise FileNotFoundError(f"--tables-only: {len(missing)} record(s) not on "
+                                    f"disk, e.g. {missing[0]}; run the phase first")
+        todo = []
     else:
         todo = [t for t in tasks if not Path(t["out"]).exists()]
-    for t in tasks:                     # every record that will be reused or re-scored
+    on_disk = [t for t in tasks if Path(t["out"]).exists()]
+    for t in on_disk:                   # every record that will be reused or re-scored
         out = Path(t["out"])
-        if out.exists():
-            check_record(json.loads(out.read_text()), t, out)
+        check_record(json.loads(out.read_text()), t, out)
+    if MODE in ("fit", "tables"):
+        _verify([t for t in on_disk if t not in todo], workers, log)
+    verb = {"fit": "run", "rescore": "rescore", "stamp": "stamp", "tables": "run"}[MODE]
     log(f"{len(tasks)} fits, {len(tasks) - len(todo)} on disk, {len(todo)} to "
-        f"{'rescore' if RESCORE else 'run'} on {min(workers, max(1, len(todo)))} workers")
+        f"{verb} on {min(workers, max(1, len(todo)))} workers")
     if todo:
-        _set_thread_env()                       # inherited by the spawned workers
         t0 = time.perf_counter()
         # order by world so a worker's cached world is reused when it can be
         todo.sort(key=lambda t: (t["world_name"], t["seed"], t["warm"]))
-        with ProcessPoolExecutor(max_workers=min(workers, len(todo)),
-                                 mp_context=get_context("spawn")) as ex:
-            futs = {ex.submit(fn, t): t for t in todo}
-            failed = []
-            for i, f in enumerate(as_completed(futs), 1):
-                t = futs[f]
-                try:
-                    r = f.result()
-                except Exception as e:              # keep the other fits going
-                    failed.append(t["out"])
-                    log(f"[{i}/{len(todo)}] FAILED {t['out']}: {type(e).__name__}: {e}")
-                    continue
-                tag = (f"rescore {r['rescored_s']:.0f}s" if RESCORE else
-                       f"fit {r['fit_s']:.0f}s total {r['total_s']:.0f}s")
-                log(f"[{i}/{len(todo)}] {t['world_name']} warm{t['warm']} "
-                    f"{t['timing']}+{t['rule']} seed{t['seed']}: {tag} leak {r['score']['leak']:.4f} "
-                    f"cap {r['score']['shared_capture']:.4f} "
-                    f"({time.perf_counter() - t0:.0f}s elapsed)")
+        failed, n_weak = [], 0
+        for i, (t, r, e) in enumerate(_map(fn, todo, workers), 1):
+            if e is not None:                       # keep the other fits going
+                failed.append(t["out"])
+                log(f"[{i}/{len(todo)}] FAILED {t['out']}: {type(e).__name__}: {e}")
+                continue
+            _DONE.add(t["out"])
+            n_weak += r.pop("_world_check", None) == "weak"
+            tag = {"fit": lambda: f"fit {r['fit_s']:.0f}s total {r['total_s']:.0f}s",
+                   "rescore": lambda: f"rescore {r['rescored_s']:.0f}s",
+                   "stamp": lambda: r["_tag"]}[MODE]()
+            log(f"[{i}/{len(todo)}] {t['world_name']} warm{t['warm']} "
+                f"{t['timing']}+{t['rule']} seed{t['seed']}: {tag} leak {r['score']['leak']:.4f} "
+                f"cap {r['score']['shared_capture']:.4f} "
+                f"({time.perf_counter() - t0:.0f}s elapsed)")
+        if n_weak:
+            log(f"{n_weak} record(s) checked weakly against the rebuilt world (no "
+                f"fingerprint: threshold, n_kept and V only; --stamp adds one)")
         if failed:
             raise RuntimeError(f"{len(failed)} fit(s) failed (saved fits are scored "
                                f"on a rerun): {failed}")
@@ -753,7 +1030,8 @@ def results_markdown(results: dict, base: str, variants: list, records: list) ->
     ns = sorted(set(n.values()))
     parts = [f"Mean ± sd over seeds (n = {', '.join(map(str, ns))}):", "",
              _table(["variant"] + [c for c, _ in SCORE_COLS] + ["fit s"], rows), "",
-             "Shared-layer capture, split (mean ± sd):", "",
+             "Shared-layer capture, split (mean ± sd; own docs: documents whose "
+             "frontier holds the node):", "",
              _table(["variant"] + [c for c, _ in SPLIT_COLS],
                     [[lab(k)] + [_ms(results, k, m) for _, m in SPLIT_COLS]
                      for k in keys]), ""]
@@ -789,25 +1067,49 @@ def results_markdown(results: dict, base: str, variants: list, records: list) ->
 
 def _title(t: str) -> str:
     """A phase heading, marked when the tables come from a rescore."""
-    if not RESCORE:
+    if MODE != "rescore":
         return t
     return f"{t} (rescored {time.strftime('%Y-%m-%d')}, current score.py)"
 
 
-def _append(doc: Path | None, text: str):
+def _check_out(doc: Path | None, heading: str, force: bool = False) -> None:
+    """Refuse (`FileExistsError`) to append under `heading` to a doc that already
+    has that heading line, unless `force`: a rerun would duplicate the tables."""
+    if doc is None or force or not doc.exists():
+        return
+    if heading.strip() in (ln.strip() for ln in doc.read_text().splitlines()):
+        raise FileExistsError(
+            f"{doc} already has the heading {heading.strip()!r}; appending again would "
+            f"duplicate its tables. Use --tables-only to print them, or --force to "
+            f"append anyway.")
+
+
+def _append(doc: Path | None, text: str, force: bool = False):
     if doc is None:
         print(text)
         return
+    head = text.lstrip("\n").split("\n", 1)[0]
+    if head.startswith("#"):
+        _check_out(doc, head, force)
     with open(doc, "a") as fh:
         fh.write("\n" + text.rstrip() + "\n")
+
+
+def _write_summary(path: Path, summary: dict) -> None:
+    """A phase summary (read by the next phase); not rewritten by --tables-only or
+    --stamp, which change no score."""
+    if MODE in ("fit", "rescore"):
+        path.write_text(json.dumps(_jsonable(summary), indent=1))
 
 
 def _wall_line(records, elapsed):
     fit = [r["fit_s"] for r in records]
     tot = [r["total_s"] for r in records]
+    tail = ("tables regenerated from the records on disk." if MODE == "tables" else
+            f"this invocation {elapsed / 60:.1f} min.")
     return (f"Wall: {len(records)} fits; per fit {np.mean(fit):.0f} s mean "
             f"({np.min(fit):.0f}–{np.max(fit):.0f}) fitting, {np.mean(tot):.0f} s with "
-            f"world and scoring; this invocation {elapsed / 60:.1f} min.")
+            f"world and scoring; {tail}")
 
 
 # --------------------------------------------------------------------------------
@@ -828,14 +1130,14 @@ def phase1(args, log):
     summary = {"contention": cont,
                "verdicts": {k: verdict(res, keymap["start"], k).__dict__
                             for k in variants[1:]}}
-    _summary(runs, 1, args).write_text(json.dumps(_jsonable(summary), indent=1))
-    md = [_title("## Phase 1 results: background timing × balanced"), "",
+    _write_summary(_summary(runs, 1, args), summary)
+    md = [_title(PHASE_TITLES["1"]), "",
           f"Default world, warm {DEFAULT_WARM}, global clock, seeds 0–{args.seeds - 1}, "
           f"threshold {thr}.", "",
           results_markdown(res, keymap["start"], variants, recs),
           f"**Timings in contention (spec call 3):** {', '.join(cont)}.", "",
           _wall_line(recs, time.perf_counter() - t0)]
-    _append(args.out, "\n".join(md))
+    _append(args.out, "\n".join(md), args.force)
     log(f"contention: {cont}")
 
 
@@ -860,8 +1162,8 @@ def phase2(args, log):
         allres = {**p1, **res}
         fallback = fallback_leader(allres, vkey(BASE_TIMING, BASE_RULE))
     summary = {"timings": timings, "leaders": leaders, "fallback": fallback}
-    _summary(runs, 2, args).write_text(json.dumps(summary, indent=1))
-    md = [_title("## Phase 2 results: seed rule × timings in contention"), "",
+    _write_summary(_summary(runs, 2, args), summary)
+    md = [_title(PHASE_TITLES["2"]), "",
           f"Default world, warm {DEFAULT_WARM}, global clock, seeds 0–{args.seeds - 1}. "
           f"Baseline: balanced at the same timing.", ""]
     for t in timings:
@@ -872,7 +1174,7 @@ def phase2(args, log):
     md += [f"**Phase-2 leaders:** {', '.join(leaders) if leaders else 'none'}"
            + (f"; fallback (pre-registered): {fallback}." if fallback else "."), "",
            _wall_line(recs, time.perf_counter() - t0)]
-    _append(args.out, "\n".join(md))
+    _append(args.out, "\n".join(md), args.force)
     log(f"leaders: {leaders} fallback: {fallback}")
 
 
@@ -896,7 +1198,7 @@ def phase3(args, log):
     t0 = time.perf_counter()
     recs = run_tasks(tasks, args.workers, log)
     by_out = {t["out"]: r for t, r in zip(tasks, recs)}
-    md = [_title("## Phase 3 results: robustness, one axis at a time"), "",
+    md = [_title(PHASE_TITLES["3"]), "",
           f"Variants: {', '.join(variants)}; seeds 0–{args.seeds - 1}; baseline "
           f"{base} in each setting.", ""]
     summ = []
@@ -915,7 +1217,7 @@ def phase3(args, log):
     md += ["### Phase 3 summary", "",
            _table(["setting", "variant", "Δ leak", "Δ shared capture", "verdict"], summ),
            "", _wall_line(recs, time.perf_counter() - t0)]
-    _append(args.out, "\n".join(md))
+    _append(args.out, "\n".join(md), args.force)
 
 
 def _world_kw(args, over: dict) -> dict:
@@ -946,19 +1248,37 @@ def main(argv=None):
                     help="phase 2: override the timings in contention")
     ap.add_argument("--variants", nargs="+", default=None,
                     help="phase 3: override the leaders (timing+rule)")
-    ap.add_argument("--rescore", action="store_true",
-                    help="re-score the phase's saved fits (npz) with the current "
-                         "score.py instead of fitting; tables are appended again, "
-                         "marked rescored")
+    ap.add_argument("--force", action="store_true",
+                    help="append to --out even if it already has the phase's heading")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--rescore", action="store_true",
+                      help="re-score the phase's saved fits (npz) with the current "
+                           "score.py instead of fitting; tables are appended again, "
+                           "marked rescored")
+    mode.add_argument("--tables-only", action="store_true",
+                      help="print the phase's tables to stdout from the records on "
+                           "disk; fits nothing")
+    mode.add_argument("--stamp", action="store_true",
+                      help="re-score the phase's saved fits and, where every score "
+                           "reproduces, write the world fingerprint into records "
+                           "made before fingerprints existed; changes no score")
     args = ap.parse_args(argv)
     if args.seeds is None:
         args.seeds = 3 if args.phase == "3" else 5
-    global RESCORE
-    RESCORE = args.rescore
-    log = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
+    if args.out is not None and (args.tables_only or args.stamp):
+        ap.error("--tables-only and --stamp print to stdout; drop --out")
+    global MODE
+    MODE = ("rescore" if args.rescore else "tables" if args.tables_only else
+            "stamp" if args.stamp else "fit")
+    log = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True,
+                          file=sys.stderr if MODE == "tables" else sys.stdout)
     if args.phase == "spikiness":
-        _append(args.out, spikiness_markdown(spikiness_check()))
+        _append(args.out, spikiness_markdown(spikiness_check()), args.force)
         return
+    try:                                    # before any fit, not after
+        _check_out(args.out, _title(PHASE_TITLES[args.phase]), args.force)
+    except FileExistsError as e:
+        ap.error(str(e))
     {"1": phase1, "2": phase2, "3": phase3}[args.phase](args, log)
 
 

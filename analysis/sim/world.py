@@ -10,9 +10,18 @@ open-time seed rule). The design, and the calls this module follows, are in
 The structure comes from two public, disclosure-cleared sources, so it is measured, not
 guessed:
 
-- the AllOfUs-on-Mondo usage export (`mondo_usage.json`): the Mondo DAG, each node's
-  person count (persons attributed to their most specific Mondo label; small cells
-  rounded up in steps of 10) and each node's mapped OMOP standard concepts;
+- the AllOfUs-on-Mondo usage export (`mondo_usage.json`, pinned to one commit of the
+  dashboard branch, `USAGE_REF`): the Mondo DAG, each node's count and each node's
+  mapped OMOP standard concepts. The count, per the export's `meta.count_rule`, is of
+  "distinct persons attributed to the most specific mapped Mondo term reachable:
+  source-exact (same_as), else standard-exact (condition_concept_id), else nearest
+  mapped SNOMED ancestor via concept_ancestor" (`meta.count_space` `source_climb`,
+  `meta.min_cell` 20). Per the export's README at that commit (exp 0122), each
+  (Mondo label, source code) cell is published at the midpoint of its 20-wide AllOfUs
+  bin (1-20 as 10, 21-40 as 30, ...) and a label's count is the sum of its cells, so
+  every count is a multiple of 10. The README calls these counts of diagnoses: a
+  person with two of a label's source codes is in two of its cells, so a count is
+  not strictly the "distinct persons" `count_rule` names;
 - the Hugging Face LDA topics (`oneilsh/lda_pasc`, top 1,000 concepts of each of 300
   topics, with their usage shares): the common codes and their co-occurrence.
 
@@ -32,7 +41,7 @@ Each planted feature, and why it is there
 - **Labels drawn in proportion to the real counts.** Closure support is then a sum
   over the subtree, as in the real data, and the scale-down keeps the real skew (a
   few huge nodes, many near the threshold). Documents labelled only at interior
-  nodes arise wherever the export attributes persons to an interior term: these are
+  nodes arise wherever the export attributes persons to an interior Mondo label: these are
   the documents the background-timing variants act on.
 - **Half the documents unlabelled** (spec call 2): a whole-population background,
   so the background block is not hidden inside the top-level node blocks.
@@ -67,7 +76,8 @@ Each planted feature, and why it is there
   Absent parts' mass goes to specific: a leaf is 90 / 0 / 10 (in a partly shared set)
   or 100 / 0 / 0; an interior node in no set 70 / 30 / 0. Within a part the weights
   are Dirichlet(1) (moderately spiky).
-- **Closure mixing** (spec call 1 as amended by the maintainer's ruling, 2026-12-26).
+- **Closure mixing** (spec call 1 as amended by an agent ruling, SDD ledger Ruling 4,
+  2026-12-26, for the maintainer to check).
   Half of a label's disease tokens come from the label node's whole distribution;
   the other half from its ancestors' shared layers, weighted 2^-d by d, the
   shortest upward distance from the label (normalised over the ancestors that have
@@ -80,14 +90,15 @@ Each planted feature, and why it is there
   parent, as a real record's would be.
 - **Overlap with the common codes** (spec call 1: about a third of node concepts in
   the top `COMMON_TOP` by Hugging Face mass, by construction where needed). Only
-  about 7% of specific concepts are common, and most of the top 500 are themselves
+  10.7% of specific concepts are common (`meta["common_share_by_part"]["spec"]`, default
+  world, seed 0), and most of the top 500 are themselves
   real codes (reserved as specific), so it is needed: `COMMON_SLOT_SHARE` of each
   shared layer and partly shared set is the common concepts its topic profile ranks
   highest (symptoms, hyperlipidemia, obesity...), the rest its profile's top
   concepts. These are words a node block and the background both claim: the
   contested words the background timing and the seed rule act on.
-  `meta["common_share"]` reports the share over node sources' concept lists (about
-  0.28 on the default world), by part, and over unique concepts.
+  `meta["common_share"]` reports the share over node sources' concept lists (0.335 on
+  the default world at seed 0), by part, and over unique concepts.
 - **No concept is shared inside one draw.** A document labelled at `v` draws the
   shared layers of `v`'s closure, `v`'s specific concepts and `v`'s partly shared
   sets; none of these share a concept (`_plant_topics`), so a token's source is
@@ -111,11 +122,17 @@ default world at seed 0); pass `threshold=` to fix it across seeds. The vocabula
 is every planted concept plus the Hugging Face concepts of highest mass, up to
 `vocab_size`.
 
+`meta["input_sha256"]` records the sha256 of each input file `load_sources` read, and
+`world_fingerprint` hashes what a saved fit's columns and blocks depend on (the
+vocabulary, the kept nodes and their engine parents, the document lengths), so a
+record can be checked against the world it is reused or re-scored with.
+
 Depends on numpy, pandas (parquet) and spark-vi's `spark_vi.dag` (node set, layout) and
 `spark_vi.models.topic.types` (the document type). Nothing in a hashed module.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import time
@@ -130,7 +147,11 @@ from spark_vi.dag.nodeset import count_support, learn_node_set, parse_dag
 from spark_vi.models.topic.types import GatedBOWDocument
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-USAGE_REF = "origin/claude/mondo-usage-dashboard:mondo-usage-dashboard/mondo_usage.json"
+# the usage export at commit 9f2ab1fa of claude/mondo-usage-dashboard (exp 0122's
+# payload, cells at AllOfUs bin midpoints), not the branch head, so a rebuilt world
+# cannot move with the branch
+USAGE_COMMIT = "9f2ab1fab9b43b97c383b2a8ca22e7d3ba48eae3"
+USAGE_REF = f"{USAGE_COMMIT}:mondo-usage-dashboard/mondo_usage.json"
 
 # Cardiovascular, digestive, respiratory, endocrine and psychiatric disorders: five
 # whole branches under "disease by body system" / "disease by developmental or
@@ -165,8 +186,9 @@ COMMON_SLOT_SHARE = 0.5     # of each shared layer / partly shared set, from the
 
 @dataclass(frozen=True)
 class UsageNode:
-    """One Mondo node of the usage export. `count`: persons attributed to this node as
-    their most specific label (None in the export, for the root, becomes 0);
+    """One Mondo node of the usage export. `count`: the export's count for this node
+    as the most specific label (the sum of its published cells; module docstring;
+    None in the export, for the root, becomes 0);
     `std_concepts`: its mapped OMOP standard concept ids; `codes`: every OMOP
     standard concept the export attributes to it (`std_concepts` first, then the
     standard concepts of its attributed source codes, by persons), defaulting to
@@ -191,17 +213,20 @@ class UsageNode:
 class Sources:
     """The public inputs. `nodes`: `{id: UsageNode}` including the root; `hf_beta`:
     (K_hf, V_hf), each topic renormalised to sum to 1; `hf_concepts`: (V_hf,) concept
-    ids of its columns; `hf_usage`: (K_hf,) topic usage shares, summing to 1."""
+    ids of its columns; `hf_usage`: (K_hf,) topic usage shares, summing to 1;
+    `files`: `{file name: sha256}` of the input files read (`load_sources`), copied
+    into `World.meta["input_sha256"]`; None for hand-built sources."""
     nodes: dict
     root: str
     hf_beta: np.ndarray
     hf_concepts: np.ndarray
     hf_usage: np.ndarray
+    files: dict = None
 
 
 def fetch_inputs(cache_dir="data/cache") -> None:
-    """Write `mondo_usage.json` into `cache_dir` from the dashboard branch if it is
-    missing (idempotent). The Hugging Face parquets come from
+    """Write `mondo_usage.json` into `cache_dir` from the pinned dashboard commit
+    (`USAGE_REF`) if it is missing (idempotent). The Hugging Face parquets come from
     `scripts/fetch_lda_beta.py`; `load_sources` names it if they are missing."""
     cache = Path(cache_dir)
     out = cache / "mondo_usage.json"
@@ -242,7 +267,8 @@ def load_sources(cache_dir="data/cache") -> Sources:
     β is pivoted to a dense (topics x concepts) array over the union of the topics'
     top concepts and renormalised per topic (a topic's top-k weights need not sum to
     1). Usage shares are floored at `USAGE_FLOOR_PCT` (they are rounded to 0.1%, so
-    a 0.0 is a small topic, not an absent one) and normalised."""
+    a 0.0 is a small topic, not an absent one) and normalised. The sha256 of each
+    file read is kept in `Sources.files`."""
     import pandas as pd
 
     cache = Path(cache_dir)
@@ -277,8 +303,11 @@ def load_sources(cache_dir="data/cache") -> Sources:
     meta = pd.read_parquet(cache / "lda_topic_metadata.parquet")
     pct = dict(zip(meta["topic_id"], meta["usage_pct"]))
     use = np.array([max(float(pct.get(t, 0.0)), USAGE_FLOOR_PCT) for t in topics])
+    files = {name: hashlib.sha256((cache / name).read_bytes()).hexdigest()
+             for name in ("mondo_usage.json", "lda_beta_topk.parquet",
+                          "lda_topic_metadata.parquet")}
     return Sources(nodes=nodes, root=roots[0], hf_beta=dense, hf_concepts=concepts,
-                   hf_usage=use / use.sum())
+                   hf_usage=use / use.sum(), files=files)
 
 
 # --------------------------------------------------------------------------------
@@ -515,8 +544,8 @@ def _draw_labels(rng, dag, anc, sources, hf, n_docs, unlabelled_share,
     multi = np.zeros(n_lab, bool)
     multi[rng.permutation(n_lab)[:n_multi]] = True
 
-    # topic profiles for co-occurrence: a node's own codes, else its subtree's, else
-    # the usage shares
+    # topic profiles for co-occurrence: its attributed concepts (`UsageNode.codes`),
+    # else its subtree's, else the usage shares
     subtree_codes = {u: set(nodes[u].codes) for u in dag}
     for u in sorted(dag, key=lambda x: -len(anc[x])):      # deepest first
         for p in dag[u] or ():
@@ -893,8 +922,29 @@ def build_world(sources, *, seed, n_docs=30000, target_nodes=(200, 400),
                  shared_share, n_bg)
     meta.update(_token_meta(truth, src, source_keys, hf, vocab, retained,
                             set(ns.engine_id), concepts))
+    meta["input_sha256"] = dict(sources.files or {})
     meta["build_s"] = round(time.perf_counter() - t0, 2)
     return World(docs=docs, lay=lay, V=V, vocab=vocab, truth=truth, ns=ns, meta=meta)
+
+
+def world_fingerprint(world) -> str:
+    """sha256 over what a saved fit's λ is laid out by and was fitted on: the
+    vocabulary (column order), the kept nodes (`ns.engine_id`, Mondo id -> engine id)
+    and their engine parents (`ns.engine_parents`, sorted; the block layout), and each
+    document's token total. Why these: a change to a world constant can reorder the
+    vocabulary or move a block while V and the kept count stay the same, and a saved
+    λ would then be scored against misaligned columns with no error. The document
+    lengths catch a change to the token draws alone."""
+    h = hashlib.sha256()
+    h.update(b"vocab\0")
+    h.update(np.asarray(world.vocab, dtype=np.int64).tobytes())
+    ids = sorted((str(u), int(e)) for u, e in world.ns.engine_id.items())
+    parents = sorted((int(c), sorted(int(p) for p in ps))
+                     for c, ps in world.ns.engine_parents.items())
+    h.update(b"\0nodes\0" + json.dumps([ids, parents]).encode())
+    h.update(b"\0lengths\0")
+    h.update(np.array([int(d.length) for d in world.docs], dtype=np.int64).tobytes())
+    return h.hexdigest()
 
 
 def _token_meta(truth, src, source_keys, hf, vocab, retained, kept, concepts):
