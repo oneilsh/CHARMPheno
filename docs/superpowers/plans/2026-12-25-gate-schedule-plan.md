@@ -134,7 +134,13 @@
   - 15% of documents labelled at two unrelated nodes;
   - 10% of documents unlabelled (background only);
   - 2 nodes near the node-set threshold;
-  - some documents attested only at interior nodes.
+  - 30% of labelled documents labelled only at interior nodes, spread over the middle
+    levels. Their frontier has no leaf, so nothing is open for them until their level
+    opens; they are what the background-timing variants act on;
+  - at least one interior node with many documents of its own but children with few
+    (the parent must hold its own words against the background).
+  `run_variant` also reports `interior_recovery` split into nodes with and without
+  their own labelled documents.
   Fit settings per the Global Constraints. `main()` runs 3 seeds per variant.
 - [ ] **Step 3: Run the test** → PASS; run the full eval tier and the gate tests (`tests/test_gate_schedule.py tests/test_mllib_dag_gated_lda.py -m ""`) → PASS.
 - [ ] **Step 4: Commit, push and open the PR** (`gh pr create -R oneilsh/spark-vi`; the body states the options, the defaults (byte-identical), the tests and the simulator; it ends with the Claude Code line). **STOP: ask the maintainer to merge, or for authorisation to merge.**
