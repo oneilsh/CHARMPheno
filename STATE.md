@@ -1,6 +1,6 @@
 # STATE
 
-Last update: 2026-12-25. Branch: `claude/dismech-ribbon`.
+Last update: 2026-12-26. Branch: `claude/dismech-ribbon`.
 
 ## Repository integrity review
 
@@ -12,20 +12,17 @@ Last update: 2026-12-25. Branch: `claude/dismech-ribbon`.
 
 | # | what | status |
 |---|---|---|
-| [0192](docs/experiments/0192-row-meaning-readout.md) | row-meaning re-readout of 0188-0191 | done; results written |
-| [0193](docs/experiments/0193-per-doc-mean-prior-k1.md) | 0190 refit with prior k = 1 | done; results written: no gain, costs 236 nodes |
+| [0194](docs/experiments/0194-gate-schedule-simulator.md) | gate-schedule variants on a planted DAG (local) | results written; pass rule pre-registered (6a5ec6ea) before the run |
+| 0195 | refit of block/after_leaves and global/after_leaves against 0190 | to write after the spark-vi merge (plan Task 5) |
 
-Nothing queued. Candidates (none approved; the maintainer picks):
+Other candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch.
 
-- **Gate schedule (spec approved, plan written):** [spec](docs/superpowers/specs/2026-12-25-gate-schedule-clocks-and-background-timing-design.md), [plan](docs/superpowers/plans/2026-12-25-gate-schedule-plan.md), 5 tasks: spark-vi engine options + MLlib Params + simulator (issue, PR, STOP for merge), re-vendor + driver flags, simulator exp 0194 run locally, refit exp 0195 planned. Next: maintainer picks execution method (subagent-driven or inline), then Task 1.
-- **Readout head test (no refit):** re-read 0190 with a stronger per-node head penalty (`--readout-l2`, now 100) or a reduced feature set, to test whether 0191's new-diagnosis gain came from fewer features (insight 0110 update).
-- n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch.
+## Active work: gate schedule (plan executing, subagent-driven)
 
-## Active work / results this round
-
-- Row-meaning work done: spark-vi #26 (credible_words, cross_npmi) and #28 (thin = too little data; no_credible; issue #27) merged, vendored at bf0e43a (2f6dc650). `row_meaning.py score|compare`, `dag_gated_readout --npmi-cross`, `inspect-topics` hides unbacked words (`--show-all-words` for raw).
-- 0192: background gene rows 88% (0188) -> 39% (0190) uncoupled; clinical rows essentially never uncoupled; backed-view controls 7 shown, all correct, 11 thin (F8, BRCA1, LDLR-type-1 below the floor).
-- 0191 (k = 20): 1,564 nodes, new diagnoses +0.0088 on survivors, measurement/drug rows +35/+31 pp thin. 0193 (k = 1): 2,643 nodes, new diagnoses -0.0005, condition/drug +10 pp thin.
+- [Spec](docs/superpowers/specs/2026-12-25-gate-schedule-clocks-and-background-timing-design.md), [plan](docs/superpowers/plans/2026-12-25-gate-schedule-plan.md); ledger `.superpowers/sdd/2026-12-25-gate-schedule-plan/progress.md` (git-ignored).
+- Tasks 1-3 done in spark-vi (issue #29, **PR [#30](https://github.com/oneilsh/spark-vi/pull/30), head 0e43cac, awaiting the maintainer's merge**): `set_gate_schedule(clock=, background_open=, tau0=, kappa=, background_seed_scale=)`, shim Params `gateClock` / `gateBackgroundOpen` / `gateBackgroundSeedScale`, `examples/dag_gated_schedule_sim.py`. Defaults byte-identical (golden at bf0e43a). spark-vi slow tier: 1,037 passed + the regenerated metadata fixture.
+- 0194: late background lowers background leak in every seed (-0.016 to -0.029) and lifts parents without their own documents (+0.09 to +0.13); the per-block clock alone does little. Four variants pass; tie-break picks block/after_leaves and global/after_leaves. Caveats: interior gains only 1-1.6 paired sd; late background = timing + corpus-count seed (confounded); no dead blocks.
+- Earlier this round: 0192/0193 done; ADR 0062 (Perks prior stays).
 
 ## Decisions
 
@@ -49,6 +46,4 @@ None running (maintainer on a workspace VM). Run dirs 0188-0193 under `$RUNS_DIR
 
 ## Exact next step
 
-Ask the maintainer: execute the gate-schedule plan subagent-driven or inline? Then Task 1 in the spark-vi clone (issue first, branch `claude/gate-schedule-options`). The readout-head test (no refit) remains a separate candidate.
-
-Last pushed commit before the audit checkpoint: `6d842173`.
+Maintainer merges spark-vi PR #30 (or authorises the merge). Then plan Task 4: `.venv/bin/python scripts/pull_spark_vi.py --public ../spark-vi --ref main`, check `git status spark-vi` (no `dag/ops.py`/`layout.py`), tripwires, driver flags `--gate-clock/--background-open/--background-seed-scale`; then Task 5: re-run the simulator from the vendored copy (expect the 0194 table), mark 0194 done, write 0195 + `scripts/jobs/exp_0195.sh`.
