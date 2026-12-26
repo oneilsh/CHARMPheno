@@ -184,7 +184,10 @@ Notes:
 - **Parallelism.** One fit per worker process (spawn context, 12 workers on a 14-core
   laptop, one BLAS thread each). Per-fit wall times are recorded.
 - **Records.** Per-seed JSON (scores, settings, wall times) goes to `data/runs/sim/`
-  (gitignored). The tables below are written by `run.py`.
+  (gitignored), with each fit's final λ, α, η and gate state beside it (`.npz`), so a
+  fit can be re-scored without refitting (`run.py --phase N --rescore`, which rebuilds
+  the world and the model and appends the tables again, marked rescored). The tables
+  below are written by `run.py`.
 
 ## Run
 

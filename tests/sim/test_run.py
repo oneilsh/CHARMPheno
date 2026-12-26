@@ -197,3 +197,25 @@ def test_phase2_leaders_take_the_winning_rule_per_timing_and_drop_the_baseline()
 def test_phase2_leaders_empty_when_only_start_and_nothing_wins():
     res = {"start+balanced": BASE, "start+subtree": BASE, "start+intersection": BASE}
     assert phase2_leaders(res, ["start"], ["balanced", "subtree", "intersection"]) == []
+
+
+# ---------------------------------------------------------------- save / rescore
+
+@pytest.mark.slow
+@pytest.mark.parametrize("rule", ["balanced", "intersection"])
+def test_saved_params_rescore_to_the_same_scores(tiny_world, tmp_path, rule):
+    from analysis.sim.fit import run_variant
+    from analysis.sim.run import load_params, rebuild_fit, save_params
+    from analysis.sim.score import score
+    fit = run_variant(tiny_world, timing="after_leaves", seed_rule=rule, seed=3, iters=12)
+    want = score(tiny_world, fit)
+    save_params(tmp_path / "f.npz", fit.global_params)
+    gp = load_params(tmp_path / "f.npz")
+    assert set(gp) == set(fit.global_params)
+    for k, v in fit.global_params.items():
+        np.testing.assert_array_equal(gp[k], np.asarray(v))
+    rec = {"settings": fit.settings, "fit_s": fit.wall_s, "iters": fit.iters}
+    got = score(tiny_world, rebuild_fit(tiny_world, gp, rec))
+    for k in ("leak", "leak_all", "shared_capture", "spec_capture_leaf", "starved",
+              "flat", "js_mean"):
+        assert got[k] == pytest.approx(want[k], nan_ok=True), k

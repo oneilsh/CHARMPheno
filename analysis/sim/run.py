@@ -375,33 +375,91 @@ def _jsonable(x):
     return x
 
 
+def save_params(path, global_params: dict) -> None:
+    """A fit's final `global_params` (lambda, alpha, eta and the gate keys) as a
+    compressed npz, so the fit can be re-scored without refitting."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(path, **{k: np.asarray(v) for k, v in global_params.items()})
+
+
+def load_params(path) -> dict:
+    with np.load(path) as z:
+        return {k: z[k] for k in z.files}
+
+
+def rebuild_fit(world, global_params: dict, rec: dict):
+    """A `FitResult` for scoring from saved `global_params`: the model rebuilt as
+    `run_variant` builds it (same class, layout, alpha, eta and seed), so the
+    attribution pass reads the same CAVI settings and seed. Only the scoring
+    attributes matter; the gate schedule is not re-set (the scores use the full
+    production gate)."""
+    from analysis.sim.fit import ALPHA, FitResult, IntersectionSeedLDA
+    from spark_vi.models.topic.dag_gated_lda import DagGatedOnlineLDA
+    st = rec["settings"]
+    cls = IntersectionSeedLDA if st["seed_rule"] == "intersection" else DagGatedOnlineLDA
+    model = cls(world.lay, world.V, alpha=ALPHA, eta=1.0 / world.V,
+                random_seed=st["seed"])
+    return FitResult(global_params=global_params, model=model, wall_s=rec["fit_s"],
+                     iters=rec["iters"], settings=st)
+
+
+def rescore_task(task: dict) -> dict:
+    """Recompute a fit's scores from its saved npz and the rebuilt world; the
+    record's previous scores are kept under `score_prev`."""
+    from analysis.sim.score import score
+    t0 = time.perf_counter()
+    out = Path(task["out"])
+    rec = json.loads(out.read_text())
+    world = _world(task["world_kw"], task["seed"], task["threshold"])
+    fit = rebuild_fit(world, load_params(out.with_suffix(".npz")), rec)
+    rec["score_prev"] = rec["score"]
+    rec["score"] = score(world, fit)
+    rec["rescored_s"] = round(time.perf_counter() - t0, 2)
+    rec["rescored_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    out.write_text(json.dumps(_jsonable(rec), indent=1))
+    return rec
+
+
 def run_task(task: dict) -> dict:
-    """One fit and its scores, written to `task["out"]` as JSON."""
+    """One fit and its scores, written to `task["out"]` as JSON. The final
+    `global_params` go beside it (`.npz`) and the fit's record without scores
+    (`.fit.json`) as soon as the fit ends, so a scoring failure never costs the
+    fit: a rerun finds both and scores the saved fit instead of refitting."""
     from analysis.sim.fit import run_variant
     from analysis.sim.score import score
     t0 = time.perf_counter()
+    out = Path(task["out"])
+    npz, partial = out.with_suffix(".npz"), out.with_suffix(".fit.json")
     world = _world(task["world_kw"], task["seed"], task["threshold"])
     t_world = time.perf_counter() - t0
-    fit = run_variant(world, timing=task["timing"], seed_rule=task["rule"],
-                      clock="global", warm=task["warm"], seed=task["seed"],
-                      iters=task.get("iters"))
-    sc = score(world, fit)
-    log = getattr(fit.model, "intersection_log", None)
-    rec = {
-        "task": {k: v for k, v in task.items() if k != "out"},
-        "score": sc,
-        "fit_s": round(fit.wall_s, 2), "iters": fit.iters, "settings": fit.settings,
-        "world_s": round(t_world, 2), "world_build_s": world.meta["build_s"],
-        "total_s": round(time.perf_counter() - t0, 2),
-        "world": {k: world.meta[k] for k in ("threshold", "n_kept", "V")},
-        "intersection": None if log is None else {
-            "n_openings": len(log),
-            "n_single_child": sum(r["single_child"] for r in log),
-            "n_fallback": sum(r["fallback"] for r in log)},
-        "pid": os.getpid(),
-    }
-    out = Path(task["out"])
-    out.parent.mkdir(parents=True, exist_ok=True)
+    if npz.exists() and partial.exists():
+        rec = json.loads(partial.read_text())
+        fit = rebuild_fit(world, load_params(npz), rec)
+        rec["scored_from_saved_fit"] = True
+    else:
+        fit = run_variant(world, timing=task["timing"], seed_rule=task["rule"],
+                          clock="global", warm=task["warm"], seed=task["seed"],
+                          iters=task.get("iters"))
+        save_params(npz, fit.global_params)
+        log = getattr(fit.model, "intersection_log", None)
+        rec = {
+            "task": {k: v for k, v in task.items() if k != "out"},
+            "fit_s": round(fit.wall_s, 2), "iters": fit.iters,
+            "settings": fit.settings,
+            "world_s": round(t_world, 2), "world_build_s": world.meta["build_s"],
+            "world": {k: world.meta[k] for k in ("threshold", "n_kept", "V")},
+            "intersection": None if log is None else {
+                "n_openings": len(log),
+                "n_single_child": sum(r["single_child"] for r in log),
+                "n_fallback": sum(r["fallback"] for r in log)},
+            "pid": os.getpid(),
+        }
+        partial.write_text(json.dumps(_jsonable(rec), indent=1))
+    t1 = time.perf_counter()
+    rec["score"] = score(world, fit)
+    rec["score_wall_s"] = round(time.perf_counter() - t1, 2)
+    rec["total_s"] = round(time.perf_counter() - t0, 2)
     out.write_text(json.dumps(_jsonable(rec), indent=1))
     return rec
 
@@ -412,11 +470,25 @@ def _set_thread_env():
         os.environ[v] = "1"
 
 
+RESCORE = False          # set by --rescore: re-score saved fits instead of fitting
+
+
 def run_tasks(tasks: list, workers: int, log=print) -> list:
-    """Run the tasks whose JSON is not on disk, in parallel; return every record."""
-    todo = [t for t in tasks if not Path(t["out"]).exists()]
-    log(f"{len(tasks)} fits, {len(tasks) - len(todo)} on disk, {len(todo)} to run "
-        f"on {min(workers, max(1, len(todo)))} workers")
+    """Run the tasks whose JSON is not on disk, in parallel; return every record.
+    Under `RESCORE`, re-score every task from its saved npz instead (each must be
+    on disk)."""
+    fn = rescore_task if RESCORE else run_task
+    if RESCORE:
+        missing = [t["out"] for t in tasks
+                   if not Path(t["out"]).with_suffix(".npz").exists()]
+        if missing:
+            raise FileNotFoundError(f"no saved params for {len(missing)} fit(s), "
+                                    f"e.g. {missing[0]}")
+        todo = list(tasks)
+    else:
+        todo = [t for t in tasks if not Path(t["out"]).exists()]
+    log(f"{len(tasks)} fits, {len(tasks) - len(todo)} on disk, {len(todo)} to "
+        f"{'rescore' if RESCORE else 'run'} on {min(workers, max(1, len(todo)))} workers")
     if todo:
         _set_thread_env()                       # inherited by the spawned workers
         t0 = time.perf_counter()
@@ -424,15 +496,25 @@ def run_tasks(tasks: list, workers: int, log=print) -> list:
         todo.sort(key=lambda t: (t["world_name"], t["seed"], t["warm"]))
         with ProcessPoolExecutor(max_workers=min(workers, len(todo)),
                                  mp_context=get_context("spawn")) as ex:
-            futs = {ex.submit(run_task, t): t for t in todo}
+            futs = {ex.submit(fn, t): t for t in todo}
+            failed = []
             for i, f in enumerate(as_completed(futs), 1):
                 t = futs[f]
-                r = f.result()
+                try:
+                    r = f.result()
+                except Exception as e:              # keep the other fits going
+                    failed.append(t["out"])
+                    log(f"[{i}/{len(todo)}] FAILED {t['out']}: {type(e).__name__}: {e}")
+                    continue
+                tag = (f"rescore {r['rescored_s']:.0f}s" if RESCORE else
+                       f"fit {r['fit_s']:.0f}s total {r['total_s']:.0f}s")
                 log(f"[{i}/{len(todo)}] {t['world_name']} warm{t['warm']} "
-                    f"{t['timing']}+{t['rule']} seed{t['seed']}: fit {r['fit_s']:.0f}s "
-                    f"total {r['total_s']:.0f}s leak {r['score']['leak']:.4f} "
+                    f"{t['timing']}+{t['rule']} seed{t['seed']}: {tag} leak {r['score']['leak']:.4f} "
                     f"cap {r['score']['shared_capture']:.4f} "
                     f"({time.perf_counter() - t0:.0f}s elapsed)")
+        if failed:
+            raise RuntimeError(f"{len(failed)} fit(s) failed (saved fits are scored "
+                               f"on a rerun): {failed}")
     return [json.loads(Path(t["out"]).read_text()) for t in tasks]
 
 
@@ -581,6 +663,13 @@ def results_markdown(results: dict, base: str, variants: list, records: list) ->
     return "\n".join(parts)
 
 
+def _title(t: str) -> str:
+    """A phase heading, marked when the tables come from a rescore."""
+    if not RESCORE:
+        return t
+    return f"{t} (rescored {time.strftime('%Y-%m-%d')}, current score.py)"
+
+
 def _append(doc: Path | None, text: str):
     if doc is None:
         print(text)
@@ -616,7 +705,7 @@ def phase1(args, log):
                "verdicts": {k: verdict(res, keymap["start"], k).__dict__
                             for k in variants[1:]}}
     (runs / "phase1_summary.json").write_text(json.dumps(_jsonable(summary), indent=1))
-    md = ["## Phase 1 results: background timing × balanced", "",
+    md = [_title("## Phase 1 results: background timing × balanced"), "",
           f"Default world, warm {DEFAULT_WARM}, global clock, seeds 0–{args.seeds - 1}, "
           f"threshold {thr}.", "",
           results_markdown(res, keymap["start"], variants, recs),
@@ -648,7 +737,7 @@ def phase2(args, log):
         fallback = fallback_leader(allres, vkey(BASE_TIMING, BASE_RULE))
     summary = {"timings": timings, "leaders": leaders, "fallback": fallback}
     (runs / "phase2_summary.json").write_text(json.dumps(summary, indent=1))
-    md = ["## Phase 2 results: seed rule × timings in contention", "",
+    md = [_title("## Phase 2 results: seed rule × timings in contention"), "",
           f"Default world, warm {DEFAULT_WARM}, global clock, seeds 0–{args.seeds - 1}. "
           f"Baseline: balanced at the same timing.", ""]
     for t in timings:
@@ -683,7 +772,7 @@ def phase3(args, log):
     t0 = time.perf_counter()
     recs = run_tasks(tasks, args.workers, log)
     by_out = {t["out"]: r for t, r in zip(tasks, recs)}
-    md = ["## Phase 3 results: robustness, one axis at a time", "",
+    md = [_title("## Phase 3 results: robustness, one axis at a time"), "",
           f"Variants: {', '.join(variants)}; seeds 0–{args.seeds - 1}; baseline "
           f"{base} in each setting.", ""]
     summ = []
@@ -733,9 +822,15 @@ def main(argv=None):
                     help="phase 2: override the timings in contention")
     ap.add_argument("--variants", nargs="+", default=None,
                     help="phase 3: override the leaders (timing+rule)")
+    ap.add_argument("--rescore", action="store_true",
+                    help="re-score the phase's saved fits (npz) with the current "
+                         "score.py instead of fitting; tables are appended again, "
+                         "marked rescored")
     args = ap.parse_args(argv)
     if args.seeds is None:
         args.seeds = 3 if args.phase == "3" else 5
+    global RESCORE
+    RESCORE = args.rescore
     log = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
     if args.phase == "spikiness":
         _append(args.out, spikiness_markdown(spikiness_check()))
