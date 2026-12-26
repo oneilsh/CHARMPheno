@@ -53,6 +53,7 @@ Depends on numpy, pandas (spikiness check only) and the other `analysis.sim` mod
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -111,6 +112,8 @@ PHASE3_SETTINGS = (
     ("shared share 0.45", "sh45", {"shared_share": 0.45}, DEFAULT_WARM),
 )
 RUNS = Path("data/runs/sim")
+# the registered world settings: name -> overrides of DEFAULT_WORLD
+WORLD_SETTINGS = {"default": {}, **{w: over for _, w, over, _ in PHASE3_SETTINGS}}
 
 
 def vkey(timing: str, rule: str) -> str:
@@ -167,9 +170,31 @@ class Verdict:
     z: float = 0.0
 
 
-def _gt(a, b):
-    """a > b, with NaN false (an sd of NaN, one seed, never clears a bar)."""
-    return bool(math.isfinite(a) and math.isfinite(b) and a > b)
+ZERO_TOL = 1e-12          # a zero-sd bar: the mean must exceed this in absolute value
+
+
+def _beyond(x, k, sd):
+    """x clears the bar k paired sd: x > k * sd, or, when sd is 0, x > ZERO_TOL (so
+    float noise on identical fits is not an effect). NaN x or sd (one seed) never
+    clears a bar."""
+    if not (math.isfinite(x) and math.isfinite(sd)):
+        return False
+    return bool(x > k * sd) if sd > 0 else bool(x > ZERO_TOL)
+
+
+def _z(x, sd):
+    """x in paired sds, consistent with `_beyond`: +-inf when sd is 0 and |x| clears
+    the tolerance, 0 when it does not, NaN when undefined."""
+    if not (math.isfinite(x) and math.isfinite(sd)):
+        return float("nan")
+    if sd > 0:
+        return x / sd
+    return math.copysign(math.inf, x) if abs(x) > ZERO_TOL else 0.0
+
+
+def _rises(stv) -> bool:
+    """Starved blocks rise: a mean paired difference above 0 (beyond ZERO_TOL)."""
+    return bool(math.isfinite(stv[0]) and stv[0] > ZERO_TOL)
 
 
 def verdict(results: dict, baseline_key: str, variant_key: str) -> Verdict:
@@ -180,10 +205,10 @@ def verdict(results: dict, baseline_key: str, variant_key: str) -> Verdict:
     stv = paired(results, baseline_key, variant_key, starved_count)
     diffs = {"leak": leak, "capture": cap, "leaf": leaf, "starved": stv}
     (lm, ls, _), (cm, cs, _) = leak, cap
-    leak_better = _gt(-lm, WIN_SD * ls)
-    cap_better = _gt(cm, WIN_SD * cs)
-    leak_worse = _gt(lm, GUARD_SD * ls)
-    cap_worse = _gt(-cm, GUARD_SD * cs)
+    leak_better = _beyond(-lm, WIN_SD, ls)
+    cap_better = _beyond(cm, WIN_SD, cs)
+    leak_worse = _beyond(lm, GUARD_SD, ls)
+    cap_worse = _beyond(-cm, GUARD_SD, cs)
     improved = [k for k, ok in (("leak", leak_better), ("capture", cap_better)) if ok]
     reasons = []
     primary = (leak_better and not cap_worse) or (cap_better and not leak_worse)
@@ -194,15 +219,15 @@ def verdict(results: dict, baseline_key: str, variant_key: str) -> Verdict:
             reasons.append("leak better but capture worse by > 1 paired sd")
         if cap_better and leak_worse:
             reasons.append("capture better but leak worse by > 1 paired sd")
-    if _gt(-leaf[0], GUARD_SD * leaf[1]):
+    if _beyond(-leaf[0], GUARD_SD, leaf[1]):
         reasons.append("leaf specific capture falls by > 1 paired sd")
-    if _gt(stv[0], 0.0):
+    if _rises(stv):
         reasons.append("starved blocks rise")
     z = 0.0
     if leak_better:
-        z = max(z, -lm / ls if ls > 0 else math.inf)
+        z = max(z, _z(-lm, ls))
     if cap_better:
-        z = max(z, cm / cs if cs > 0 else math.inf)
+        z = max(z, _z(cm, cs))
     return Verdict(win=not reasons, improved=improved, reasons=reasons, diffs=diffs,
                    z=z)
 
@@ -232,7 +257,7 @@ def near_best(results: dict, keymap: dict, timing: str) -> bool:
         if best == timing:
             continue
         m, sd, _ = paired(results, keymap[best], keymap[timing], metric)
-        if _gt(-sgn * m, GUARD_SD * sd if math.isfinite(sd) else 0.0):
+        if _beyond(-sgn * m, GUARD_SD, sd if math.isfinite(sd) else 0.0):
             return False
     return True
 
@@ -254,15 +279,18 @@ def in_contention(results: dict, keymap: dict, cap: int = CAP) -> list:
 def phase2_leaders(results: dict, timings: list, rules=RULE_ORDER) -> list:
     """The phase-2 leaders (pre-registered in exp 0195): for each timing in
     contention, the rule that wins against `balanced` at that timing (the largest
-    `Verdict.z` if more than one), else `balanced`; `start+balanced` (the baseline)
-    is dropped. At most two (one per timing in contention)."""
+    `Verdict.z` if more than one, ties to the earlier rule in `rules`), else
+    `balanced`; `start+balanced` (the baseline) is dropped. At most two (one per
+    timing in contention)."""
+    rules = list(rules)
     out = []
     for t in timings:
         base = vkey(t, BASE_RULE)
         wins = [(verdict(results, base, vkey(t, r)), r) for r in rules
                 if r != BASE_RULE and vkey(t, r) in results]
-        wins = [(v.z, r) for v, r in wins if v.win]
-        rule = max(wins)[1] if wins else BASE_RULE
+        # largest z; a tie goes to the earlier (simpler) rule in `rules`
+        wins = [(v.z, -rules.index(r), r) for v, r in wins if v.win]
+        rule = max(wins)[2] if wins else BASE_RULE
         if vkey(t, rule) != vkey(BASE_TIMING, BASE_RULE):
             out.append(vkey(t, rule))
     return out[:CAP]
@@ -279,8 +307,9 @@ def fallback_leader(results: dict, base: str) -> str | None:
         z = -math.inf
         for metric in (KEYS["leak"], KEYS["capture"]):
             m, sd, _ = paired(results, base, k, metric)
-            if math.isfinite(m) and math.isfinite(sd) and sd > 0:
-                z = max(z, _better(metric) * m / sd)
+            zm = _z(_better(metric) * m, sd)
+            if not math.isnan(zm):
+                z = max(z, zm)
         if z > best_z:
             best, best_z = k, z
     return best
@@ -412,6 +441,7 @@ def rescore_task(task: dict) -> dict:
     t0 = time.perf_counter()
     out = Path(task["out"])
     rec = json.loads(out.read_text())
+    check_record(rec, task, out)
     world = _world(task["world_kw"], task["seed"], task["threshold"])
     fit = rebuild_fit(world, load_params(out.with_suffix(".npz")), rec)
     rec["score_prev"] = rec["score"]
@@ -436,6 +466,7 @@ def run_task(task: dict) -> dict:
     t_world = time.perf_counter() - t0
     if npz.exists() and partial.exists():
         rec = json.loads(partial.read_text())
+        check_record(rec, task, partial)
         fit = rebuild_fit(world, load_params(npz), rec)
         rec["scored_from_saved_fit"] = True
     else:
@@ -488,6 +519,10 @@ def run_tasks(tasks: list, workers: int, log=print) -> list:
         todo = list(tasks)
     else:
         todo = [t for t in tasks if not Path(t["out"]).exists()]
+    for t in tasks:                     # every record that will be reused or re-scored
+        out = Path(t["out"])
+        if out.exists():
+            check_record(json.loads(out.read_text()), t, out)
     log(f"{len(tasks)} fits, {len(tasks) - len(todo)} on disk, {len(todo)} to "
         f"{'rescore' if RESCORE else 'run'} on {min(workers, max(1, len(todo)))} workers")
     if todo:
@@ -536,7 +571,7 @@ def threshold_for(world_name: str, world_kw: dict, runs: Path, log=print) -> int
         w = build_world(load_sources(), seed=0, threshold=None, **kw)
         cache[key] = int(w.meta["threshold"])
         runs.mkdir(parents=True, exist_ok=True)
-        (runs / f"world_meta_{world_name}.json").write_text(
+        (runs / f"world_meta_{_wdir(world_name, world_kw, cache[key], None)}.json").write_text(
             json.dumps(_jsonable(w.meta), indent=1))
         path.write_text(json.dumps(cache, indent=1))
         log(f"threshold for {world_name}: {cache[key]} "
@@ -544,13 +579,94 @@ def threshold_for(world_name: str, world_kw: dict, runs: Path, log=print) -> int
     return cache[key]
 
 
+def canonical_kw(world_name: str):
+    """The registered world kwargs of a setting (`DEFAULT_WORLD` plus its
+    overrides, `target_nodes` as a list, as tasks store it), or None if the name is
+    not registered."""
+    if world_name not in WORLD_SETTINGS:
+        return None
+    kw = dict(DEFAULT_WORLD, **WORLD_SETTINGS[world_name])
+    kw["target_nodes"] = list(kw["target_nodes"])
+    return kw
+
+
+def run_id(world_kw: dict, threshold, iters) -> str:
+    """A short hash of what a fit's corpus and length depend on beyond the variant
+    and seed: the world kwargs, the threshold and the iteration override."""
+    blob = json.dumps(_jsonable({"world_kw": world_kw, "threshold": threshold,
+                                 "iters": iters}), sort_keys=True)
+    return hashlib.sha256(blob.encode()).hexdigest()[:8]
+
+
+def _wdir(world_name, world_kw, threshold, iters) -> str:
+    """The world dir of `make_task`'s layout: the name for a registered setting run
+    as registered, else `<name>@<run_id>`."""
+    if iters is None and _norm(world_kw) == canonical_kw(world_name):
+        return world_name
+    return f"{world_name}@{run_id(world_kw, threshold, iters)}"
+
+
+def _summary(runs: Path, phase: int, args) -> Path:
+    """A phase summary's path; a smoke run (any override) gets its own file, so it
+    never overwrites or feeds the real phases."""
+    smoke = args.iters is not None or args.n_docs or args.target_nodes
+    tag = f"@{run_id(_world_kw(args, {}), None, args.iters)}" if smoke else ""
+    return runs / f"phase{phase}_summary{tag}.json"
+
+
 def make_task(runs: Path, world_name: str, world_kw: dict, threshold: int, warm: int,
               variant: str, seed: int, iters=None) -> dict:
+    """One fit's task and its record path.
+
+    Path layout: `<runs>/<world dir>/warm<w>/<timing>+<rule>/seed<k>.json`. The world
+    dir is the setting's name for a registered setting run as registered
+    (`world_kw == canonical_kw(name)` and no `iters` override), the layout every
+    real record of exp 0195 already has, so those are found unchanged. Anything else
+    (a smoke run's `--n-docs`, `--target-nodes` or `--iters`) goes under
+    `<name>@<run_id>`, so it can never collide with a real record. A real record
+    whose threshold differs from the current one shares the path but fails
+    `check_record`."""
     timing, rule = variant.split("+")
-    out = runs / world_name / f"warm{warm}" / variant / f"seed{seed}.json"
+    wdir = _wdir(world_name, world_kw, threshold, iters)
+    out = runs / wdir / f"warm{warm}" / variant / f"seed{seed}.json"
     return dict(world_name=world_name, world_kw=world_kw, threshold=threshold,
                 warm=warm, timing=timing, rule=rule, seed=seed, iters=iters,
                 out=str(out))
+
+
+class RecordMismatch(ValueError):
+    """A record on disk was made for a different task than the one that reuses it."""
+
+
+def _norm(x):
+    """JSON-normal form (tuples as lists, numpy scalars as Python), for comparing a
+    stored task with a current one."""
+    return json.loads(json.dumps(_jsonable(x), sort_keys=True))
+
+
+def _flat(d, prefix=""):
+    out = {}
+    for k, v in d.items():
+        if isinstance(v, dict):
+            out.update(_flat(v, f"{prefix}{k}."))
+        else:
+            out[f"{prefix}{k}"] = v
+    return out
+
+
+def check_record(rec: dict, task: dict, path) -> None:
+    """Raise `RecordMismatch` unless the record's stored task equals `task` (output
+    path aside): world setting and kwargs, threshold, warm, variant, seed and iters.
+    Records are found by path, so this is what stops a reused, resumed or re-scored
+    record from standing in for a different fit."""
+    want = _flat(_norm({k: v for k, v in task.items() if k != "out"}))
+    have = _flat(_norm(rec.get("task", {})))
+    diff = sorted(k for k in set(want) | set(have) if want.get(k) != have.get(k))
+    if diff:
+        detail = "; ".join(f"{k}: stored {have.get(k)!r}, now {want.get(k)!r}"
+                           for k in diff)
+        raise RecordMismatch(f"{path} was made for a different task ({detail}). "
+                             f"Move it aside or use another --runs directory.")
 
 
 def to_results(records: list) -> dict:
@@ -570,6 +686,12 @@ def _f(x, nd=3):
     if x is None or not math.isfinite(x):
         return "n/a"
     return f"{x:.{nd}f}".replace("-", "−")
+
+
+def _fz(z):
+    if math.isinf(z):
+        return "∞" if z > 0 else "−∞"
+    return _f(z, 1)
 
 
 def _ms(results, key, metric, nd=3):
@@ -651,12 +773,12 @@ def results_markdown(results: dict, base: str, variants: list, records: list) ->
         yn = lambda b: "yes" if b else "no"
         vrows.append([
             k,
-            f"{yn('leak' in v.improved)} ({_f(-lm / ls if ls else float('nan'), 1)} sd)",
-            f"{yn('capture' in v.improved)} ({_f(cm / cs if cs else float('nan'), 1)} sd)",
-            yn(not _gt(lm, GUARD_SD * ls)),
-            yn(not _gt(-cm, GUARD_SD * cs)),
-            yn(not _gt(-fm, GUARD_SD * fs)),
-            yn(not _gt(sm, 0.0)),
+            f"{yn('leak' in v.improved)} ({_fz(_z(-lm, ls))} sd)",
+            f"{yn('capture' in v.improved)} ({_fz(_z(cm, cs))} sd)",
+            yn(not _beyond(lm, GUARD_SD, ls)),
+            yn(not _beyond(-cm, GUARD_SD, cs)),
+            yn(not _beyond(-fm, GUARD_SD, fs)),
+            yn(not _rises(v.diffs["starved"])),
             "**win**" if v.win else "no win"])
     parts += [_table(["variant", "leak better > 2 sd", "capture better > 2 sd",
                       "leak not worse > 1 sd", "capture not worse > 1 sd",
@@ -706,7 +828,7 @@ def phase1(args, log):
     summary = {"contention": cont,
                "verdicts": {k: verdict(res, keymap["start"], k).__dict__
                             for k in variants[1:]}}
-    (runs / "phase1_summary.json").write_text(json.dumps(_jsonable(summary), indent=1))
+    _summary(runs, 1, args).write_text(json.dumps(_jsonable(summary), indent=1))
     md = [_title("## Phase 1 results: background timing × balanced"), "",
           f"Default world, warm {DEFAULT_WARM}, global clock, seeds 0–{args.seeds - 1}, "
           f"threshold {thr}.", "",
@@ -721,7 +843,7 @@ def phase2(args, log):
     runs, wkw = Path(args.runs), _world_kw(args, {})
     thr = threshold_for("default", wkw, runs, log)
     timings = args.timings or json.loads(
-        (runs / "phase1_summary.json").read_text())["contention"]
+        _summary(runs, 1, args).read_text())["contention"]
     variants = [vkey(t, r) for t in timings for r in RULE_ORDER]
     tasks = [make_task(runs, "default", wkw, thr, DEFAULT_WARM, v, s, args.iters)
              for v in variants for s in range(args.seeds)]
@@ -738,7 +860,7 @@ def phase2(args, log):
         allres = {**p1, **res}
         fallback = fallback_leader(allres, vkey(BASE_TIMING, BASE_RULE))
     summary = {"timings": timings, "leaders": leaders, "fallback": fallback}
-    (runs / "phase2_summary.json").write_text(json.dumps(summary, indent=1))
+    _summary(runs, 2, args).write_text(json.dumps(summary, indent=1))
     md = [_title("## Phase 2 results: seed rule × timings in contention"), "",
           f"Default world, warm {DEFAULT_WARM}, global clock, seeds 0–{args.seeds - 1}. "
           f"Baseline: balanced at the same timing.", ""]
@@ -759,7 +881,7 @@ def phase3(args, log):
     if args.variants:
         leaders = args.variants
     else:
-        s2 = json.loads((runs / "phase2_summary.json").read_text())
+        s2 = json.loads(_summary(runs, 2, args).read_text())
         leaders = s2["leaders"] or ([s2["fallback"]] if s2["fallback"] else [])
     base = vkey(BASE_TIMING, BASE_RULE)
     variants = [base] + [v for v in leaders if v != base]

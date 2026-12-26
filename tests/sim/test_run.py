@@ -219,3 +219,98 @@ def test_saved_params_rescore_to_the_same_scores(tiny_world, tmp_path, rule):
     for k in ("leak", "leak_all", "shared_capture", "spec_capture_leaf", "starved",
               "flat", "js_mean"):
         assert got[k] == pytest.approx(want[k], nan_ok=True), k
+
+
+# ---------------------------------------------------------------- fix round
+
+def test_zero_sd_improvement_wins_and_z_is_infinite():
+    # every seed improves leak by exactly 0.05: paired sd 0
+    base = _scores([0.30] * 5, BASE_CAP, BASE_LEAF)
+    var = _scores([0.25] * 5, BASE_CAP, BASE_LEAF)
+    v = verdict({"b": base, "v": var}, "b", "v")
+    assert v.diffs["leak"][1] == 0.0
+    assert v.win and v.improved == ["leak"] and v.z == math.inf
+
+
+def test_zero_sd_float_noise_is_not_an_improvement():
+    # a constant difference of 1e-15 (sd 0) is below the absolute tolerance
+    base = _scores([0.30] * 5, [0.40] * 5, [0.70] * 5)
+    var = _scores([0.30 - 1e-15] * 5, [0.40 - 1e-15] * 5, [0.70 - 1e-15] * 5)
+    v = verdict({"b": base, "v": var}, "b", "v")
+    assert v.improved == []
+    assert not any("worse" in r or "leaf" in r for r in v.reasons)
+    assert v.z == 0.0
+
+
+def test_verdict_table_z_agrees_with_the_verdict_at_zero_sd():
+    from analysis.sim.run import results_markdown
+    base = _scores([0.30] * 5, BASE_CAP, BASE_LEAF)
+    var = _scores([0.25] * 5, BASE_CAP, BASE_LEAF)
+    md = results_markdown({"b": base, "v": var}, "b", ["v"], [])
+    row = [ln for ln in md.splitlines() if ln.startswith("| v |") and "win" in ln][0]
+    assert "yes (∞ sd)" in row and "**win**" in row
+
+
+def test_fallback_leader_counts_zero_sd_improvements():
+    from analysis.sim.run import fallback_leader
+    base = _scores([0.30] * 5, [0.40] * 5, BASE_LEAF)
+    exact = _scores([0.30] * 5, [0.45] * 5, BASE_LEAF)          # +0.05, sd 0
+    noisy = _scores(_shift([0.30] * 5, [-0.04, -0.06, -0.05, -0.03, -0.07]),
+                    [0.40] * 5, BASE_LEAF)                      # z about 3.2
+    assert fallback_leader({"b": base, "exact": exact, "noisy": noisy}, "b") == "exact"
+    assert fallback_leader({"b": base, "noisy": noisy}, "b") == "noisy"
+
+
+def test_phase2_leaders_tie_breaks_by_rule_order_not_name():
+    # subtree and intersection win equally (same z): the earlier rule in the order
+    # goes on, whatever the names sort to
+    win = _scores(_shift(BASE_LEAK, CLEAR), BASE_CAP, BASE_LEAF)
+    res = {"after_leaves+balanced": BASE, "after_leaves+subtree": win,
+           "after_leaves+intersection": win}
+    assert phase2_leaders(res, ["after_leaves"]) == ["after_leaves+subtree"]
+    assert phase2_leaders(res, ["after_leaves"],
+                          ("balanced", "intersection", "subtree")) == [
+        "after_leaves+intersection"]
+
+
+def test_contention_excludes_best_on_one_score_but_worse_on_the_other():
+    # the phase-1 configuration: after_leaves best on leak (no win), but 1-2 paired sd
+    # worse than start on capture, so not "near the best on both scores"
+    al_leak = [-0.004, 0.0, -0.002, -0.003, 0.0]
+    al_cap = [-0.002, -0.008, -0.005, -0.003, -0.007]      # mean -0.005, sd ~0.0025
+    res = _timing_results(al_leak, [0.05, 0.055, 0.052, 0.054, 0.058],
+                          al_cap=al_cap, last_cap=[-0.013] * 5)
+    m, sd, _ = paired(res, "start", "after_leaves", KEYS["capture"])
+    assert 1.0 < -m / sd < 2.5
+    assert in_contention(res, KEYMAP) == ["start"]
+
+
+def test_reused_record_must_match_its_task(tmp_path):
+    import json as _json
+    from analysis.sim.run import (DEFAULT_WORLD, RecordMismatch, make_task,
+                                  run_tasks)
+    kw = dict(DEFAULT_WORLD, target_nodes=list(DEFAULT_WORLD["target_nodes"]))
+    task = make_task(tmp_path, "default", kw, 18, 4, "start+balanced", 0)
+    stored = {k: v for k, v in task.items() if k != "out"}
+    stored["world_kw"] = dict(kw, n_docs=4000)
+    out = tmp_path / "default" / "warm4" / "start+balanced" / "seed0.json"
+    assert task["out"] == str(out)          # the real default layout is unchanged
+    out.parent.mkdir(parents=True)
+    out.write_text(_json.dumps({"task": stored, "score": {}}))
+    with pytest.raises(RecordMismatch, match="n_docs"):
+        run_tasks([task], workers=1, log=lambda m: None)
+    stored["world_kw"] = kw
+    out.write_text(_json.dumps({"task": stored, "score": {"leak": 0.1}}))
+    assert run_tasks([task], workers=1, log=lambda m: None)[0]["score"] == {"leak": 0.1}
+
+
+def test_smoke_settings_get_their_own_run_path(tmp_path):
+    from analysis.sim.run import DEFAULT_WORLD, make_task
+    kw = dict(DEFAULT_WORLD, target_nodes=list(DEFAULT_WORLD["target_nodes"]))
+    real = make_task(tmp_path, "default", kw, 18, 4, "start+balanced", 0)["out"]
+    smoke_iters = make_task(tmp_path, "default", kw, 18, 4, "start+balanced", 0,
+                            iters=8)["out"]
+    smoke_docs = make_task(tmp_path, "default", dict(kw, n_docs=4000), 18, 4,
+                           "start+balanced", 0)["out"]
+    assert len({real, smoke_iters, smoke_docs}) == 3
+    assert "default@" in smoke_iters and "default@" in smoke_docs
