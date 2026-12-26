@@ -14,6 +14,7 @@ Last update: 2026-12-26. Branch: `claude/dismech-ribbon`.
 |---|---|---|
 | [0194](docs/experiments/0194-gate-schedule-simulator.md) | gate-schedule variants, toy planted DAG | done; refit decision resolved by 0195: no refit |
 | [0195](docs/experiments/0195-realistic-gate-schedule-simulator.md) | timing × seed rule on a realistic simulated world (usage export + HF topics) | done: no variant beats `start` + `balanced` |
+| [0196](docs/experiments/0196-background-corpus-seed.md) | background seeded with corpus counts at iteration 0 (maintainer's hypothesis) | done: leak −0.005 to −0.012 (10 of 11 pairs), capture −0.002 to −0.004; no win under the rule; adopt-or-not is the maintainer's call |
 
 Nothing queued. Candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch; a modelling look at parents' shared-layer gap (insight 0111).
 
