@@ -141,4 +141,10 @@ This pair isolates the clock's effect, given a background that opens after the l
 - **Caveat: dead blocks.** No block died in any fit, threshold children included, so this measure doesn't separate the variants here. The design was not tuned to make blocks die, since that would bias the pre-registered decision.
 - **Caveat: the simulator's design.** Parents' signature words are disjoint from their children's, so every variant's interior recovery is flattered (see Why).
 
-**Decision:** exp 0195 refits block / after_leaves and global / after_leaves against 0190.
+~~**Decision:** exp 0195 refits block / after_leaves and global / after_leaves against 0190.~~
+
+**Decision held (maintainer, 2026-12-26).** No refit is chosen yet. A better simulator comes first,
+together with a look at how a newly opened block competes with common words. Under
+`last`, parents open seeded with their documents' mean, which is mostly common words, and no
+background is there to take them. That may be what `after_leaves` is compensating for.
+These results stand as the first simulator's record.
