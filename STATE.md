@@ -24,7 +24,7 @@ Nothing queued. Candidates (none approved): readout head test (`--readout-l2` on
   - Defaults are byte-identical. The realistic simulator needs `background_open`.
   - The plan's Tasks 4–5 (re-vendor, driver flags, refit) are superseded: no refit is planned.
 - **Realistic simulator** (`analysis/sim/`: world, fit, score, run; tests in `tests/sim`):
-  - [spec](docs/superpowers/specs/2026-12-26-realistic-gate-schedule-simulator-design.md), [plan](docs/superpowers/plans/2026-12-26-realistic-sim-plan.md); ledger `.superpowers/sdd/2026-12-26-realistic-sim-plan/progress.md`.
+  - [spec](docs/superpowers/specs/2026-12-26-realistic-gate-schedule-simulator-design.md), [plan](docs/superpowers/plans/2026-12-26-realistic-sim-plan.md). Built subagent-driven, with every task reviewed plus a final whole-branch review; rulings are in the experiment doc and the spec's calls.
   - It runs against the spark-vi clone branch until PR #30 is vendored.
   - Inputs are fetched into `data/cache/` (usage JSON via `git show origin/claude/mondo-usage-dashboard:...`).
 - **0195 findings:**
