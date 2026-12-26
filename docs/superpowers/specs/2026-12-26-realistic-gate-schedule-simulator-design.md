@@ -236,9 +236,12 @@ so each of these is my call.
      - its shared layer, 30% (interior nodes only; for a leaf this mass goes to specific);
      - partly shared sets it belongs to, 10%.
    - Within each part, weights are Dirichlet(1) over its concepts, so moderately spiky.
-   - A labelled document's disease tokens are split equally across its label's closure:
-     each ancestor contributes its shared layer, and the label node contributes its whole
-     distribution.
+   - **Amended after review.** A labelled document's disease tokens go half to the label
+     node's whole distribution and half to its ancestors' shared layers, weighted by
+     2^−(distance upward) and normalised.
+     - Why: an equal split over real Mondo closures (median 5 nodes) left only 19% of
+       disease tokens specific to the label, and gave top-level roots a large share.
+     - A multi-label document splits its disease tokens equally across its labels.
    - **Overlap.** A node concept is "common" if it is in the top 500 of the
      Hugging Face mass. About a third of node concepts are, by construction where
      needed. This is a fixed world.
