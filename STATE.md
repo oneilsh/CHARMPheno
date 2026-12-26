@@ -32,7 +32,7 @@ Nothing queued. Candidates (none approved): readout head test (`--readout-l2` on
   - `last` is worse (leak +0.054).
   - Seed rules trade parent capture for child specificity; intersection collapses interior specificity.
   - Warm 4 beats 1–2 on leak.
-  - Parents keep only about 1/3 of their shared layer; about 65% stays in children ([insight 0111](docs/insights/0111-parents-keep-a-third-of-their-shared-layer-and-no-schedule-or-seed-fixes-it-for-free.md)).
+  - Parents capture 0.21–0.33 of their shared layer (mean); pooled, about 65% ends in children. An approximate oracle captures ~0.89, so optimisation vs identifiability is untested ([insight 0111](docs/insights/0111-parents-keep-a-third-of-their-shared-layer-and-no-schedule-or-seed-fixes-it-for-free.md)).
 
 ## Decisions
 

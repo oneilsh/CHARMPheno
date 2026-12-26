@@ -136,7 +136,7 @@ How it is computed (`analysis/sim/run.py`):
 - **Paired.** Per seed, d = variant − baseline; the seeds share the corpus and the
   minibatch draws. Mean and sample sd (ddof 1) of d over seeds.
 - **Leak** is `leak`: the share of background-source tokens attributed to node
-  blocks, over the documents whose gate holds a node block (the maintainer's ruling).
+  blocks, over the documents whose gate holds a node block (an agent ruling, SDD ledger Ruling 8, made while the maintainer was away; for the maintainer to check).
   `leak_all` (over every background token) is recorded beside it.
 - **Shared-layer capture** is `shared_capture`: the mean over kept interior nodes of
   the share of their shared-layer tokens attributed to their own block. Its single-child
@@ -260,7 +260,7 @@ Against the pass rule (spec call 3):
 
 **Timings in contention (spec call 3):** start.
 
-Wall: 15 fits; per fit 138 s mean (89–165) fitting, 167 s with world and scoring; this invocation 0.0 min.
+Wall: 15 fits; per fit 138 s mean (89–165) fitting, 167 s with world and scoring; this invocation 0.0 min. (The tables were regenerated from the saved records to add a column; the phase itself took 4.9 min.)
 
 ### Reading (phase 1)
 
@@ -555,8 +555,8 @@ specific capture barely move; capture follows the shared share (0.210, 0.278, 0.
 
 This was not pre-registered. It ran after the verdicts above were final, to answer the
 question phase 3's fallback could not: does `start` against `after_leaves` hold across
-the world settings? The full per-setting tables are in the run directory
-(`data/runs/sim/`). This is the summary, under the same verdict rule:
+the world settings? The per-setting tables can be regenerated from the records on disk
+(see Run). This is the summary, under the same verdict rule:
 
 
 | setting | variant | Δ leak | Δ shared capture | verdict |
@@ -578,34 +578,71 @@ Wall: 54 fits; per fit 140 s mean (95–228) fitting, 162 s with world and scori
 
 ### Reading (supplementary)
 
-- **`after_leaves` vs `start`: a trade too small to matter, in every setting.**
-  - Leak is lower by 0.001–0.011. The largest gap is at 1 iteration per level, where
-    the background has least time before the parents open.
-  - Shared-layer capture is lower by 0.0015–0.0036, about 1% relative.
-  - It never passes: wherever leak improves by more than 2 sd, capture is more than
-    1 sd worse.
-  - By the spec's tie-break toward the simpler option, `start` stays.
+- **`after_leaves` vs `start`: a consistent direction, small in size, vetoed by the
+  sd-scaled guard.**
+  - Across phase 1 and the six supplementary settings, `after_leaves` has lower leak in
+    7 of 7 comparisons and lower shared-layer capture in 7 of 7. Leaf specific capture
+    never falls. Phase 1 has 0.6 fewer starved blocks per fit.
+  - At warm 4 both effects are about 2% relative: leak −0.002 on 0.085, capture −0.005
+    on 0.278.
+  - At warm 1 the leak gain is about 10% relative (−0.011 on 0.108), against a capture
+    loss of about 0.5% relative (−0.0015). It is vetoed only because that small capture
+    loss is 1.4 paired sd with n = 3 (sd 0.0011).
+  - Phase 1 excluded `after_leaves` from phase 2 at 1.5 paired sd on capture (n = 5),
+    a borderline call. So `after_leaves` × {subtree, intersection} never ran.
+  - Decision: `start` stays, by the spec's tie-break toward the simpler option. The
+    honest summary is that `after_leaves` reliably trades a little parent capture for
+    a little less leak, more so with fewer iterations per level. It is not that the
+    two are identical.
 - **`subtree` vs `balanced`.** The phase-2 trade repeats in every setting: capture
   +0.02 to +0.04, at a cost to the children's specific capture (no win).
 
 ## Conclusion
 
+*(Revised 2026-12-26 after the final whole-branch review: items 3–5 corrected, oracle
+reference added.)*
+
 1. **No variant beats `start` + `balanced`** in the pre-registered design or the
-   supplementary run. That covers background timing, open-time seed rule, and their
-   robustness to multimorbidity, iterations per level and the shared-layer share.
+   supplementary run.
+   - Background timing was compared under the balanced seed; seed rules were compared
+     at `start` only.
+   - Robustness covered multimorbidity, iterations per level and the shared-layer
+     share.
 2. **`last` is clearly worse.** It lets 5 points more background into node topics, and
    costs most at parents without documents of their own. In this world, opening the
    background as the level above the root does not pay.
-3. **The open-time seed is a trade-off, not a lever.**
-   - Rules that hand parents more of the shared layer (subtree +0.04, intersection
-     +0.18) take it from the children's specific words.
-   - Intersection collapses interior specific capture (0.95 → 0.14), because half its
-     parents are single-child copies.
-4. **The standing gap.** Under every setting, parents capture about a quarter to a third
-   of their shared layer, and about 65% stays in their descendants. Neither schedule
-   timing nor the seed fixes it without cost. Closing it would take a modelling change,
-   not a schedule change.
+3. **The open-time seed is a trade-off, not a lever.** Rules that hand parents more of
+   the shared layer (subtree +0.04, intersection +0.18) cost specificity elsewhere.
+   - **Intersection: leaves.** Its leaf specific loss (−0.20) goes largely to
+     ancestors: 19% of leaf specific tokens.
+   - **Intersection: parents.** Its interior specific collapse (0.95 → 0.14) is not
+     about single-child copies. At seed 0 it is 0.164 at single-child parents and
+     0.101 at multi-child parents, and 90% of parents' specific tokens go to the
+     **background** (under balanced, 91% stay with the node).
+     - The cause is the rule's known weakness: a min-of-children seed gives a parent no
+       mass on words only its own documents carry.
+     - The background already holds those condition codes (0.53 of its mass is on
+       planted specific concepts), so it wins them.
+4. **The standing gap.**
+   - Under every setting, the mean shared-layer capture per parent is 0.21–0.33. Pooled
+     over all shared-layer tokens, about 65% end in descendants' blocks and about 8% in
+     the background. The capture mean and the pooled shares are different averages, so
+     they don't sum to 1.
+   - An approximate oracle (λ set to the planted distributions) scores capture of about
+     0.89 and leak of about 0.03 on this world. So the model *can* represent far higher
+     capture.
+   - No tested schedule or seed closes the gap without cost.
+   - Untested: whether the fitted solution is an optimisation outcome (a local optimum
+     the schedule lands in) or the model's preferred solution. An ELBO comparison of
+     planted vs fitted λ would separate the two.
 5. **Iterations per level.** With `start` + `balanced`, leak rises as warm falls
    (0.085 / 0.098 / 0.108 at 4 / 2 / 1), so 4 per level stays.
+   - Caveat: total iterations change with warm (warm × levels + 60: 96 / 78 / 69), and
+     the warm 4 figure has n = 5 while warm 1–2 have n = 3. So per-level warm and total
+     iterations are not separated.
 6. **Exp 0194's held refit decision is resolved: no refit.** The configuration of record
    (0190: `start` + `balanced`, warm 4) stands.
+
+**Scope of "shared capture":** it also pools the shared layers of pruned and spliced
+nodes that land on a parent. At seed 0 that is 4.8k of 178k tokens, captured at 0.38.
+"Own documents" means documents whose frontier holds the node.

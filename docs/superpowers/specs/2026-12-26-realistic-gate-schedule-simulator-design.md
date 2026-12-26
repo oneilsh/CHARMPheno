@@ -1,6 +1,6 @@
 # A realistic simulator for the gate schedule and the open-time seed
 
-**Date:** 2026-12-26 · **Status:** draft for the maintainer's approval
+**Date:** 2026-12-26 · **Status:** approved by the maintainer 2026-12-26 ("Make it so"); the builder-check calls and later amendments are agent calls, for the maintainer to check
 **Touches:** a new CHARMPheno simulation package and experiment; nothing in a hashed
 module; no spark-vi change unless a seed rule wins.
 **Follows:** [gate schedule spec](2026-12-25-gate-schedule-clocks-and-background-timing-design.md),
