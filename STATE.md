@@ -17,7 +17,8 @@ Last update: 2026-12-25. Branch: `claude/dismech-ribbon`.
 
 Nothing queued. Candidates (none approved; the maintainer picks):
 
-- **Readout head test (proposed next, no refit):** re-read 0190 with a stronger per-node head penalty (`--readout-l2`, now 100) or a reduced feature set, to test whether 0191's new-diagnosis gain came from fewer features (insight 0110 update).
+- **Background schedule (under discussion):** open the background block last instead of from iteration 0.
+- **Readout head test (no refit):** re-read 0190 with a stronger per-node head penalty (`--readout-l2`, now 100) or a reduced feature set, to test whether 0191's new-diagnosis gain came from fewer features (insight 0110 update).
 - n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch.
 
 ## Active work / results this round
@@ -29,7 +30,7 @@ Nothing queued. Candidates (none approved; the maintainer picks):
 ## Decisions
 
 - Genes stay in the reference model; config of record = 0190 (genes attach-only, `doc_floor_mode: total`).
-- `inv_vocab` stays the reference prior (0191, 0193).
+- Topic-word prior: Perks prior `inv_vocab` stays ([ADR 0062](docs/decisions/0062-topic-word-prior-perks.md)); 0190/0193/0191 = the paper's prior-strength ablation. Corpus-centred / learned / proportional priors parked.
 - `thin` lives in spark-vi; the cross JSON key `thin_domains` means "nothing shown".
 - Rejected: a frozen or shared gene background; a stronger topic-word prior.
 
