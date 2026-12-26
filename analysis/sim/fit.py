@@ -7,7 +7,10 @@ A variant is a background timing x an open-time seed rule
 - timing (`DagGatedOnlineLDA.set_gate_schedule(background_open=...)`): `start`,
   `after_leaves` or `last`;
 - seed rule: `balanced` and `subtree` (`gated_init.leaves_first_seeds(mode=...)`), or
-  `intersection` (`IntersectionSeedLDA`, below).
+  `intersection` (`IntersectionSeedLDA`, below);
+- background seed (`bg_seed`, exp 0196): `random` (the engine's random rows, today) or
+  `corpus` (`CorpusBackgroundMixin`, below: the background starts at the corpus word
+  counts). `corpus` is only defined under `start`.
 
 The two options this needs (`set_gate_schedule(background_open=...)` and
 `leaves_first_seeds(background=...)`) exist only on spark-vi PR #30 (branch
@@ -46,6 +49,11 @@ from spark_vi.models.topic.gated_init import leaves_first_seeds
 
 TIMINGS = ("start", "after_leaves", "last")
 SEED_RULES = ("balanced", "subtree", "intersection")
+BG_SEEDS = ("random", "corpus")
+# The `t` the corpus background seed passes to `_seed_rows`, which seeds its jitter RNG
+# from `random_seed * 1_000_003 + t + 7`. The leaf seed uses t = -1 and the open-time
+# seeds t = gate_iter >= 0, so t = -2 gives the background its own jitter stream.
+BG_SEED_T = -2
 ALPHA = 0.5
 MB_FRACTION = 0.1
 TAU0 = 64.0
@@ -171,6 +179,104 @@ class IntersectionSeedLDA(DagGatedOnlineLDA):
         return out
 
 
+class CorpusBackgroundMixin:
+    """Seed the background rows at iteration 0 with the corpus word counts.
+
+    Mixed in ahead of `DagGatedOnlineLDA` (or `IntersectionSeedLDA`); takes the corpus
+    counts as `bg_corpus` ((V,), the summed word counts of every document) and
+    overrides only `initialize_global`: the base initialisation (random
+    Gamma(100, 1/100) lambda, then the leaf rows set from `init_seed`), then each
+    background row replaced by
+
+        eta + mass * (bg_corpus / sum(bg_corpus)) * jitter_k,
+
+    with `mass` the mean row mass of the seeded leaf rows and `jitter_k` an independent
+    gamma(100, 1/100) draw per entry of row k. It reuses the engine's `_seed_rows`
+    with `ref` = the leaf rows, so the mass rule is the one every seed in the engine
+    uses: a seeded row is placed at the mean mass of the node rows open when it is
+    seeded (at iteration 0 those are the leaves, just seeded). Every other row is the
+    base initialisation, byte for byte.
+
+    Why (the maintainer's hypothesis, exp 0196). The leaves start at their own
+    documents' word counts, which are full of the codes common to everyone, while the
+    background starts nearly flat (random rows, jitter only). In the first steps a
+    leaf topic therefore out-scores the background on the common words and can claim
+    them before the background has learned them. Starting the background at the
+    corpus average, at the same mass as the leaves, puts it on equal footing for those
+    words from the first step. The symmetry breaking between background rows is
+    unchanged: near-identical rows separated by multiplicative jitter (today they are
+    the flat random rows; here the corpus row times independent jitter). Only the
+    mean moves.
+
+    Only meaningful when the background is open from iteration 0
+    (`background_open="start"`); under a late background the engine already seeds it
+    at opening with the same corpus counts (`open_seed`), and `run_variant` refuses
+    the combination. Requires a leaf `init_seed` (the mass reference). Single-domain
+    only.
+    """
+
+    def __init__(self, *args, bg_corpus=None, **kw):
+        if kw.get("domains") is not None:
+            raise NotImplementedError("CorpusBackgroundMixin is single-domain only")
+        super().__init__(*args, **kw)
+        c = np.asarray(bg_corpus, dtype=np.float64)
+        if c.shape != (self.V,) or not (c >= 0).all() or c.sum() <= 0:
+            raise ValueError(f"bg_corpus must be ({self.V},) non-negative counts with "
+                             f"positive sum")
+        self._bg_corpus = c
+
+    def __getstate__(self):
+        state = super().__getstate__()
+        state["_bg_corpus"] = None            # driver-only, like the engine's seeds
+        return state
+
+    def initialize_global(self, data_summary):
+        gp = super().initialize_global(data_summary)
+        n_bg = self.lay.n_bg
+        if n_bg == 0:
+            return gp
+        if self.gate_warm <= 0 or self._init_seed is None:
+            raise ValueError("the corpus background seed needs the gate schedule with "
+                             "a leaf init_seed (its mass reference)")
+        if getattr(self, "background_open", "start") != "start":
+            raise ValueError("the corpus background seed is defined only under "
+                             "background_open='start'")
+        leaves = np.asarray(gp["gate_open_at"]) == 0
+        leaves[:n_bg] = False
+        bg = np.zeros(self.K, dtype=bool)
+        bg[:n_bg] = True
+        seed = np.zeros((self.K, self.V))
+        seed[:n_bg] = self._bg_corpus
+        gp["lambda"] = self._seed_rows(gp["lambda"], bg, seed, ref=leaves, t=BG_SEED_T)
+        return gp
+
+
+class CorpusBackgroundLDA(CorpusBackgroundMixin, DagGatedOnlineLDA):
+    """`DagGatedOnlineLDA` with the corpus-seeded background (`CorpusBackgroundMixin`)."""
+
+
+class CorpusBackgroundIntersectionLDA(CorpusBackgroundMixin, IntersectionSeedLDA):
+    """`IntersectionSeedLDA` with the corpus-seeded background."""
+
+
+def model_class(seed_rule: str, bg_seed: str = "random"):
+    """The engine class a variant fits with (also what `run.rebuild_fit` rebuilds)."""
+    inter = seed_rule == "intersection"
+    if bg_seed == "corpus":
+        return CorpusBackgroundIntersectionLDA if inter else CorpusBackgroundLDA
+    return IntersectionSeedLDA if inter else DagGatedOnlineLDA
+
+
+def corpus_counts(docs, V: int) -> np.ndarray:
+    """(V,) summed word counts of every document (float64; the counts are integers, so
+    this equals the engine's `all_documents_counts`, the late background's seed)."""
+    c = np.zeros(V, dtype=np.float64)
+    for d in docs:
+        np.add.at(c, np.asarray(d.indices, dtype=np.int64),
+                  np.asarray(d.counts, dtype=np.float64))
+    return c
+
+
 @dataclass
 class FitResult:
     """One fitted variant: the final `global_params`, the fitted `model` (with its
@@ -195,41 +301,64 @@ def default_iters(lay, timing: str, *, warm: int) -> int:
     return warm * gate_levels(lay, timing) + POST_GATE_ITERS
 
 
-def run_variant(world, *, timing: str, seed_rule: str, clock: str = "global",
-                warm: int = 4, seed: int, iters: int | None = None) -> FitResult:
-    """Fit `world` under one variant (module docstring). `seed` drives the model's
-    random lambda, its seed jitter and the minibatch draws."""
+def _check_variant(timing, seed_rule, bg_seed):
     if timing not in TIMINGS:
         raise ValueError(f"timing must be one of {TIMINGS}, got {timing!r}")
     if seed_rule not in SEED_RULES:
         raise ValueError(f"seed_rule must be one of {SEED_RULES}, got {seed_rule!r}")
+    if bg_seed not in BG_SEEDS:
+        raise ValueError(f"bg_seed must be one of {BG_SEEDS}, got {bg_seed!r}")
+    if bg_seed == "corpus" and timing != "start":
+        raise ValueError(f"bg_seed='corpus' is defined only under timing 'start' (a "
+                         f"late background is already corpus-seeded at opening), got "
+                         f"{timing!r}")
     if not gate_options_available():
         raise RuntimeError(
             f"the spark-vi on PYTHONPATH lacks set_gate_schedule(background_open=) / "
             f"leaves_first_seeds(background=): needs {GATE_OPTIONS_PR}. Put that "
             f"clone on PYTHONPATH (analysis/sim/run.py, 'Running').")
+
+
+def build_model(world, *, timing: str, seed_rule: str, clock: str = "global",
+                warm: int = 4, seed: int, bg_seed: str = "random"):
+    """The model `run_variant` fits, with its gate schedule set, and the settings
+    record. Returns `(model, settings)`."""
+    _check_variant(timing, seed_rule, bg_seed)
     lay, V = world.lay, world.V
-    if iters is None:
-        iters = default_iters(lay, timing, warm=warm)
     eta = 1.0 / V
-    t0 = time.perf_counter()
     mode = "subtree" if seed_rule == "subtree" else "balanced"
     open_seed, init_seed = leaves_first_seeds(
         world.docs, lay, V, mode=mode, leaves=True, background=(timing != "start"))
-    cls = IntersectionSeedLDA if seed_rule == "intersection" else DagGatedOnlineLDA
-    model = cls(lay, V, alpha=ALPHA, eta=eta, random_seed=seed)
+    cls = model_class(seed_rule, bg_seed)
+    kw = {"bg_corpus": corpus_counts(world.docs, V)} if bg_seed == "corpus" else {}
+    model = cls(lay, V, alpha=ALPHA, eta=eta, random_seed=seed, **kw)
     model.set_gate_schedule(warm, open_seed=open_seed, init_seed=init_seed,
                             clock=clock, background_open=timing,
                             tau0=TAU0, kappa=KAPPA)
     assert model._gate_H + 1 == gate_levels(lay, timing)
+    settings = dict(timing=timing, seed_rule=seed_rule, clock=clock, warm=warm,
+                    seed=seed, alpha=ALPHA, eta=eta, tpn=lay.tpn, n_bg=lay.n_bg,
+                    mini_batch_fraction=MB_FRACTION, tau0=TAU0, kappa=KAPPA,
+                    seed_mode=mode, bg_seed=bg_seed)
+    return model, settings
+
+
+def run_variant(world, *, timing: str, seed_rule: str, clock: str = "global",
+                warm: int = 4, seed: int, iters: int | None = None,
+                bg_seed: str = "random") -> FitResult:
+    """Fit `world` under one variant (module docstring). `seed` drives the model's
+    random lambda, its seed jitter and the minibatch draws. `bg_seed="corpus"` starts
+    the background at the corpus word counts (`CorpusBackgroundMixin`; `start` only)."""
+    _check_variant(timing, seed_rule, bg_seed)
+    if iters is None:
+        iters = default_iters(world.lay, timing, warm=warm)
+    t0 = time.perf_counter()
+    model, settings = build_model(world, timing=timing, seed_rule=seed_rule,
+                                  clock=clock, warm=warm, seed=seed, bg_seed=bg_seed)
     config = VIConfig(max_iterations=iters, mini_batch_fraction=MB_FRACTION,
                       learning_rate_tau0=TAU0, learning_rate_kappa=KAPPA,
                       random_seed=seed)
     result = LocalRunner(model, config, processes=0).fit(world.docs)
     wall = time.perf_counter() - t0
-    settings = dict(timing=timing, seed_rule=seed_rule, clock=clock, warm=warm,
-                    seed=seed, alpha=ALPHA, eta=eta, tpn=lay.tpn, n_bg=lay.n_bg,
-                    mini_batch_fraction=MB_FRACTION, tau0=TAU0, kappa=KAPPA,
-                    seed_mode=mode)
     return FitResult(global_params=result.global_params, model=model, wall_s=wall,
                      iters=iters, settings=settings)

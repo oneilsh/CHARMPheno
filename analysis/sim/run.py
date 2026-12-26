@@ -15,13 +15,22 @@ recorded in experiment 0195:
 - **Phase 3:** one axis at a time around the default world (multi-label rate, warm,
   shared-layer share). Each setting runs its own baseline (`start+balanced`) and the
   phase-2 leaders (`phase2_leaders`, at most two), 3 seeds.
+- **Phase bgseed** (exp 0196): `start+balanced` against `start+balanced+bgcorpus`
+  (the background seeded at iteration 0 with the corpus word counts, `fit.py`'s
+  `bg_seed="corpus"`) on the default world (warm 4, 5 seeds), warm 1 (3 seeds) and
+  multi-label 0.30 (3 seeds), reusing exp 0195's baselines, same verdict rule.
+
+A variant is named `<timing>+<rule>`, with `+bgcorpus` appended for the corpus
+background seed (`parse_variant`, `vkey`). A corpus task stores `bg_seed: "corpus"`;
+a task without the key is `bg_seed: "random"` (every exp 0195 record), and
+`check_record` reads the two as different tasks.
 
 Every fit runs in its own worker process (`ProcessPoolExecutor`, spawn context; the
 engine's `LocalRunner(processes=0)` does not fork on macOS, so parallelism is across
 fits). A worker builds its world itself (deterministic from the seed and the setting,
 about 7 s) and caches it for the next fit of the same world. One fit's record (scores,
 settings, wall times) is written as JSON to
-`<runs>/<world setting>/warm<w>/<timing>+<rule>/seed<k>.json` (gitignored); a record
+`<runs>/<world setting>/warm<w>/<variant>/seed<k>.json` (gitignored); a record
 already on disk is reused, so a phase can resume, and phase 2 reads phase 1's
 balanced fits from the same paths.
 
@@ -75,6 +84,7 @@ at branch `claude/gate-schedule-options` (the vendored `spark-vi/` lacks them un
 
     export PYTHONPATH=.:$SPARK_VI_CLONE:charmpheno
     .venv/bin/python -m analysis.sim.run --phase 1 --out docs/experiments/<exp>.md
+    .venv/bin/python -m analysis.sim.run --phase bgseed --out docs/experiments/0196-background-corpus-seed.md
 
 - `--out <doc>` appends the phase's tables to the doc, and refuses if the doc already
   holds that phase's heading (a rerun would duplicate them); `--force` appends anyway.
@@ -155,13 +165,39 @@ PHASE3_SETTINGS = (
 RUNS = Path("data/runs/sim")
 PHASE_TITLES = {"1": "## Phase 1 results: background timing × balanced",
                 "2": "## Phase 2 results: seed rule × timings in contention",
-                "3": "## Phase 3 results: robustness, one axis at a time"}
+                "3": "## Phase 3 results: robustness, one axis at a time",
+                "bgseed": "## Background corpus seed results"}
+# phase bgseed (exp 0196): (label, world setting name, world overrides, warm, seeds)
+BGSEED_SETTINGS = (
+    ("default", "default", {}, DEFAULT_WARM, 5),
+    ("warm 1", "default", {}, 1, 3),
+    ("multilabel 0.30", "ml30", {"multilabel_rate": 0.30}, DEFAULT_WARM, 3),
+)
+BGSEED_VARIANTS = ("start+balanced", "start+balanced+bgcorpus")
+BG_SUFFIX = {"random": "", "corpus": "+bgcorpus"}
 # the registered world settings: name -> overrides of DEFAULT_WORLD
 WORLD_SETTINGS = {"default": {}, **{w: over for _, w, over, _ in PHASE3_SETTINGS}}
 
 
-def vkey(timing: str, rule: str) -> str:
-    return f"{timing}+{rule}"
+def vkey(timing: str, rule: str, bg_seed: str = "random") -> str:
+    """A variant's name: `<timing>+<rule>`, plus `+bgcorpus` for the corpus
+    background seed."""
+    return f"{timing}+{rule}{BG_SUFFIX[bg_seed]}"
+
+
+def parse_variant(variant: str) -> tuple:
+    """`(timing, rule, bg_seed)` from a variant name (`vkey`'s inverse)."""
+    parts = variant.split("+")
+    if len(parts) == 2:
+        return parts[0], parts[1], "random"
+    if len(parts) == 3 and parts[2] == "bgcorpus":
+        return parts[0], parts[1], "corpus"
+    raise ValueError(f"variant must be <timing>+<rule>[+bgcorpus], got {variant!r}")
+
+
+def task_key(t: dict) -> str:
+    """The variant name of a task (or a record's stored task)."""
+    return vkey(t["timing"], t["rule"], t.get("bg_seed", "random"))
 
 
 # --------------------------------------------------------------------------------
@@ -475,12 +511,14 @@ def rebuild_fit(world, global_params: dict, rec: dict):
     attribution pass reads the same CAVI settings and seed. Only the scoring
     attributes matter; the gate schedule is not re-set (the scores use the full
     production gate)."""
-    from analysis.sim.fit import ALPHA, FitResult, IntersectionSeedLDA
-    from spark_vi.models.topic.dag_gated_lda import DagGatedOnlineLDA
+    from analysis.sim.fit import ALPHA, FitResult, corpus_counts, model_class
     st = rec["settings"]
-    cls = IntersectionSeedLDA if st["seed_rule"] == "intersection" else DagGatedOnlineLDA
+    bg_seed = st.get("bg_seed", "random")
+    cls = model_class(st["seed_rule"], bg_seed)
+    kw = ({"bg_corpus": corpus_counts(world.docs, world.V)} if bg_seed == "corpus"
+          else {})
     model = cls(world.lay, world.V, alpha=ALPHA, eta=1.0 / world.V,
-                random_seed=st["seed"])
+                random_seed=st["seed"], **kw)
     return FitResult(global_params=global_params, model=model, wall_s=rec["fit_s"],
                      iters=rec["iters"], settings=st)
 
@@ -682,7 +720,8 @@ def run_task(task: dict) -> dict:
     else:
         fit = run_variant(world, timing=task["timing"], seed_rule=task["rule"],
                           clock="global", warm=task["warm"], seed=task["seed"],
-                          iters=task.get("iters"))
+                          iters=task.get("iters"),
+                          bg_seed=task.get("bg_seed", "random"))
         save_params(npz, fit.global_params)
         log = getattr(fit.model, "intersection_log", None)
         rec = {
@@ -819,7 +858,7 @@ def run_tasks(tasks: list, workers: int, log=print) -> list:
                    "rescore": lambda: f"rescore {r['rescored_s']:.0f}s",
                    "stamp": lambda: r["_tag"]}[MODE]()
             log(f"[{i}/{len(todo)}] {t['world_name']} warm{t['warm']} "
-                f"{t['timing']}+{t['rule']} seed{t['seed']}: {tag} leak {r['score']['leak']:.4f} "
+                f"{task_key(t)} seed{t['seed']}: {tag} leak {r['score']['leak']:.4f} "
                 f"cap {r['score']['shared_capture']:.4f} "
                 f"({time.perf_counter() - t0:.0f}s elapsed)")
         if n_weak:
@@ -895,7 +934,9 @@ def make_task(runs: Path, world_name: str, world_kw: dict, threshold: int, warm:
               variant: str, seed: int, iters=None) -> dict:
     """One fit's task and its record path.
 
-    Path layout: `<runs>/<world dir>/warm<w>/<timing>+<rule>/seed<k>.json`. The world
+    Path layout: `<runs>/<world dir>/warm<w>/<variant>/seed<k>.json`, the variant
+    `<timing>+<rule>[+bgcorpus]` (`vkey`). A corpus task carries `bg_seed: "corpus"`;
+    a `random` task carries no `bg_seed` key, so it equals exp 0195's records. The world
     dir is the setting's name for a registered setting run as registered
     (`world_kw == canonical_kw(name)` and no `iters` override), the layout every
     real record of exp 0195 already has, so those are found unchanged. Anything else
@@ -903,12 +944,15 @@ def make_task(runs: Path, world_name: str, world_kw: dict, threshold: int, warm:
     `<name>@<run_id>`, so it can never collide with a real record. A real record
     whose threshold differs from the current one shares the path but fails
     `check_record`."""
-    timing, rule = variant.split("+")
+    timing, rule, bg_seed = parse_variant(variant)
     wdir = _wdir(world_name, world_kw, threshold, iters)
-    out = runs / wdir / f"warm{warm}" / variant / f"seed{seed}.json"
-    return dict(world_name=world_name, world_kw=world_kw, threshold=threshold,
+    out = runs / wdir / f"warm{warm}" / vkey(timing, rule, bg_seed) / f"seed{seed}.json"
+    task = dict(world_name=world_name, world_kw=world_kw, threshold=threshold,
                 warm=warm, timing=timing, rule=rule, seed=seed, iters=iters,
                 out=str(out))
+    if bg_seed != "random":
+        task["bg_seed"] = bg_seed
+    return task
 
 
 class RecordMismatch(ValueError):
@@ -933,11 +977,13 @@ def _flat(d, prefix=""):
 
 def check_record(rec: dict, task: dict, path) -> None:
     """Raise `RecordMismatch` unless the record's stored task equals `task` (output
-    path aside): world setting and kwargs, threshold, warm, variant, seed and iters.
-    Records are found by path, so this is what stops a reused, resumed or re-scored
-    record from standing in for a different fit."""
-    want = _flat(_norm({k: v for k, v in task.items() if k != "out"}))
-    have = _flat(_norm(rec.get("task", {})))
+    path aside): world setting and kwargs, threshold, warm, variant (with its
+    background seed: an absent `bg_seed` is "random"), seed and iters. Records are
+    found by path, so this is what stops a reused, resumed or re-scored record from
+    standing in for a different fit."""
+    want = _flat(_norm({"bg_seed": "random",
+                        **{k: v for k, v in task.items() if k != "out"}}))
+    have = _flat(_norm({"bg_seed": "random", **rec.get("task", {})}))
     diff = sorted(k for k in set(want) | set(have) if want.get(k) != have.get(k))
     if diff:
         detail = "; ".join(f"{k}: stored {have.get(k)!r}, now {want.get(k)!r}"
@@ -951,7 +997,7 @@ def to_results(records: list) -> dict:
     res = {}
     for r in records:
         t = r["task"]
-        res.setdefault(vkey(t["timing"], t["rule"]), {})[t["seed"]] = r["score"]
+        res.setdefault(task_key(t), {})[t["seed"]] = r["score"]
     return res
 
 
@@ -1020,7 +1066,7 @@ def results_markdown(results: dict, base: str, variants: list, records: list) ->
     wall = {}
     for r in records:
         t = r["task"]
-        wall.setdefault(vkey(t["timing"], t["rule"]), []).append(r["fit_s"])
+        wall.setdefault(task_key(t), []).append(r["fit_s"])
     n = {k: len(results[k]) for k in keys}
     lab = lambda k: f"{k} (baseline)" if k == base else k
     rows = [[lab(k)] + [_ms(results, k, m, 1 if m in (starved_count, KEYS["starved"],
@@ -1220,6 +1266,46 @@ def phase3(args, log):
     _append(args.out, "\n".join(md), args.force)
 
 
+def phase_bgseed(args, log):
+    """Exp 0196: the corpus background seed against `start+balanced` in each of
+    `BGSEED_SETTINGS`, the baselines reused from exp 0195's records (same paths)."""
+    runs = Path(args.runs)
+    base, corp = BGSEED_VARIANTS
+    tasks, groups = [], []
+    for label, wname, over, warm, n in BGSEED_SETTINGS:
+        n = args.seeds or n
+        wkw = _world_kw(args, over)
+        thr = threshold_for(wname, wkw, runs, log)
+        ts = [make_task(runs, wname, wkw, thr, warm, v, s, args.iters)
+              for v in BGSEED_VARIANTS for s in range(n)]
+        tasks += ts
+        groups.append((label, wname, warm, thr, n, ts))
+    t0 = time.perf_counter()
+    recs = run_tasks(tasks, args.workers, log)
+    by_out = {t["out"]: r for t, r in zip(tasks, recs)}
+    md = [_title(PHASE_TITLES["bgseed"]), "",
+          f"Variants: {base} (baseline), {corp} (background seeded at iteration 0 with "
+          f"the corpus word counts at the leaf-seed mass); global clock.", ""]
+    summ, verdicts = [], {}
+    pm = lambda m, sd: f"{m:+.4f} ± {_f(sd, 4)}".replace("-", "−")
+    for label, wname, warm, thr, n, ts in groups:
+        rr = [by_out[t["out"]] for t in ts]
+        res = to_results(rr)
+        md += [f"### {label} (world {wname}, warm {warm}, threshold {thr}, "
+               f"seeds 0–{n - 1})", "", results_markdown(res, base, [base, corp], rr)]
+        vd = verdict(res, base, corp)
+        verdicts[label] = vd.__dict__
+        summ.append([label, corp, pm(*vd.diffs["leak"][:2]),
+                     pm(*vd.diffs["capture"][:2]), pm(*vd.diffs["leaf"][:2]),
+                     "**win**" if vd.win else "no win"])
+    _write_summary(_summary(runs, "bgseed", args), {"verdicts": verdicts})
+    md += ["### Background corpus seed summary", "",
+           _table(["setting", "variant", "Δ leak", "Δ shared capture",
+                   "Δ leaf specific", "verdict"], summ),
+           "", _wall_line(recs, time.perf_counter() - t0)]
+    _append(args.out, "\n".join(md), args.force)
+
+
 def _world_kw(args, over: dict) -> dict:
     kw = dict(DEFAULT_WORLD)
     if args.n_docs:
@@ -1233,9 +1319,11 @@ def _world_kw(args, over: dict) -> dict:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--phase", required=True, choices=["spikiness", "1", "2", "3"])
+    ap.add_argument("--phase", required=True,
+                    choices=["spikiness", "1", "2", "3", "bgseed"])
     ap.add_argument("--seeds", type=int, default=None,
-                    help="seeds 0..N-1 (default 5; 3 in phase 3)")
+                    help="seeds 0..N-1 (default 5; 3 in phase 3; per setting in "
+                         "phase bgseed)")
     ap.add_argument("--out", type=Path, default=None,
                     help="experiment doc to append the tables to (default: stdout)")
     ap.add_argument("--runs", default=str(RUNS))
@@ -1263,7 +1351,7 @@ def main(argv=None):
                            "reproduces, write the world fingerprint into records "
                            "made before fingerprints existed; changes no score")
     args = ap.parse_args(argv)
-    if args.seeds is None:
+    if args.seeds is None and args.phase != "bgseed":
         args.seeds = 3 if args.phase == "3" else 5
     if args.out is not None and (args.tables_only or args.stamp):
         ap.error("--tables-only and --stamp print to stdout; drop --out")
@@ -1279,7 +1367,7 @@ def main(argv=None):
         _check_out(args.out, _title(PHASE_TITLES[args.phase]), args.force)
     except FileExistsError as e:
         ap.error(str(e))
-    {"1": phase1, "2": phase2, "3": phase3}[args.phase](args, log)
+    {"1": phase1, "2": phase2, "3": phase3, "bgseed": phase_bgseed}[args.phase](args, log)
 
 
 if __name__ == "__main__":

@@ -207,3 +207,170 @@ def test_run_variant_names_pr30_when_the_options_are_missing(tiny_world, monkeyp
     assert not F.gate_options_available()
     with pytest.raises(RuntimeError, match="PR #30"):
         run_variant(tiny_world, timing="start", seed_rule="balanced", seed=0, iters=2)
+
+
+# ---------------------------------------------------------------- corpus-seeded background
+#
+# `bg_seed="corpus"` (exp 0196): at iteration 0 every background row is the corpus word
+# counts, normalised, at the mean row mass of the seeded leaf rows, with its own
+# gamma(100, 1/100) jitter. The mixin tests use the hand-built layout above; the
+# `build_model` tests use the tiny world and need PR #30's options.
+
+def _corpus_model(cls, lay, counts, seed=0):
+    m = cls(lay, V, alpha=0.5, eta=ETA, random_seed=seed, bg_corpus=counts)
+    init = np.zeros((lay.K, V))
+    rng = np.random.default_rng(11)
+    for u in lay.nodes:
+        if lay.height(u) == 0:
+            init[lay.block[u]] = rng.gamma(1.0, size=V) * 30
+    m.set_gate_schedule(WARM, open_seed=np.ones((lay.K, V)), init_seed=init)
+    return m
+
+
+def _leaf_rows(lay, gp):
+    rows = np.asarray(gp["gate_open_at"]) == 0
+    rows[:lay.n_bg] = False
+    return rows
+
+
+COUNTS = np.array([50.0, 20.0, 10.0, 5.0, 3.0, 12.0])
+
+
+def test_corpus_background_rows_are_the_expected_rows():
+    from analysis.sim.fit import CorpusBackgroundLDA, BG_SEED_T
+    lay = _lay()
+    gp = _corpus_model(CorpusBackgroundLDA, lay, COUNTS, seed=4).initialize_global(None)
+    lam = gp["lambda"]
+    leaves = _leaf_rows(lay, gp)
+    mass = lam[leaves].sum(axis=1).mean()
+    rng = np.random.default_rng((4 * 1_000_003 + BG_SEED_T + 7) % (2 ** 32))
+    jit = rng.gamma(100.0, 1.0 / 100.0, size=(lay.n_bg, V))
+    want = ETA + mass * (COUNTS / COUNTS.sum()) * jit
+    np.testing.assert_allclose(lam[:lay.n_bg], want, rtol=1e-12)
+    # proportional to the corpus counts up to the jitter (+-10% per entry, roughly)
+    for k in range(lay.n_bg):
+        ratio = (lam[k] - ETA) / (COUNTS / COUNTS.sum())
+        assert np.all(np.abs(ratio / mass - 1) < 0.5)
+
+
+def test_corpus_background_mass_is_the_mean_leaf_seed_mass():
+    from analysis.sim.fit import CorpusBackgroundLDA
+    lay = _lay()
+    gp = _corpus_model(CorpusBackgroundLDA, lay, COUNTS).initialize_global(None)
+    lam = gp["lambda"]
+    mass = lam[_leaf_rows(lay, gp)].sum(axis=1).mean()
+    for k in range(lay.n_bg):
+        assert lam[k].sum() - V * ETA == pytest.approx(mass, rel=0.15)
+
+
+def test_corpus_background_rows_differ():
+    from analysis.sim.fit import CorpusBackgroundLDA
+    lay = _lay()
+    lam = _corpus_model(CorpusBackgroundLDA, lay, COUNTS).initialize_global(None)["lambda"]
+    assert not np.allclose(lam[0], lam[1])
+
+
+def test_corpus_background_leaves_every_other_row_as_the_base():
+    from analysis.sim.fit import CorpusBackgroundLDA
+    lay = _lay()
+    a = _corpus_model(CorpusBackgroundLDA, lay, COUNTS).initialize_global(None)
+    b = DagGatedOnlineLDA(lay, V, alpha=0.5, eta=ETA, random_seed=0)
+    init = np.zeros((lay.K, V))
+    rng = np.random.default_rng(11)
+    for u in lay.nodes:
+        if lay.height(u) == 0:
+            init[lay.block[u]] = rng.gamma(1.0, size=V) * 30
+    b.set_gate_schedule(WARM, open_seed=np.ones((lay.K, V)), init_seed=init)
+    b = b.initialize_global(None)
+    np.testing.assert_array_equal(a["lambda"][lay.n_bg:], b["lambda"][lay.n_bg:])
+    np.testing.assert_array_equal(a["gate_open_at"], b["gate_open_at"])
+
+
+def test_corpus_background_composes_with_intersection():
+    from analysis.sim.fit import CorpusBackgroundIntersectionLDA
+    lay = _lay()
+    m = _corpus_model(CorpusBackgroundIntersectionLDA, lay, COUNTS)
+    assert isinstance(m, IntersectionSeedLDA)
+    lam = m.initialize_global(None)["lambda"]
+    np.testing.assert_allclose(
+        (lam[0] - ETA) / (lam[0] - ETA).sum(), COUNTS / COUNTS.sum(), rtol=0.3)
+
+
+def test_corpus_background_needs_a_leaf_init_seed():
+    from analysis.sim.fit import CorpusBackgroundLDA
+    lay = _lay()
+    m = CorpusBackgroundLDA(lay, V, alpha=0.5, eta=ETA, random_seed=0, bg_corpus=COUNTS)
+    m.set_gate_schedule(WARM, open_seed=np.ones((lay.K, V)), init_seed=None)
+    with pytest.raises(ValueError, match="init_seed"):
+        m.initialize_global(None)
+
+
+def test_bg_seed_corpus_raises_under_a_late_background(tiny_world):
+    for timing in ("after_leaves", "last"):
+        with pytest.raises(ValueError, match="start"):
+            run_variant(tiny_world, timing=timing, seed_rule="balanced", seed=0,
+                        iters=2, bg_seed="corpus")
+    with pytest.raises(ValueError, match="bg_seed"):
+        run_variant(tiny_world, timing="start", seed_rule="balanced", seed=0,
+                    iters=2, bg_seed="mean")
+
+
+def _corpus_counts(world):
+    c = np.zeros(world.V)
+    for d in world.docs:
+        np.add.at(c, np.asarray(d.indices), np.asarray(d.counts, dtype=np.float64))
+    return c
+
+
+@pytest.mark.gate_options
+def test_build_model_random_is_byte_identical_to_before(tiny_world):
+    # "before": run_variant's construction prior to bg_seed, written out here
+    from spark_vi.models.topic.gated_init import leaves_first_seeds
+    from analysis.sim.fit import ALPHA, TAU0, KAPPA, build_model
+    lay, Vw = tiny_world.lay, tiny_world.V
+    open_seed, init_seed = leaves_first_seeds(tiny_world.docs, lay, Vw, mode="balanced",
+                                              leaves=True, background=False)
+    old = DagGatedOnlineLDA(lay, Vw, alpha=ALPHA, eta=1.0 / Vw, random_seed=2)
+    old.set_gate_schedule(4, open_seed=open_seed, init_seed=init_seed, clock="global",
+                          background_open="start", tau0=TAU0, kappa=KAPPA)
+    new, _ = build_model(tiny_world, timing="start", seed_rule="balanced", warm=4,
+                         seed=2)
+    assert type(new) is DagGatedOnlineLDA
+    a, b = old.initialize_global(None), new.initialize_global(None)
+    assert set(a) == set(b)
+    for k in a:
+        np.testing.assert_array_equal(np.asarray(a[k]), np.asarray(b[k]))
+
+
+@pytest.mark.gate_options
+def test_build_model_corpus_seeds_background_from_all_documents(tiny_world):
+    from analysis.sim.fit import CorpusBackgroundLDA, build_model
+    lay = tiny_world.lay
+    m, settings = build_model(tiny_world, timing="start", seed_rule="balanced", warm=4,
+                              seed=1, bg_seed="corpus")
+    assert isinstance(m, CorpusBackgroundLDA) and settings["bg_seed"] == "corpus"
+    gp = m.initialize_global(None)
+    lam, eta = gp["lambda"], 1.0 / tiny_world.V
+    c = _corpus_counts(tiny_world)
+    shape = c / c.sum()
+    mass = lam[_leaf_rows(lay, gp)].sum(axis=1).mean()
+    for k in range(lay.n_bg):
+        data = lam[k] - eta
+        # within the gamma(100) jitter (sd 0.1): the row's mass and its correlation
+        assert data.sum() == pytest.approx(mass, rel=0.05)
+        assert np.corrcoef(data, shape)[0, 1] > 0.95
+    assert not np.allclose(lam[0], lam[1])
+
+
+@pytest.mark.slow
+@pytest.mark.gate_options
+def test_run_variant_corpus_runs_and_records_bg_seed(tiny_world):
+    from analysis.sim.fit import CorpusBackgroundLDA
+    res = run_variant(tiny_world, timing="start", seed_rule="balanced", seed=0,
+                      warm=2, iters=12, bg_seed="corpus")
+    assert isinstance(res.model, CorpusBackgroundLDA)
+    assert res.settings["bg_seed"] == "corpus"
+    assert np.isfinite(np.asarray(res.global_params["lambda"])).all()
+    base = run_variant(tiny_world, timing="start", seed_rule="balanced", seed=0,
+                       warm=2, iters=12)
+    assert base.settings["bg_seed"] == "random"

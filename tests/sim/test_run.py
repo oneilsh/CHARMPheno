@@ -469,3 +469,112 @@ def test_score_diff_ignores_wall_times_and_matches_nan():
     assert score_diff(a, b) == ([], 0.0)
     bad, worst = score_diff(a, dict(b, leak=0.1 + 1e-6, starved_nodes=[3, 4]))
     assert bad == ["leak", "starved_nodes"] and worst == pytest.approx(1e-6)
+
+
+# ---------------------------------------------------------------- corpus-seeded background (exp 0196)
+
+def test_variant_names_carry_the_background_seed():
+    from analysis.sim.run import parse_variant, vkey
+    assert parse_variant("start+balanced") == ("start", "balanced", "random")
+    assert parse_variant("start+balanced+bgcorpus") == ("start", "balanced", "corpus")
+    assert vkey("start", "balanced") == "start+balanced"
+    assert vkey("start", "balanced", "random") == "start+balanced"
+    assert vkey("start", "balanced", "corpus") == "start+balanced+bgcorpus"
+    with pytest.raises(ValueError):
+        parse_variant("start+balanced+bgmean")
+
+
+def test_corpus_task_has_its_own_path_and_bg_seed(tmp_path):
+    from analysis.sim.run import DEFAULT_WORLD, make_task
+    kw = dict(DEFAULT_WORLD, target_nodes=list(DEFAULT_WORLD["target_nodes"]))
+    base = make_task(tmp_path, "default", kw, 18, 4, "start+balanced", 0)
+    corp = make_task(tmp_path, "default", kw, 18, 4, "start+balanced+bgcorpus", 0)
+    assert "bg_seed" not in base            # baseline tasks equal exp 0195's records
+    assert corp["bg_seed"] == "corpus"
+    assert corp["timing"] == "start" and corp["rule"] == "balanced"
+    assert corp["out"] == str(tmp_path / "default" / "warm4" / "start+balanced+bgcorpus"
+                              / "seed0.json")
+
+
+def test_check_record_distinguishes_the_background_seed(tmp_path):
+    from analysis.sim.run import (DEFAULT_WORLD, RecordMismatch, check_record,
+                                  make_task)
+    kw = dict(DEFAULT_WORLD, target_nodes=list(DEFAULT_WORLD["target_nodes"]))
+    base = make_task(tmp_path, "default", kw, 18, 4, "start+balanced", 0)
+    corp = make_task(tmp_path, "default", kw, 18, 4, "start+balanced+bgcorpus", 0)
+    strip = lambda t: {k: v for k, v in t.items() if k != "out"}
+    with pytest.raises(RecordMismatch, match="bg_seed"):
+        check_record({"task": strip(base)}, corp, "p")
+    with pytest.raises(RecordMismatch, match="bg_seed"):
+        check_record({"task": strip(corp)}, base, "p")
+    check_record({"task": strip(corp)}, corp, "p")
+    # an explicit "random" is the default
+    check_record({"task": dict(strip(base), bg_seed="random")}, base, "p")
+
+
+def test_to_results_keys_corpus_records_apart():
+    from analysis.sim.run import to_results
+    recs = [{"task": {"timing": "start", "rule": "balanced", "seed": 0},
+             "score": {"leak": 0.1}},
+            {"task": {"timing": "start", "rule": "balanced", "seed": 0,
+                      "bg_seed": "corpus"}, "score": {"leak": 0.2}}]
+    res = to_results(recs)
+    assert res["start+balanced"][0]["leak"] == 0.1
+    assert res["start+balanced+bgcorpus"][0]["leak"] == 0.2
+
+
+def test_bgseed_phase_design():
+    from analysis.sim.run import BGSEED_SETTINGS, BGSEED_VARIANTS, PHASE_TITLES
+    assert BGSEED_VARIANTS == ("start+balanced", "start+balanced+bgcorpus")
+    got = [(w, over, warm, n) for _, w, over, warm, n in BGSEED_SETTINGS]
+    assert got == [("default", {}, 4, 5), ("default", {}, 1, 3),
+                   ("ml30", {"multilabel_rate": 0.30}, 4, 3)]
+    assert "bgseed" in PHASE_TITLES
+
+
+def test_bgseed_phase_runs_and_tables(tmp_world_setting, monkeypatch, capsys):
+    # the phase over the tiny world: fits replaced by canned records, the tables and
+    # the summary carry the corpus variant
+    import json as _json
+    import analysis.sim.run as R
+    runs, kw, thr, world, task = tmp_world_setting
+    monkeypatch.setattr(R, "BGSEED_SETTINGS",
+                        (("tiny warm 4", "tiny", {}, 4, 3),))
+    monkeypatch.setattr(R, "_world_kw", lambda args, over: dict(kw, **over))
+    monkeypatch.setattr(R, "threshold_for", lambda *a, **k: thr)
+    stamp = R.world_stamp(world)
+
+    def fake_run(t):
+        corp = t.get("bg_seed") == "corpus"
+        s = t["seed"]
+        sc = {R.KEYS["leak"]: 0.10 - (0.02 if corp else 0) + 0.001 * s,
+              R.KEYS["leak_all"]: 0.05, R.KEYS["capture"]: 0.3 + 0.001 * s,
+              R.KEYS["leaf"]: 0.98, R.KEYS["starved_nodes"]: [],
+              R.KEYS["flat_nodes"]: []}
+        rec = {"task": {k: v for k, v in t.items() if k != "out"}, "world": stamp,
+               "score": sc, "fit_s": 1.0, "total_s": 2.0}
+        Path(t["out"]).parent.mkdir(parents=True, exist_ok=True)
+        Path(t["out"]).write_text(_json.dumps(rec))
+        return dict(rec, _world_check="strong")
+    monkeypatch.setattr(R, "run_task", fake_run)
+    R.main(["--phase", "bgseed", "--runs", str(runs), "--workers", "1"])
+    out = capsys.readouterr().out
+    assert PHASE_TITLES_BG in out
+    assert "start+balanced+bgcorpus" in out and "**win**" in out
+    summ = _json.loads((runs / "phasebgseed_summary.json").read_text())
+    assert summ["verdicts"]["tiny warm 4"]["win"] is True
+
+
+PHASE_TITLES_BG = "## Background corpus seed results"
+
+
+def test_rebuild_fit_rebuilds_the_corpus_class(tiny_world):
+    from analysis.sim.fit import CorpusBackgroundLDA
+    from analysis.sim.run import rebuild_fit
+    from spark_vi.models.topic.dag_gated_lda import DagGatedOnlineLDA
+    st = {"seed_rule": "balanced", "seed": 0}
+    old = rebuild_fit(tiny_world, {}, {"settings": st, "fit_s": 1, "iters": 2})
+    assert type(old.model) is DagGatedOnlineLDA          # exp 0195 records: no bg_seed
+    new = rebuild_fit(tiny_world, {}, {"settings": dict(st, bg_seed="corpus"),
+                                       "fit_s": 1, "iters": 2})
+    assert type(new.model) is CorpusBackgroundLDA
