@@ -51,12 +51,13 @@ Each planted feature, and why it is there
   - its *specific* concepts, 60% of its mass: what should stay with the node. These
     are its real mapped codes (spec call 6): its OMOP standard concepts, then the
     standard concepts of the source codes the export attributes to it, by persons,
-    up to `MAX_SPECIFIC` (`UsageNode.codes`; the topics are over
+    up to `MAX_SPECIFIC` for kept nodes (`UsageNode.codes`; the topics are over
     `condition_occurrence` concepts, and a node's patients carry more than the one
     concept Mondo maps). A kept node with fewer than `MIN_SPECIFIC` is padded from
     the concepts that co-load most with its family on the Hugging Face topics, so a
-    node's recovery does not move in steps of one word; a dropped node has no block
-    to score, so it is padded only if it maps no code at all;
+    node's recovery does not move in steps of one word. A dropped node has no block
+    to score: it keeps only its `std_concepts` (leaving vocabulary room for the
+    background), padded only if it maps no code at all;
   - its *shared layer* (interior nodes only), 30%: concepts from the topics its
     descendants' codes load on, drawn by every document in its subtree, so a family's
     common workup belongs to the family's parent: what the open-time seed rule has
@@ -65,9 +66,18 @@ Each planted feature, and why it is there
     subset of a parent's children: the in-between case, to be split softly.
   Absent parts' mass goes to specific: a leaf is 90 / 0 / 10 (in a partly shared set)
   or 100 / 0 / 0; an interior node in no set 70 / 30 / 0. Within a part the weights
-  are Dirichlet(1) (moderately spiky). A labelled document's disease tokens are split
-  equally over its label's closure: each strict ancestor contributes its shared layer,
-  the label node its whole distribution.
+  are Dirichlet(1) (moderately spiky).
+- **Closure mixing** (spec call 1 as amended by the maintainer's ruling, 2026-12-26).
+  Half of a label's disease tokens come from the label node's whole distribution;
+  the other half from its ancestors' shared layers, weighted 2^-d by d, the
+  shortest upward distance from the label (normalised over the ancestors that have
+  a layer); a label with no ancestor gets all of them. A comorbid document splits
+  its disease tokens equally across its labels. Why not an equal split over the
+  closure: real Mondo closures are deep (median 5 nodes), so an equal split drowned
+  the label's own signal (19% of disease tokens specific) and gave the top-level
+  branch roots, present in every closure of their branch, a large share of all
+  layer tokens. The geometric decay keeps a family's workup mostly with the near
+  parent, as a real record's would be.
 - **Overlap with the common codes** (spec call 1: about a third of node concepts in
   the top `COMMON_TOP` by Hugging Face mass, by construction where needed). Only
   about 7% of specific concepts are common, and most of the top 500 are themselves
@@ -240,6 +250,9 @@ def load_sources(cache_dir="data/cache") -> Sources:
         if not (cache / name).exists():
             raise FileNotFoundError(
                 f"{cache / name} is missing; run scripts/fetch_lda_beta.py")
+    if not (cache / "mondo_usage.json").exists():
+        raise FileNotFoundError(f"{cache / 'mondo_usage.json'} is missing; run "
+                                f"analysis.sim.world.fetch_inputs({str(cache)!r})")
     with open(cache / "mondo_usage.json") as fh:
         usage = json.load(fh)
     nodes = {}
@@ -300,6 +313,13 @@ class Truth:
     - `dag`: the branch DAG given to the node set, `{node: tuple of parents | None}`;
       `ancestors`: `{node: frozenset of strict ancestors}` in it;
       `planted_children`: `{planted node: tuple of planted children}`.
+    - `landing`: `{planted node: tuple of kept nodes}` whose blocks should carry its
+      sources (`_landing`): itself if kept; a pruned node's nearest kept ancestors
+      (`ns.pruned`); a spliced node's kept descendant at the end of its
+      equal-support chain (its documents are exactly that node's).
+    - `block_keys`: `{kept node: list of source keys}` expected in its block: every
+      planted source sent to the landing of its node (a partly shared set to each
+      member's landing).
     """
     nodes: dict
     sources: dict
@@ -311,6 +331,8 @@ class Truth:
     dag: dict
     ancestors: dict
     planted_children: dict
+    landing: dict
+    block_keys: dict
 
 
 @dataclass
@@ -431,6 +453,53 @@ class _HF:
         return out + self.top(profile, n - len(out), exclude | set(out))
 
 
+def _landing(ns, dag, planted):
+    """`{planted node: tuple of kept nodes}` (`Truth.landing`). A spliced node is not
+    sent where `ns.land` sends its label (its nearest kept ancestors): the splice
+    removed it because its support equals its one kept child's, so its documents,
+    and the words its sources put in them, are exactly that child's. Its kept
+    descendants with no kept node between are that child, one node."""
+    kept = set(ns.engine_id)
+    kids = {u: [] for u in dag}
+    for u, ps in dag.items():
+        for p in ps or ():
+            kids[p].append(u)
+    spliced = set(ns.spliced)
+    out = {}
+    for u in sorted(planted):
+        if u in kept:
+            out[u] = (u,)
+        elif u in spliced:
+            top, stack, seen = set(), list(kids[u]), set()
+            while stack:                               # first kept node on each path
+                x = stack.pop()
+                if x in seen:
+                    continue
+                seen.add(x)
+                if x in kept:
+                    top.add(x)
+                else:
+                    stack.extend(kids[x])
+            if len(top) != 1:
+                raise AssertionError(f"spliced {u!r} has kept descendants {sorted(top)}, "
+                                     f"not one")
+            out[u] = tuple(top)
+        else:
+            out[u] = tuple(ns.pruned[u])
+    return out
+
+
+def _block_keys(landing, sources, partial_sets, kept):
+    """`{kept node: [source keys]}` (`Truth.block_keys`)."""
+    out = {u: [] for u in sorted(kept)}
+    for key in sources:
+        owners = (partial_sets[key[1]][1] if key[0] == "partial" else (key[1],))
+        targets = sorted(set().union(*(landing[v] for v in owners)))
+        for t in targets:
+            out[t].append(key)
+    return out
+
+
 def _draw_labels(rng, dag, anc, sources, hf, n_docs, unlabelled_share,
                  multilabel_rate):
     """Per document, a tuple of labels: `round(n_docs x unlabelled_share)` unlabelled;
@@ -535,8 +604,9 @@ def _plant_topics(rng, sources, hf, dag, anc, planted, kept, children, depth,
     Hugging Face mass."""
     nodes = sources.nodes
     order = sorted(planted, key=lambda u: (depth[u], u))
-    spec = {u: list(dict.fromkeys(nodes[u].codes))[:max(MAX_SPECIFIC,
-                                                       len(nodes[u].std_concepts))]
+    spec = {u: (list(dict.fromkeys(nodes[u].codes))[:max(MAX_SPECIFIC,
+                                                        len(nodes[u].std_concepts))]
+                if u in kept else list(dict.fromkeys(nodes[u].std_concepts)))
             for u in order}
     reserved = set().union(*spec.values()) if spec else set()
     weight = {u: float(max(nodes[u].count, 1)) for u in order}
@@ -611,7 +681,28 @@ def _plant_topics(rng, sources, hf, dag, anc, planted, kept, children, depth,
     return concepts, mixes, partial_sets
 
 
-def _draw_tokens(rng, labels, truth_closure, mixes, sources_vi, bg_topics, usage, V):
+def _closure_weights(u, dag, has_layer):
+    """`[(node, share)]` of label `u`'s disease tokens (module docstring, "Closure
+    mixing"): `u` 1/2 and its ancestors with a layer 1/2 x 2^-d / sum, d the
+    shortest upward distance; `u` alone gets 1 when it has none."""
+    dist, frontier, d = {}, [u], 0
+    while frontier:                                    # BFS upward: shortest paths
+        d += 1
+        nxt = []
+        for x in frontier:
+            for p in dag[x] or ():
+                if p not in dist:
+                    dist[p] = d
+                    nxt.append(p)
+        frontier = nxt
+    anc = sorted((a for a in dist if has_layer(a)), key=lambda a: (dist[a], a))
+    if not anc:
+        return [(u, 1.0)]
+    w = np.array([2.0 ** -dist[a] for a in anc])
+    return [(u, 0.5)] + list(zip(anc, 0.5 * w / w.sum()))
+
+
+def _draw_tokens(rng, labels, label_parts, mixes, sources_vi, bg_topics, usage, V):
     """Every token of the corpus as `(doc, source id, word)` arrays; source id 0 is the
     background, `source_keys[i]` the key of id i. Module docstring for the rates."""
     n_docs = len(labels)
@@ -628,10 +719,11 @@ def _draw_tokens(rng, labels, truth_closure, mixes, sources_vi, bg_topics, usage
         s = rng.beta(a, b, size=len(lab))
         n_dis = rng.binomial(L[d], min(s.sum(), DISEASE_SHARE_CAP))
         n_bg[d] = L[d] - n_dis
-        for u, n_u in zip(lab, rng.multinomial(n_dis, s / s.sum())):
-            parts = truth_closure[u]                   # strict ancestors, then u
-            for v, k in zip(parts, rng.multinomial(n_u, np.full(len(parts),
-                                                                1 / len(parts)))):
+        for u, n_u in zip(lab, rng.multinomial(n_dis, np.full(len(lab),
+                                                              1 / len(lab)))):
+            parts = [v for v, _ in label_parts[u]]     # u, then its ancestors
+            share = np.array([w for _, w in label_parts[u]])
+            for v, k in zip(parts, rng.multinomial(n_u, share / share.sum())):
                 if k == 0:
                     continue
                 if v != u:                             # an ancestor: its layer
@@ -771,12 +863,16 @@ def build_world(sources, *, seed, n_docs=30000, target_nodes=(200, 400),
     bg_topics = np.zeros((hf.beta.shape[0], V))
     bg_topics[:, in_hf] = hf.beta[:, hf_cols[in_hf]]
     retained = bg_topics.sum(axis=1)
+    if np.any(retained <= 0):
+        raise ValueError(f"{int((retained <= 0).sum())} Hugging Face topic(s) have no "
+                         f"mass in the vocabulary; raise vocab_size")
     bg_topics /= retained[:, None]
     bg_dist = hf.usage @ bg_topics
 
-    closure = {u: sorted(anc[u], key=lambda x: (depth[x], x)) + [u] for u in planted}
+    label_parts = {u: _closure_weights(u, dag, lambda a: ("shared", a) in sources_vi)
+                   for u in {v for lab in labels for v in lab}}
     doc, src, word, source_keys, L = _draw_tokens(
-        rng_tok, labels, closure, mixes, sources_vi, bg_topics, hf.usage, V)
+        rng_tok, labels, label_parts, mixes, sources_vi, bg_topics, hf.usage, V)
     bows, per_doc = _aggregate(doc, src, word, n_docs, len(source_keys), V)
     docs, source_counts = [], {}
     for i, ((idx, cnt), groups) in enumerate(zip(bows, per_doc)):
@@ -785,15 +881,60 @@ def build_world(sources, *, seed, n_docs=30000, target_nodes=(200, 400),
         source_counts[i] = {source_keys[s]: v for s, v in groups.items()}
 
     lay = DagLayout(ns.engine_parents, n_bg=n_bg, tpn=1)
+    landing = _landing(ns, dag, planted)
     truth = Truth(nodes=node_topics, sources=sources_vi, partial_sets=partial_sets,
                   bg_topics=bg_topics, bg_dist=bg_dist, labels=labels,
                   source_counts=source_counts, dag=dag, ancestors=anc,
-                  planted_children=children)
+                  planted_children=children, landing=landing,
+                  block_keys=_block_keys(landing, sources_vi, partial_sets,
+                                         set(ns.engine_id)))
     meta = _meta(sources, hf, branches, dag, anc, n_empty, labels, ns, lay, planted,
                  children, concepts, vocab, retained, src, L, seed, n_docs,
                  shared_share, n_bg)
+    meta.update(_token_meta(truth, src, source_keys, hf, vocab, retained,
+                            set(ns.engine_id), concepts))
     meta["build_s"] = round(time.perf_counter() - t0, 2)
     return World(docs=docs, lay=lay, V=V, vocab=vocab, truth=truth, ns=ns, meta=meta)
+
+
+def _token_meta(truth, src, source_keys, hf, vocab, retained, kept, concepts):
+    """Where the tokens and the background mass went (the review's checks)."""
+    kind = np.array([k[0] for k in source_keys])
+    toks = Counter(kind[src].tolist())
+    n_tok = src.size
+    spec_share = []
+    for i, lab in enumerate(truth.labels):
+        if not lab:
+            continue
+        dis = spe = 0.0
+        for k, (_, c) in truth.source_counts[i].items():
+            if k[0] != "bg":
+                dis += c.sum()
+                spe += c.sum() if k[0] == "spec" else 0.0
+        if dis > 0:
+            spec_share.append(spe / dis)
+    common = hf.common(COMMON_TOP)
+    cmask = np.array([int(c) in common for c in vocab])
+    spec_idx = np.unique(np.concatenate(
+        [truth.sources[k][0] for k in truth.sources if k[0] == "spec"]))
+    return {
+        "token_share_by_kind": {k: round(toks.get(k, 0) / n_tok, 3)
+                                for k in ("bg", "spec", "shared", "partial")},
+        "specific_share_of_disease_tokens": {
+            "mean": round(float(np.mean(spec_share)), 3),
+            "median": round(float(np.median(spec_share)), 3)},
+        "common_mass_share_kept": round(float(np.mean(
+            [truth.nodes[u].planted[cmask].sum() for u in kept])), 3),
+        "bg_retention_per_topic": {
+            "min": round(float(retained.min()), 3),
+            "p10": round(float(np.percentile(retained, 10)), 3),
+            "median": round(float(np.median(retained)), 3)},
+        "bg_mass_on_planted_specific": round(float(truth.bg_dist[spec_idx].sum()), 3),
+        "V_composition": {
+            "specific": int(spec_idx.size),
+            "planted_total": len(set().union(*concepts.values())),
+            "hf_top_up": int(vocab.size - len(set().union(*concepts.values())))},
+    }
 
 
 def _meta(sources, hf, branches, dag, anc, n_empty, labels, ns, lay, planted,

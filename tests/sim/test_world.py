@@ -1,8 +1,10 @@
 """The realistic simulator's world and corpus (`analysis.sim.world`), on tiny inputs."""
 import json
+from collections import Counter
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from analysis.sim import world as W
 from .conftest import TINY_KW, tiny_sources
@@ -153,6 +155,17 @@ def test_kept_nodes_and_landed_labels(tiny_world):
     ns, t, meta = tiny_world.ns, tiny_world.truth, tiny_world.meta
     for doc, lab in zip(tiny_world.docs, t.labels):
         assert doc.frontier == ns.frontier(lab)
+    # independently of ns.frontier: a kept leaf is its own frontier, the pruned A1c
+    # lands on its parent A1, and M's closure holds both of its lines
+    eid = ns.engine_id
+    by_label = {}
+    for doc, lab in zip(tiny_world.docs, t.labels):
+        by_label.setdefault(lab, doc.frontier)
+    assert by_label[("A1a",)] == frozenset({eid["A1a"]})
+    assert by_label[("A1c",)] == frozenset({eid["A1"]})
+    assert by_label[("M",)] == frozenset({eid["M"]})
+    assert set(tiny_world.lay.closure(eid["M"])) >= {eid[u] for u in
+                                                     ("M", "A2", "B1", "A", "B")}
     dag_nodes = set(t.dag)
     dropped = dag_nodes - set(ns.engine_id)
     assert dropped, "the fixture is built so that A1c falls below the threshold"
@@ -181,6 +194,17 @@ def test_same_seed_same_world():
         np.testing.assert_array_equal(x.indices, y.indices)
         np.testing.assert_array_equal(x.counts, y.counts)
         assert x.frontier == y.frontier
+    assert a.truth.source_counts.keys() == b.truth.source_counts.keys()
+    for i, sa in a.truth.source_counts.items():
+        sb = b.truth.source_counts[i]
+        assert list(sa) == list(sb)
+        for k in sa:
+            np.testing.assert_array_equal(sa[k][0], sb[k][0])
+            np.testing.assert_array_equal(sa[k][1], sb[k][1])
+    assert list(a.truth.sources) == list(b.truth.sources)
+    for k, (idx, p) in a.truth.sources.items():
+        np.testing.assert_array_equal(idx, b.truth.sources[k][0])
+        np.testing.assert_array_equal(p, b.truth.sources[k][1])
     assert a.truth.labels != c.truth.labels
 
 
@@ -218,3 +242,81 @@ def test_load_sources_renormalises_and_floors(tmp_path):
     np.testing.assert_allclose(s.hf_beta.sum(axis=1), 1.0)
     assert list(s.hf_concepts) == [5, 6, 7]
     assert s.hf_usage.min() > 0 and abs(s.hf_usage.sum() - 1) < 1e-12
+
+
+def test_closure_weights():
+    """Half to the label, half to its ancestors' layers by 2^-distance (shortest
+    upward path); a top-level label keeps everything."""
+    dag = {"A": None, "B": None, "A1": ("A",), "A1a": ("A1",), "A2": ("A",),
+           "B1": ("B",), "M": ("A2", "B1")}
+    yes = lambda a: True                                # noqa: E731
+    got = dict(W._closure_weights("A1a", dag, yes))
+    assert got == pytest.approx({"A1a": 0.5, "A1": 1 / 3, "A": 1 / 6})
+    got = dict(W._closure_weights("M", dag, yes))
+    assert got == pytest.approx({"M": 0.5, "A2": 1 / 6, "B1": 1 / 6,
+                                 "A": 1 / 12, "B": 1 / 12})
+    assert W._closure_weights("B", dag, yes) == [("B", 1.0)]
+    got = dict(W._closure_weights("A1a", dag, lambda a: a != "A1"))
+    assert got == pytest.approx({"A1a": 0.5, "A": 0.5})
+
+
+def test_closure_mixing_in_the_corpus(tiny_world):
+    """Documents labelled only at A1a: about 1/2 of their disease tokens from A1a's
+    own topic, 1/3 from A1's layer, 1/6 from A's."""
+    tot = Counter()
+    for i, lab in enumerate(tiny_world.truth.labels):
+        if lab != ("A1a",):
+            continue
+        for k, (_, c) in tiny_world.truth.source_counts[i].items():
+            if k[0] != "bg":
+                who = k[1] if k[0] == "shared" and k[1] != "A1a" else "own"
+                tot[who] += c.sum()
+    n = sum(tot.values())
+    assert n > 2000
+    assert tot["own"] / n == pytest.approx(0.5, abs=0.04)
+    assert tot["A1"] / n == pytest.approx(1 / 3, abs=0.04)
+    assert tot["A"] / n == pytest.approx(1 / 6, abs=0.04)
+
+
+def _chain_sources():
+    """tiny_sources plus a third branch C -> C1 -> C1a, where C and C1 have no
+    persons of their own: both are single-child links with C1a's support, so the
+    node set splices them."""
+    src = tiny_sources()
+    nodes = dict(src.nodes)
+    nodes["C"] = W.UsageNode("C", ("root",), 0, 1, (31,), "C")
+    nodes["C1"] = W.UsageNode("C1", ("C",), 0, 2, (32,), "C1")
+    nodes["C1a"] = W.UsageNode("C1a", ("C1",), 200, 3, (33, 34, 35), "C1a")
+    return W.Sources(nodes=nodes, root=src.root, hf_beta=src.hf_beta,
+                     hf_concepts=src.hf_concepts, hf_usage=src.hf_usage)
+
+
+def test_landing_and_block_keys():
+    w = W.build_world(_chain_sources(), seed=0, n_docs=2000, threshold=10,
+                      branches=("A", "B", "C"), n_bg=3, vocab_size=60)
+    ns, t = w.ns, w.truth
+    assert set(ns.spliced) == {"C", "C1"} and "A1c" in ns.pruned
+    assert t.landing["C"] == ("C1a",) and t.landing["C1"] == ("C1a",)
+    assert t.landing["A1c"] == ("A1",)
+    assert t.landing["A1a"] == ("A1a",) and t.landing["M"] == ("M",)
+    assert set(t.landing) == set(t.nodes)
+    assert set(t.block_keys) == set(ns.engine_id)
+    assert set(t.block_keys["C1a"]) == {("spec", "C1a"), ("spec", "C1"), ("spec", "C"),
+                                        ("shared", "C1"), ("shared", "C")}
+    a1c_sets = {("partial", sid) for sid, (_, m) in t.partial_sets.items()
+                if "A1c" in m}
+    assert set(t.block_keys["A1"]) == ({("spec", "A1"), ("shared", "A1"),
+                                        ("spec", "A1c")} | a1c_sets)
+    # every planted source lands somewhere, and only in kept blocks
+    placed = [k for keys in t.block_keys.values() for k in keys]
+    assert set(placed) == set(t.sources)
+
+
+def test_token_meta(tiny_world):
+    m = tiny_world.meta
+    assert sum(m["token_share_by_kind"].values()) == pytest.approx(1.0, abs=2e-3)
+    assert 0 < m["specific_share_of_disease_tokens"]["median"] < 1
+    r = m["bg_retention_per_topic"]
+    assert 0 < r["min"] <= r["p10"] <= r["median"] <= 1
+    assert 0 <= m["bg_mass_on_planted_specific"] <= 1
+    assert 0 <= m["common_mass_share_kept"] <= 1
