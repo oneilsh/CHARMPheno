@@ -707,7 +707,8 @@ def build_dag_gated_args(
     preset (`DagGatedLDAEstimator.recommended`); every fit knob the front matter
     sets is passed as a flag and overrides it. An optional knob that neither the
     front matter nor the cohort file sets (gate_warm, gate_seed_mode,
-    gate_seed_leaves, gate_open_seed, doc_concentration, gamma_shape) is left to the
+    gate_seed_leaves, gate_open_seed, gate_clock, gate_background_open,
+    gate_background_init, doc_concentration, gamma_shape) is left to the
     preset; BUT `effective` also carries `_base.yaml`'s plain-LDA values, so the knobs
     where those differ from the preset (`GATED_BASE_GUARDED`) must be set by the
     cohort or front matter: `main` refuses a gated run that would take one from
@@ -842,6 +843,11 @@ def build_dag_gated_args(
         args.extend(["--gate-seed-mode", str(effective["gate_seed_mode"])])
     if effective.get("gate_seed_profile"):
         args.extend(["--gate-seed-profile", str(effective["gate_seed_profile"])])
+    for key, flag in (("gate_clock", "--gate-clock"),
+                      ("gate_background_open", "--gate-background-open"),
+                      ("gate_background_init", "--gate-background-init")):
+        if effective.get(key):
+            args.extend([flag, str(effective[key])])
     return args
 
 

@@ -1057,6 +1057,9 @@ _FLAG_TO_PARAM = (
     ("gate_warm", "gateWarm", int), ("gate_seed_mode", "gateSeedMode", str),
     ("gate_seed_leaves", "gateSeedLeaves", bool),
     ("gate_open_seed", "gateOpenSeed", bool),
+    ("gate_clock", "gateClock", str),
+    ("gate_background_open", "gateBackgroundOpen", str),
+    ("gate_background_init", "gateBackgroundInit", str),
     ("fit_engine", "engine", str), ("fit_processes", "localProcesses", int),
 )
 # The clinical driver's node-set threshold: a node gets a topic block when at least
@@ -1617,6 +1620,20 @@ def parse_args(argv=None):
     p.add_argument("--gate-open-seed", action=argparse.BooleanOptionalAction,
                    default=None,
                    help="gateOpenSeed: seed each block when it opens (preset on).")
+    p.add_argument("--gate-clock", choices=("global", "block"), default=None,
+                   help="gateClock: 'global' steps every block on the one iteration "
+                        "clock (preset); 'block' starts each block's step-size decay "
+                        "when it opens. Experimental; exp 0195 found no gain.")
+    p.add_argument("--gate-background-open", choices=("start", "after_leaves", "last"),
+                   default=None,
+                   help="gateBackgroundOpen: when the background topics open: "
+                        "'start' (iteration 0, preset), 'after_leaves' or 'last'. "
+                        "Experimental; exp 0195 found no gain, 'last' leaks more.")
+    p.add_argument("--gate-background-init", choices=("random", "corpus"), default=None,
+                   help="gateBackgroundInit (with gateBackgroundOpen 'start'): "
+                        "'random' (preset) or 'corpus', the background seeded at "
+                        "iteration 0 with every document's term counts at the seeded "
+                        "leaves' mass (exp 0196).")
     p.add_argument("--trace-flat-every", type=int, default=0, metavar="N",
                    help="every N iterations (and the first), print how many node "
                         "topics are starved (flat at the prior: the census's "

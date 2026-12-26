@@ -23,7 +23,9 @@ _PARAM = {"n_bg": "gateNBg", "tpn": "gateTpn", "max_iter": "maxIter",
           "gamma_shape": "gammaShape", "cavi_max_iter": "caviMaxIter",
           "cavi_tol": "caviTol", "gate_warm": "gateWarm",
           "gate_seed_leaves": "gateSeedLeaves", "gate_open_seed": "gateOpenSeed",
-          "gate_seed_mode": "gateSeedMode"}
+          "gate_seed_mode": "gateSeedMode", "gate_clock": "gateClock",
+          "gate_background_open": "gateBackgroundOpen",
+          "gate_background_init": "gateBackgroundInit"}
 
 
 def test_guarded_knobs_are_exactly_where_base_and_the_preset_differ():

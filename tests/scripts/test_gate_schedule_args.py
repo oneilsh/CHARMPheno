@@ -181,3 +181,42 @@ def test_topic_concentration_front_matter_is_emitted_only_when_set(monkeypatch):
                      ([0.01, 0.2], "0.01,0.2")):
         a = rex.build_dag_gated_args(dict(BASE, topic_concentration=fm), "/tmp/out")
         assert a[a.index("--topic-concentration") + 1] == want
+
+
+def test_gate_schedule_options_front_matter_reaches_fit_argv(monkeypatch):
+    """gate_clock / gate_background_open / gate_background_init (spark-vi PR #30):
+    emitted only when set, so a front matter without them keeps the preset."""
+    monkeypatch.setenv("WORKSPACE_CDR", "cdr")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "proj")
+    plain = rex.build_dag_gated_args(dict(BASE), "/tmp/out")
+    for flag in ("--gate-clock", "--gate-background-open", "--gate-background-init"):
+        assert flag not in plain
+    args = rex.build_dag_gated_args(dict(
+        BASE, gate_clock="block", gate_background_open="start",
+        gate_background_init="corpus"), "/tmp/out")
+    assert args[args.index("--gate-clock") + 1] == "block"
+    assert args[args.index("--gate-background-open") + 1] == "start"
+    assert args[args.index("--gate-background-init") + 1] == "corpus"
+
+
+def test_gate_schedule_options_reach_the_estimator():
+    """The three flags parse, reach their estimator Params, and default to the
+    preset (global / start / random) when unset."""
+    import pytest
+    import dag_gated_fit as gpc
+    base = ["--cdr", "c", "--billing", "b", "--out-dir", "o"]
+    ns = gpc.parse_args(base)
+    assert ns.gate_clock is None and ns.gate_background_open is None
+    assert ns.gate_background_init is None
+    est = gpc._build_estimator(ns)
+    g = est.getOrDefault
+    assert g("gateClock") == "global" and g("gateBackgroundOpen") == "start"
+    assert g("gateBackgroundInit") == "random"
+    ns = gpc.parse_args(base + ["--gate-clock", "block", "--gate-background-open",
+                                "start", "--gate-background-init", "corpus"])
+    est = gpc._build_estimator(ns)
+    g = est.getOrDefault
+    assert g("gateClock") == "block" and g("gateBackgroundOpen") == "start"
+    assert g("gateBackgroundInit") == "corpus"
+    with pytest.raises(SystemExit):
+        gpc.parse_args(base + ["--gate-background-init", "mean"])
