@@ -1,7 +1,7 @@
 ---
 id: 195
 slug: realistic-gate-schedule-simulator
-status: running
+status: done
 model_class: simulator
 # NOT A FIT ON PATIENT DATA. A synthetic world whose structure comes from two public,
 # disclosure-cleared sources (the AllOfUs-on-Mondo usage export and the Hugging Face
@@ -213,6 +213,14 @@ export PYTHONPATH=.:/Users/oneilsh/Documents/projects/tislab/CHARM/spark-vi:char
   multi-label 0 → 16 (302 kept nodes), multi-label 0.30 → 20 (297), shared share 0.15
   and 0.45 → 18 (299, the labels do not depend on the shared share); warm 1 and 2 use
   the default world (18). Every phase ran its full design; nothing was skipped.
+- 2026-12-26: all ten pre-registered verdicts were recomputed independently from the
+  per-seed JSON by a reviewer's own script (not `run.py`); every paired mean, sd and
+  guard matches.
+- 2026-12-26: **supplementary run, outside the pre-registered design (post hoc).** Phase 3's
+  fallback answered nothing about `start` against `after_leaves`, which is the
+  maintainer's headline question. So phase 3 was re-run with `after_leaves+balanced` and
+  `start+subtree` against each setting's `start+balanced` baseline: 54 fits, 9.0 min,
+  reusing the baselines. See "Supplementary (post hoc)" below.
 
 ## Phase 1 results: background timing × balanced
 
@@ -541,3 +549,63 @@ warm falls (0.085 at warm 4, 0.098 at warm 2, 0.108 at warm 1) while capture and
 specific capture barely move; capture follows the shared share (0.210, 0.278, 0.330 at
 0.15, 0.30, 0.45).
 
+
+
+## Supplementary (post hoc): `after_leaves` and `subtree` across the phase-3 settings
+
+This was not pre-registered. It ran after the verdicts above were final, to answer the
+question phase 3's fallback could not: does `start` against `after_leaves` hold across
+the world settings? The full per-setting tables are in the run directory
+(`data/runs/sim/`). This is the summary, under the same verdict rule:
+
+
+| setting | variant | Δ leak | Δ shared capture | verdict |
+|---|--:|--:|--:|--:|
+| multilabel 0 | after_leaves+balanced | −0.0014 ± 0.0012 | −0.0036 ± 0.0013 | no win |
+| multilabel 0 | start+subtree | +0.0007 ± 0.0030 | +0.0426 ± 0.0140 | no win |
+| multilabel 0.30 | after_leaves+balanced | −0.0060 ± 0.0031 | −0.0020 ± 0.0010 | no win |
+| multilabel 0.30 | start+subtree | −0.0034 ± 0.0032 | +0.0347 ± 0.0045 | no win |
+| warm 1 | after_leaves+balanced | −0.0112 ± 0.0018 | −0.0015 ± 0.0011 | no win |
+| warm 1 | start+subtree | −0.0028 ± 0.0033 | +0.0236 ± 0.0026 | no win |
+| warm 2 | after_leaves+balanced | −0.0062 ± 0.0033 | −0.0018 ± 0.0025 | no win |
+| warm 2 | start+subtree | −0.0034 ± 0.0060 | +0.0273 ± 0.0118 | no win |
+| shared share 0.15 | after_leaves+balanced | −0.0023 ± 0.0049 | −0.0017 ± 0.0017 | no win |
+| shared share 0.15 | start+subtree | +0.0007 ± 0.0032 | +0.0386 ± 0.0035 | no win |
+| shared share 0.45 | after_leaves+balanced | −0.0018 ± 0.0015 | −0.0029 ± 0.0016 | no win |
+| shared share 0.45 | start+subtree | −0.0034 ± 0.0039 | +0.0365 ± 0.0097 | no win |
+
+Wall: 54 fits; per fit 140 s mean (95–228) fitting, 162 s with world and scoring; this invocation 9.0 min.
+
+### Reading (supplementary)
+
+- **`after_leaves` vs `start`: a trade too small to matter, in every setting.**
+  - Leak is lower by 0.001–0.011. The largest gap is at 1 iteration per level, where
+    the background has least time before the parents open.
+  - Shared-layer capture is lower by 0.0015–0.0036, about 1% relative.
+  - It never passes: wherever leak improves by more than 2 sd, capture is more than
+    1 sd worse.
+  - By the spec's tie-break toward the simpler option, `start` stays.
+- **`subtree` vs `balanced`.** The phase-2 trade repeats in every setting: capture
+  +0.02 to +0.04, at a cost to the children's specific capture (no win).
+
+## Conclusion
+
+1. **No variant beats `start` + `balanced`** in the pre-registered design or the
+   supplementary run. That covers background timing, open-time seed rule, and their
+   robustness to multimorbidity, iterations per level and the shared-layer share.
+2. **`last` is clearly worse.** It lets 5 points more background into node topics, and
+   costs most at parents without documents of their own. In this world, opening the
+   background as the level above the root does not pay.
+3. **The open-time seed is a trade-off, not a lever.**
+   - Rules that hand parents more of the shared layer (subtree +0.04, intersection
+     +0.18) take it from the children's specific words.
+   - Intersection collapses interior specific capture (0.95 → 0.14), because half its
+     parents are single-child copies.
+4. **The standing gap.** Under every setting, parents capture about a quarter to a third
+   of their shared layer, and about 65% stays in their descendants. Neither schedule
+   timing nor the seed fixes it without cost. Closing it would take a modelling change,
+   not a schedule change.
+5. **Iterations per level.** With `start` + `balanced`, leak rises as warm falls
+   (0.085 / 0.098 / 0.108 at 4 / 2 / 1), so 4 per level stays.
+6. **Exp 0194's held refit decision is resolved: no refit.** The configuration of record
+   (0190: `start` + `balanced`, warm 4) stands.

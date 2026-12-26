@@ -1,7 +1,7 @@
 ---
 id: 194
 slug: gate-schedule-simulator
-status: running
+status: done
 model_class: simulator
 # NOT A FIT ON PATIENT DATA. A synthetic planted DAG (spark-vi
 # examples/dag_gated_schedule_sim.py), run locally. It compares the gate schedule's
@@ -148,3 +148,8 @@ together with a look at how a newly opened block competes with common words. Und
 `last`, parents open seeded with their documents' mean, which is mostly common words, and no
 background is there to take them. That may be what `after_leaves` is compensating for.
 These results stand as the first simulator's record.
+
+**Resolved (2026-12-26) by exp [0195](0195-realistic-gate-schedule-simulator.md): no refit.**
+On a realistic simulated world, no timing or seed rule beats `start` + `balanced`.
+`after_leaves` vs `start` is a tiny trade, and `last` is worse. This first simulator's
+leakage gain did not survive realistic common-code overlap.
