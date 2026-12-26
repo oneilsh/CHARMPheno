@@ -17,7 +17,7 @@ Last update: 2026-12-25. Branch: `claude/dismech-ribbon`.
 
 Nothing queued. Candidates (none approved; the maintainer picks):
 
-- **Background schedule (under discussion):** open the background block last instead of from iteration 0.
+- **Gate schedule (spec drafted, awaiting approval):** [per-block step clocks + background timing](docs/superpowers/specs/2026-12-25-gate-schedule-clocks-and-background-timing-design.md); simulator (minibatch, 3 seeds) first, then 1-2 refits vs 0190. Next after approval: writing-plans.
 - **Readout head test (no refit):** re-read 0190 with a stronger per-node head penalty (`--readout-l2`, now 100) or a reduced feature set, to test whether 0191's new-diagnosis gain came from fewer features (insight 0110 update).
 - n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch.
 
