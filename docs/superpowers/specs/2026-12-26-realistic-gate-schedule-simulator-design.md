@@ -138,9 +138,11 @@ Rejected after discussion:
   - The branches are chosen so the kept height distribution resembles the real node
     set's shape (heights to about 8–10, a realistic share of nodes with more than one
     parent).
-- **Node sizes.** Patients are sampled in proportion to the usage counts (persons
-  attributed to each person's most specific term; small cells rounded up in steps of
-  10), scaled down to the laptop corpus.
+- **Node sizes.** Patients are sampled in proportion to the usage counts. Note: the
+  export's meta says "distinct persons" attributed to each person's most specific term,
+  while its README describes diagnosis counts; either way they serve as relative sizes.
+  Small cells are binned (see the export's own description), and the counts are scaled
+  down to the laptop corpus.
   - Closure support is then the sum over the subtree, as in the real data.
   - The scale-down keeps the real skew: many nodes near the threshold, a few huge.
 - **Common and comorbid codes.** Each document's background is a mixture of Hugging

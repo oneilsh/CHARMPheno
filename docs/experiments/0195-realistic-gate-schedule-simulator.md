@@ -57,7 +57,7 @@ respiratory system, endocrine system, psychiatric disorder).
 - **Support threshold: 18 documents**, chosen at seed 0 (the kept count nearest the
   middle of 200–400) and fixed for every seed of the setting. Each phase-3 world
   setting gets its own seed-0 threshold, fixed across its seeds.
-- **Node set:** 1,797 DAG nodes in the branches (800 more with no persons in their
+- **Node set:** 1,797 DAG nodes in the branches (800 more with no counts in their
   subtree left out), 883 reached by some document, **299 kept** after the real prune
   and splice (1,482 pruned, 16 spliced). 22.7% of kept nodes have two or more parents.
 - **Kept heights:** 0: 131, 1: 76, 2: 49, 3: 23, 4: 13, 5: 3, 6: 2, 7: 1, 8: 1.
@@ -191,16 +191,41 @@ Notes:
 
 ## Run
 
-From CHARMPheno:
+From CHARMPheno. The simulator needs the gate-schedule options of spark-vi PR #30,
+which is not merged yet. Until it is, run against a spark-vi clone at commit 17e92d4,
+on branch `claude/gate-schedule-options`. Under the vendored `spark-vi/`, the tests
+that need it skip, with "needs spark-vi PR #30".
 
 ```bash
-export PYTHONPATH=.:/Users/oneilsh/Documents/projects/tislab/CHARM/spark-vi:charmpheno
-.venv/bin/python -m analysis.sim.run --phase 1 --out docs/experiments/0195-realistic-gate-schedule-simulator.md
-.venv/bin/python -m analysis.sim.run --phase 2 --out docs/experiments/0195-realistic-gate-schedule-simulator.md
-.venv/bin/python -m analysis.sim.run --phase 3 --out docs/experiments/0195-realistic-gate-schedule-simulator.md
+export SPARK_VI_CLONE=/path/to/spark-vi        # checked out at 17e92d4
+export PYTHONPATH=.:$SPARK_VI_CLONE:charmpheno
+# inputs (public; fetched into the gitignored data/cache/)
+.venv/bin/python scripts/fetch_lda_beta.py                 # Hugging Face oneilsh/lda_pasc topics
+git fetch origin claude/mondo-usage-dashboard              # usage export, pinned at 9f2ab1fa in world.py
+.venv/bin/python -c "from analysis.sim.world import fetch_inputs; fetch_inputs()"
+# the experiment
+.venv/bin/python -m analysis.sim.run --phase spikiness
+.venv/bin/python -m analysis.sim.run --phase 1
+.venv/bin/python -m analysis.sim.run --phase 2
+.venv/bin/python -m analysis.sim.run --phase 3
+.venv/bin/python -m analysis.sim.run --phase 3 --variants after_leaves+balanced start+subtree   # supplementary (post hoc)
+# regenerate any phase's tables from the saved records, without fitting
+.venv/bin/python -m analysis.sim.run --phase N --tables-only   # add --variants ... for the supplementary
 ```
 
+- **Appending.** `--out <doc>` appends a phase's tables to a doc, and refuses to append
+  them a second time unless you pass `--force`.
+- **Records.** Each record carries a world fingerprint, and a reuse or rescore against
+  a different world raises an error. All 97 published records were stamped after
+  re-scoring reproduced their stored scores exactly.
+
 ## Run log
+
+- **Note on the usage counts.** The usage export's `meta.count_rule` says "distinct
+  persons attributed to the most specific mapped Mondo term". Its README at the pinned
+  commit describes the counts as diagnoses, summed over Mondo label × source-code
+  cells. The simulator uses them only as relative node sizes. Either reading gives the
+  real size skew, but "persons" should not be read literally.
 
 - 2026-12-26: world settings, spikiness check, pass rule and phase design written and
   committed before phase 1.
