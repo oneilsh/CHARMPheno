@@ -204,3 +204,58 @@ export PYTHONPATH=.:/Users/oneilsh/Documents/projects/tislab/CHARM/spark-vi:char
 
 - 2026-12-26: world settings, spikiness check, pass rule and phase design written and
   committed before phase 1.
+- 2026-12-26: phase 1 run (15 fits, 4.9 min on 12 workers), scored with score.py at
+  077322ae (the Task 3 fixes, committed before the run). The phase-1 tables were
+  regenerated once from the same per-seed JSON to add the "on leaf landings" column
+  (`shared_capture_leaf_landing`); no fit or score changed.
+
+## Phase 1 results: background timing × balanced
+
+Default world, warm 4, global clock, seeds 0–4, threshold 18.
+
+Mean ± sd over seeds (n = 5):
+
+| variant | leak | leak_all | shared capture | leaf specific | interior specific | starved ∪ flat | starved | flat | soft split (mean) | JS mean | fit s |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.085 ± 0.004 | 0.035 ± 0.002 | 0.278 ± 0.007 | 0.984 ± 0.002 | 0.949 ± 0.013 | 1.0 ± 0.7 | 1.0 ± 0.7 | 0.0 ± 0.0 | 0.206 ± 0.029 | 0.433 ± 0.005 | 150 |
+| after_leaves+balanced | 0.083 ± 0.003 | 0.035 ± 0.001 | 0.274 ± 0.007 | 0.984 ± 0.002 | 0.967 ± 0.005 | 0.4 ± 0.5 | 0.4 ± 0.5 | 0.0 ± 0.0 | 0.201 ± 0.025 | 0.436 ± 0.005 | 136 |
+| last+balanced | 0.139 ± 0.002 | 0.058 ± 0.001 | 0.266 ± 0.006 | 0.981 ± 0.001 | 0.970 ± 0.004 | 0.4 ± 0.5 | 0.4 ± 0.5 | 0.0 ± 0.0 | 0.201 ± 0.022 | 0.488 ± 0.004 | 127 |
+
+Shared-layer capture, split (mean ± sd):
+
+| variant | single-child | multi-child | own docs | no own docs | on leaf landings | shared → bg | shared → desc |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.326 ± 0.009 | 0.225 ± 0.018 | 0.289 ± 0.005 | 0.113 ± 0.016 | 0.867 ± 0.008 | 0.080 ± 0.013 | 0.651 ± 0.017 |
+| after_leaves+balanced | 0.327 ± 0.009 | 0.213 ± 0.015 | 0.284 ± 0.005 | 0.110 ± 0.019 | 0.868 ± 0.007 | 0.063 ± 0.005 | 0.700 ± 0.010 |
+| last+balanced | 0.330 ± 0.009 | 0.193 ± 0.016 | 0.280 ± 0.005 | 0.044 ± 0.025 | 0.865 ± 0.006 | 0.062 ± 0.005 | 0.730 ± 0.004 |
+
+Paired difference from start+balanced (per seed, then mean ± sd):
+
+| variant | leak | leak_all | shared capture | single-child | multi-child | own | no own | leaf specific | starved ∪ flat |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| after_leaves+balanced | −0.002 ± 0.002 | −0.001 ± 0.001 | −0.005 ± 0.003 | +0.002 ± 0.001 | −0.011 ± 0.007 | −0.005 ± 0.003 | −0.002 ± 0.010 | −0.001 ± 0.001 | −0.6 ± 0.5 |
+| last+balanced | +0.054 ± 0.003 | +0.023 ± 0.001 | −0.013 ± 0.004 | +0.005 ± 0.004 | −0.032 ± 0.007 | −0.009 ± 0.005 | −0.068 ± 0.036 | −0.003 ± 0.002 | −0.6 ± 0.9 |
+
+Against the pass rule (spec call 3):
+
+| variant | leak better > 2 sd | capture better > 2 sd | leak not worse > 1 sd | capture not worse > 1 sd | leaf ≥ −1 sd | starved not up | verdict |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| after_leaves+balanced | no (0.7 sd) | no (−1.5 sd) | yes | no | yes | yes | no win |
+| last+balanced | no (−17.1 sd) | no (−3.3 sd) | no | no | no | yes | no win |
+
+(sd figures: improvement in paired sds, positive = better.)
+
+**Timings in contention (spec call 3):** start.
+
+Wall: 15 fits; per fit 138 s mean (89–165) fitting, 167 s with world and scoring; this invocation 0.0 min.
+
+### Reading (phase 1)
+
+No timing beats `start`. `after_leaves` moves leak by −0.002 ± 0.002 (0.7 paired sd)
+and shared-layer capture by −0.005 ± 0.003 (1.5 paired sd worse), with 0.6 fewer
+starved blocks per fit. `last` raises leak by 0.054 (17 paired sd), lowers capture by
+0.013 (3.3 paired sd), most at parents with no documents of their own (−0.068) and
+multi-child parents (−0.032), and lowers leaf specific capture by 0.003 (1.5 paired
+sd). `after_leaves` is not within 1 paired sd of the best on capture (`start`), so only
+`start` goes on to phase 2.
+

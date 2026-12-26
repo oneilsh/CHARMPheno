@@ -74,6 +74,7 @@ KEYS = {
     "capture_multi": "shared_capture_multi_child",
     "capture_own": "shared_capture_own",
     "capture_no_own": "shared_capture_no_own",
+    "capture_leaf_landing": "shared_capture_leaf_landing",
     "shared_to_bg": "shared_to_bg",
     "shared_to_desc": "shared_to_desc",
     "leaf": "spec_capture_leaf",
@@ -130,7 +131,7 @@ def _value(s: dict, metric):
         return float(metric(s))
     v = s
     for part in str(metric).split("."):
-        v = v[part] if isinstance(v, dict) else float("nan")
+        v = v.get(part, float("nan")) if isinstance(v, dict) else float("nan")
     return float(v) if v is not None else float("nan")
 
 
@@ -597,6 +598,7 @@ SCORE_COLS = (("leak", KEYS["leak"]), ("leak_all", KEYS["leak_all"]),
 SPLIT_COLS = (("single-child", KEYS["capture_single"]),
               ("multi-child", KEYS["capture_multi"]),
               ("own docs", KEYS["capture_own"]), ("no own docs", KEYS["capture_no_own"]),
+              ("on leaf landings", KEYS["capture_leaf_landing"]),
               ("shared → bg", KEYS["shared_to_bg"]),
               ("shared → desc", KEYS["shared_to_desc"]))
 DIFF_COLS = (("leak", KEYS["leak"]), ("leak_all", KEYS["leak_all"]),
