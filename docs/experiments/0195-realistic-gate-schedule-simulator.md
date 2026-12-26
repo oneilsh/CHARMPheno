@@ -209,6 +209,10 @@ export PYTHONPATH=.:/Users/oneilsh/Documents/projects/tislab/CHARM/spark-vi:char
   regenerated once from the same per-seed JSON to add the "on leaf landings" column
   (`shared_capture_leaf_landing`); no fit or score changed.
 - 2026-12-26: phase 2 run (10 new fits, 2.8 min), same score.py.
+- 2026-12-26: phase 3 run (36 fits, 8.6 min), same score.py. Seed-0 thresholds:
+  multi-label 0 → 16 (302 kept nodes), multi-label 0.30 → 20 (297), shared share 0.15
+  and 0.45 → 18 (299, the labels do not depend on the shared share); warm 1 and 2 use
+  the default world (18). Every phase ran its full design; nothing was skipped.
 
 ## Phase 1 results: background timing × balanced
 
@@ -324,4 +328,216 @@ No seed rule beats `balanced` at `start`. Both raise shared-layer capture by mor
 The leader rule leaves no leader (only `start` is in contention, and no rule wins
 there), so phase 3 runs the pre-registered fallback, `start+intersection` (capture
 +17.1 paired sd, the largest improvement on either score), against `start+balanced`.
+
+
+## Phase 3 results: robustness, one axis at a time
+
+Variants: start+balanced, start+intersection; seeds 0–2; baseline start+balanced in each setting.
+
+### multilabel 0 (world ml0, warm 4, threshold 16)
+
+Mean ± sd over seeds (n = 3):
+
+| variant | leak | leak_all | shared capture | leaf specific | interior specific | starved ∪ flat | starved | flat | soft split (mean) | JS mean | fit s |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.089 ± 0.002 | 0.038 ± 0.001 | 0.273 ± 0.006 | 0.985 ± 0.001 | 0.958 ± 0.007 | 0.7 ± 1.2 | 0.7 ± 1.2 | 0.0 ± 0.0 | 0.177 ± 0.041 | 0.454 ± 0.003 | 141 |
+| start+intersection | 0.098 ± 0.005 | 0.042 ± 0.002 | 0.444 ± 0.016 | 0.788 ± 0.035 | 0.149 ± 0.036 | 1.7 ± 1.2 | 1.7 ± 1.2 | 0.0 ± 0.0 | 0.365 ± 0.028 | 0.511 ± 0.019 | 146 |
+
+Shared-layer capture, split (mean ± sd):
+
+| variant | single-child | multi-child | own docs | no own docs | on leaf landings | shared → bg | shared → desc |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.315 ± 0.010 | 0.227 ± 0.017 | 0.282 ± 0.004 | 0.138 ± 0.038 | 0.867 ± 0.001 | 0.079 ± 0.001 | 0.658 ± 0.006 |
+| start+intersection | 0.470 ± 0.026 | 0.416 ± 0.014 | 0.452 ± 0.014 | 0.321 ± 0.041 | 0.697 ± 0.013 | 0.167 ± 0.012 | 0.360 ± 0.028 |
+
+Paired difference from start+balanced (per seed, then mean ± sd):
+
+| variant | leak | leak_all | shared capture | single-child | multi-child | own | no own | leaf specific | starved ∪ flat |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | +0.010 ± 0.004 | +0.004 ± 0.002 | +0.171 ± 0.016 | +0.155 ± 0.034 | +0.189 ± 0.020 | +0.170 ± 0.016 | +0.183 ± 0.047 | −0.197 ± 0.034 | +1.0 ± 0.0 |
+
+Against the pass rule (spec call 3):
+
+| variant | leak better > 2 sd | capture better > 2 sd | leak not worse > 1 sd | capture not worse > 1 sd | leaf ≥ −1 sd | starved not up | verdict |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | no (−2.5 sd) | yes (10.6 sd) | no | yes | no | no | no win |
+
+(sd figures: improvement in paired sds, positive = better.)
+
+### multilabel 0.30 (world ml30, warm 4, threshold 20)
+
+Mean ± sd over seeds (n = 3):
+
+| variant | leak | leak_all | shared capture | leaf specific | interior specific | starved ∪ flat | starved | flat | soft split (mean) | JS mean | fit s |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.088 ± 0.003 | 0.036 ± 0.002 | 0.280 ± 0.004 | 0.985 ± 0.003 | 0.958 ± 0.006 | 1.7 ± 0.6 | 1.7 ± 0.6 | 0.0 ± 0.0 | 0.200 ± 0.035 | 0.422 ± 0.009 | 146 |
+| start+intersection | 0.091 ± 0.001 | 0.037 ± 0.000 | 0.473 ± 0.014 | 0.761 ± 0.006 | 0.165 ± 0.007 | 2.3 ± 1.5 | 2.3 ± 1.5 | 0.0 ± 0.0 | 0.418 ± 0.027 | 0.473 ± 0.009 | 155 |
+
+Shared-layer capture, split (mean ± sd):
+
+| variant | single-child | multi-child | own docs | no own docs | on leaf landings | shared → bg | shared → desc |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.340 ± 0.011 | 0.212 ± 0.018 | 0.290 ± 0.002 | 0.136 ± 0.039 | 0.868 ± 0.010 | 0.065 ± 0.011 | 0.675 ± 0.005 |
+| start+intersection | 0.502 ± 0.021 | 0.440 ± 0.011 | 0.486 ± 0.010 | 0.269 ± 0.074 | 0.690 ± 0.025 | 0.129 ± 0.018 | 0.327 ± 0.001 |
+
+Paired difference from start+balanced (per seed, then mean ± sd):
+
+| variant | leak | leak_all | shared capture | single-child | multi-child | own | no own | leaf specific | starved ∪ flat |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | +0.003 ± 0.003 | +0.001 ± 0.001 | +0.193 ± 0.017 | +0.162 ± 0.029 | +0.229 ± 0.008 | +0.197 ± 0.011 | +0.133 ± 0.110 | −0.224 ± 0.007 | +0.7 ± 1.5 |
+
+Against the pass rule (spec call 3):
+
+| variant | leak better > 2 sd | capture better > 2 sd | leak not worse > 1 sd | capture not worse > 1 sd | leaf ≥ −1 sd | starved not up | verdict |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | no (−0.8 sd) | yes (11.6 sd) | yes | yes | no | no | no win |
+
+(sd figures: improvement in paired sds, positive = better.)
+
+### warm 1 (world default, warm 1, threshold 18)
+
+Mean ± sd over seeds (n = 3):
+
+| variant | leak | leak_all | shared capture | leaf specific | interior specific | starved ∪ flat | starved | flat | soft split (mean) | JS mean | fit s |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.108 ± 0.004 | 0.045 ± 0.002 | 0.268 ± 0.004 | 0.985 ± 0.002 | 0.957 ± 0.016 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.204 ± 0.027 | 0.471 ± 0.006 | 122 |
+| start+intersection | 0.111 ± 0.005 | 0.047 ± 0.002 | 0.428 ± 0.010 | 0.787 ± 0.021 | 0.162 ± 0.024 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.432 ± 0.013 | 0.518 ± 0.012 | 130 |
+
+Shared-layer capture, split (mean ± sd):
+
+| variant | single-child | multi-child | own docs | no own docs | on leaf landings | shared → bg | shared → desc |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.323 ± 0.006 | 0.206 ± 0.018 | 0.282 ± 0.001 | 0.076 ± 0.005 | 0.873 ± 0.005 | 0.071 ± 0.003 | 0.692 ± 0.003 |
+| start+intersection | 0.445 ± 0.017 | 0.408 ± 0.019 | 0.439 ± 0.007 | 0.269 ± 0.026 | 0.708 ± 0.023 | 0.129 ± 0.012 | 0.375 ± 0.012 |
+
+Paired difference from start+balanced (per seed, then mean ± sd):
+
+| variant | leak | leak_all | shared capture | single-child | multi-child | own | no own | leaf specific | starved ∪ flat |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | +0.003 ± 0.006 | +0.001 ± 0.003 | +0.160 ± 0.007 | +0.122 ± 0.015 | +0.202 ± 0.004 | +0.158 ± 0.006 | +0.193 ± 0.021 | −0.198 ± 0.022 | +0.0 ± 0.0 |
+
+Against the pass rule (spec call 3):
+
+| variant | leak better > 2 sd | capture better > 2 sd | leak not worse > 1 sd | capture not worse > 1 sd | leaf ≥ −1 sd | starved not up | verdict |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | no (−0.5 sd) | yes (24.4 sd) | yes | yes | no | yes | no win |
+
+(sd figures: improvement in paired sds, positive = better.)
+
+### warm 2 (world default, warm 2, threshold 18)
+
+Mean ± sd over seeds (n = 3):
+
+| variant | leak | leak_all | shared capture | leaf specific | interior specific | starved ∪ flat | starved | flat | soft split (mean) | JS mean | fit s |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.098 ± 0.005 | 0.041 ± 0.002 | 0.271 ± 0.003 | 0.985 ± 0.001 | 0.949 ± 0.008 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.204 ± 0.030 | 0.456 ± 0.005 | 137 |
+| start+intersection | 0.104 ± 0.004 | 0.043 ± 0.001 | 0.439 ± 0.015 | 0.794 ± 0.013 | 0.163 ± 0.024 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.395 ± 0.002 | 0.500 ± 0.007 | 141 |
+
+Shared-layer capture, split (mean ± sd):
+
+| variant | single-child | multi-child | own docs | no own docs | on leaf landings | shared → bg | shared → desc |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.323 ± 0.007 | 0.211 ± 0.016 | 0.283 ± 0.001 | 0.088 ± 0.010 | 0.872 ± 0.004 | 0.079 ± 0.014 | 0.670 ± 0.018 |
+| start+intersection | 0.469 ± 0.011 | 0.405 ± 0.020 | 0.451 ± 0.012 | 0.265 ± 0.048 | 0.703 ± 0.016 | 0.142 ± 0.010 | 0.365 ± 0.006 |
+
+Paired difference from start+balanced (per seed, then mean ± sd):
+
+| variant | leak | leak_all | shared capture | single-child | multi-child | own | no own | leaf specific | starved ∪ flat |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | +0.006 ± 0.004 | +0.002 ± 0.002 | +0.169 ± 0.013 | +0.146 ± 0.018 | +0.194 ± 0.009 | +0.168 ± 0.013 | +0.177 ± 0.057 | −0.191 ± 0.014 | +0.0 ± 0.0 |
+
+Against the pass rule (spec call 3):
+
+| variant | leak better > 2 sd | capture better > 2 sd | leak not worse > 1 sd | capture not worse > 1 sd | leaf ≥ −1 sd | starved not up | verdict |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | no (−1.4 sd) | yes (12.7 sd) | no | yes | no | yes | no win |
+
+(sd figures: improvement in paired sds, positive = better.)
+
+### shared share 0.15 (world sh15, warm 4, threshold 18)
+
+Mean ± sd over seeds (n = 3):
+
+| variant | leak | leak_all | shared capture | leaf specific | interior specific | starved ∪ flat | starved | flat | soft split (mean) | JS mean | fit s |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.086 ± 0.005 | 0.036 ± 0.002 | 0.210 ± 0.005 | 0.985 ± 0.001 | 0.959 ± 0.002 | 1.7 ± 0.6 | 1.7 ± 0.6 | 0.0 ± 0.0 | 0.184 ± 0.050 | 0.459 ± 0.006 | 139 |
+| start+intersection | 0.094 ± 0.009 | 0.039 ± 0.004 | 0.419 ± 0.015 | 0.778 ± 0.010 | 0.149 ± 0.020 | 2.7 ± 0.6 | 2.7 ± 0.6 | 0.0 ± 0.0 | 0.385 ± 0.029 | 0.507 ± 0.014 | 152 |
+
+Shared-layer capture, split (mean ± sd):
+
+| variant | single-child | multi-child | own docs | no own docs | on leaf landings | shared → bg | shared → desc |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.258 ± 0.001 | 0.155 ± 0.014 | 0.217 ± 0.003 | 0.108 ± 0.020 | 0.832 ± 0.014 | 0.086 ± 0.009 | 0.738 ± 0.013 |
+| start+intersection | 0.443 ± 0.017 | 0.392 ± 0.022 | 0.429 ± 0.012 | 0.290 ± 0.038 | 0.685 ± 0.041 | 0.154 ± 0.009 | 0.359 ± 0.031 |
+
+Paired difference from start+balanced (per seed, then mean ± sd):
+
+| variant | leak | leak_all | shared capture | single-child | multi-child | own | no own | leaf specific | starved ∪ flat |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | +0.008 ± 0.006 | +0.003 ± 0.002 | +0.209 ± 0.014 | +0.185 ± 0.017 | +0.237 ± 0.011 | +0.212 ± 0.013 | +0.181 ± 0.020 | −0.207 ± 0.010 | +1.0 ± 1.0 |
+
+Against the pass rule (spec call 3):
+
+| variant | leak better > 2 sd | capture better > 2 sd | leak not worse > 1 sd | capture not worse > 1 sd | leaf ≥ −1 sd | starved not up | verdict |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | no (−1.4 sd) | yes (15.3 sd) | no | yes | no | no | no win |
+
+(sd figures: improvement in paired sds, positive = better.)
+
+### shared share 0.45 (world sh45, warm 4, threshold 18)
+
+Mean ± sd over seeds (n = 3):
+
+| variant | leak | leak_all | shared capture | leaf specific | interior specific | starved ∪ flat | starved | flat | soft split (mean) | JS mean | fit s |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.087 ± 0.001 | 0.036 ± 0.001 | 0.330 ± 0.015 | 0.981 ± 0.004 | 0.948 ± 0.001 | 1.3 ± 1.2 | 1.3 ± 1.2 | 0.0 ± 0.0 | 0.227 ± 0.031 | 0.418 ± 0.008 | 149 |
+| start+intersection | 0.095 ± 0.004 | 0.040 ± 0.002 | 0.467 ± 0.007 | 0.780 ± 0.018 | 0.155 ± 0.017 | 2.7 ± 1.2 | 2.7 ± 1.2 | 0.0 ± 0.0 | 0.389 ± 0.021 | 0.475 ± 0.010 | 153 |
+
+Shared-layer capture, split (mean ± sd):
+
+| variant | single-child | multi-child | own docs | no own docs | on leaf landings | shared → bg | shared → desc |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.377 ± 0.007 | 0.278 ± 0.029 | 0.347 ± 0.009 | 0.095 ± 0.045 | 0.888 ± 0.006 | 0.068 ± 0.005 | 0.582 ± 0.017 |
+| start+intersection | 0.495 ± 0.008 | 0.435 ± 0.025 | 0.482 ± 0.002 | 0.255 ± 0.024 | 0.709 ± 0.049 | 0.147 ± 0.013 | 0.330 ± 0.027 |
+
+Paired difference from start+balanced (per seed, then mean ± sd):
+
+| variant | leak | leak_all | shared capture | single-child | multi-child | own | no own | leaf specific | starved ∪ flat |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | +0.008 ± 0.004 | +0.004 ± 0.002 | +0.137 ± 0.009 | +0.118 ± 0.011 | +0.157 ± 0.009 | +0.135 ± 0.007 | +0.161 ± 0.048 | −0.200 ± 0.021 | +1.3 ± 1.2 |
+
+Against the pass rule (spec call 3):
+
+| variant | leak better > 2 sd | capture better > 2 sd | leak not worse > 1 sd | capture not worse > 1 sd | leaf ≥ −1 sd | starved not up | verdict |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+intersection | no (−2.3 sd) | yes (15.6 sd) | no | yes | no | no | no win |
+
+(sd figures: improvement in paired sds, positive = better.)
+
+### Phase 3 summary
+
+| setting | variant | Δ leak | Δ shared capture | verdict |
+|---|--:|--:|--:|--:|
+| multilabel 0 | start+intersection | +0.0098 ± 0.0040 | +0.1708 ± 0.0162 | no win |
+| multilabel 0.30 | start+intersection | +0.0026 ± 0.0035 | +0.1930 ± 0.0166 | no win |
+| warm 1 | start+intersection | +0.0030 ± 0.0062 | +0.1598 ± 0.0065 | no win |
+| warm 2 | start+intersection | +0.0058 ± 0.0041 | +0.1686 ± 0.0133 | no win |
+| shared share 0.15 | start+intersection | +0.0082 ± 0.0058 | +0.2095 ± 0.0137 | no win |
+| shared share 0.45 | start+intersection | +0.0085 ± 0.0037 | +0.1366 ± 0.0088 | no win |
+
+Wall: 36 fits; per fit 143 s mean (120–166) fitting, 164 s with world and scoring; this invocation 8.6 min.
+
+### Reading (phase 3)
+
+`start+intersection` does not beat `start+balanced` in any of the six settings.
+Everywhere it raises shared-layer capture by 0.14–0.21 (10.6–24.4 paired sd) and
+lowers leaf specific capture by 0.19–0.22, which fails the leaf guard in every
+setting. Leak is worse by more than 1 paired sd in four settings (multi-label 0,
+warm 2, shared share 0.15 and 0.45), and starved ∪ flat blocks rise in four
+(multi-label 0 and 0.30, shared share 0.15 and 0.45; at warm 1 and 2 no block is
+starved under either rule). The capture gain is smallest at shared share 0.45
+(+0.137) and largest at 0.15 (+0.209). For the baseline, `start+balanced` leak rises as
+warm falls (0.085 at warm 4, 0.098 at warm 2, 0.108 at warm 1) while capture and leaf
+specific capture barely move; capture follows the shared share (0.210, 0.278, 0.330 at
+0.15, 0.30, 0.45).
 
