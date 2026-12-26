@@ -208,6 +208,7 @@ export PYTHONPATH=.:/Users/oneilsh/Documents/projects/tislab/CHARM/spark-vi:char
   077322ae (the Task 3 fixes, committed before the run). The phase-1 tables were
   regenerated once from the same per-seed JSON to add the "on leaf landings" column
   (`shared_capture_leaf_landing`); no fit or score changed.
+- 2026-12-26: phase 2 run (10 new fits, 2.8 min), same score.py.
 
 ## Phase 1 results: background timing × balanced
 
@@ -258,4 +259,69 @@ starved blocks per fit. `last` raises leak by 0.054 (17 paired sd), lowers captu
 multi-child parents (−0.032), and lowers leaf specific capture by 0.003 (1.5 paired
 sd). `after_leaves` is not within 1 paired sd of the best on capture (`start`), so only
 `start` goes on to phase 2.
+
+
+## Phase 2 results: seed rule × timings in contention
+
+Default world, warm 4, global clock, seeds 0–4. Baseline: balanced at the same timing.
+
+### Timing start
+
+Mean ± sd over seeds (n = 5):
+
+| variant | leak | leak_all | shared capture | leaf specific | interior specific | starved ∪ flat | starved | flat | soft split (mean) | JS mean | fit s |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.085 ± 0.004 | 0.035 ± 0.002 | 0.278 ± 0.007 | 0.984 ± 0.002 | 0.949 ± 0.013 | 1.0 ± 0.7 | 1.0 ± 0.7 | 0.0 ± 0.0 | 0.206 ± 0.029 | 0.433 ± 0.005 | 150 |
+| start+subtree | 0.082 ± 0.006 | 0.034 ± 0.002 | 0.315 ± 0.009 | 0.949 ± 0.007 | 0.843 ± 0.034 | 0.6 ± 0.9 | 0.6 ± 0.9 | 0.0 ± 0.0 | 0.221 ± 0.030 | 0.422 ± 0.008 | 128 |
+| start+intersection | 0.093 ± 0.003 | 0.039 ± 0.001 | 0.453 ± 0.014 | 0.788 ± 0.013 | 0.144 ± 0.023 | 1.8 ± 1.1 | 1.8 ± 1.1 | 0.0 ± 0.0 | 0.408 ± 0.039 | 0.484 ± 0.006 | 133 |
+
+Shared-layer capture, split (mean ± sd):
+
+| variant | single-child | multi-child | own docs | no own docs | on leaf landings | shared → bg | shared → desc |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+balanced (baseline) | 0.326 ± 0.009 | 0.225 ± 0.018 | 0.289 ± 0.005 | 0.113 ± 0.016 | 0.867 ± 0.008 | 0.080 ± 0.013 | 0.651 ± 0.017 |
+| start+subtree | 0.368 ± 0.009 | 0.255 ± 0.028 | 0.329 ± 0.006 | 0.103 ± 0.020 | 0.840 ± 0.010 | 0.080 ± 0.012 | 0.577 ± 0.016 |
+| start+intersection | 0.473 ± 0.019 | 0.431 ± 0.022 | 0.463 ± 0.012 | 0.301 ± 0.062 | 0.704 ± 0.027 | 0.151 ± 0.014 | 0.350 ± 0.006 |
+
+Paired difference from start+balanced (per seed, then mean ± sd):
+
+| variant | leak | leak_all | shared capture | single-child | multi-child | own | no own | leaf specific | starved ∪ flat |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| start+subtree | −0.002 ± 0.004 | −0.001 ± 0.002 | +0.037 ± 0.007 | +0.042 ± 0.010 | +0.030 ± 0.016 | +0.040 ± 0.006 | −0.010 ± 0.029 | −0.035 ± 0.008 | −0.4 ± 1.3 |
+| start+intersection | +0.008 ± 0.005 | +0.003 ± 0.002 | +0.175 ± 0.010 | +0.147 ± 0.027 | +0.206 ± 0.019 | +0.174 ± 0.010 | +0.189 ± 0.071 | −0.196 ± 0.012 | +0.8 ± 1.3 |
+
+Against the pass rule (spec call 3):
+
+| variant | leak better > 2 sd | capture better > 2 sd | leak not worse > 1 sd | capture not worse > 1 sd | leaf ≥ −1 sd | starved not up | verdict |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| start+subtree | no (0.6 sd) | yes (5.1 sd) | yes | yes | no | yes | no win |
+| start+intersection | no (−1.5 sd) | yes (17.1 sd) | no | yes | no | no | no win |
+
+(sd figures: improvement in paired sds, positive = better.)
+
+**Phase-2 leaders:** none; fallback (pre-registered): start+intersection.
+
+Wall: 15 fits; per fit 137 s mean (113–165) fitting, 164 s with world and scoring; this invocation 2.8 min.
+
+(The wall line counts the five reused phase-1 `start+balanced` fits; phase 2 ran 10
+new fits.)
+
+### Reading (phase 2)
+
+No seed rule beats `balanced` at `start`. Both raise shared-layer capture by more than
+2 paired sd, and both fail the leaf guard:
+
+- `subtree`: capture +0.037 ± 0.007 (5.1 paired sd), leak unchanged (−0.002 ±
+  0.004), leaf specific capture −0.035 ± 0.008 (4.4 paired sd), interior specific
+  capture 0.949 → 0.843.
+- `intersection`: capture +0.175 ± 0.010 (17.1 paired sd), including +0.189 at
+  parents with no documents of their own; leak +0.008 ± 0.005 (1.5 paired sd worse);
+  leaf specific capture −0.196 ± 0.012; interior specific capture 0.949 → 0.144;
+  starved ∪ flat +0.8 ± 1.3 per fit; shared → bg 0.080 → 0.151. Of 162–168 openings
+  per fit, 84–91 were single-child parents opening as a copy of their child; none fell
+  back to the base seed.
+
+The leader rule leaves no leader (only `start` is in contention, and no rule wins
+there), so phase 3 runs the pre-registered fallback, `start+intersection` (capture
++17.1 paired sd, the largest improvement on either score), against `start+balanced`.
 
