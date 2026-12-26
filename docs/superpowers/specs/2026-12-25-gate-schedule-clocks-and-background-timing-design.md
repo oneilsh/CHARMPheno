@@ -74,8 +74,9 @@ readout accuracy.
 ## Decisions made
 
 - **Background seed when it opens late.** The normalised word counts of all
-  training documents (the corpus rate). Scale: an option, defaulting to the
-  existing open-seed scale (a typical open node topic's mass). The background is
+  training documents (the corpus rate), at the existing open-seed scale (a typical
+  open node topic's mass). No scale option: one was built and then removed by the
+  maintainer (2026-12-26) as an unneeded hyperparameter. The background is
   then the mean of all documents, as an interior node's seed is the mean of its
   documents.
 - **The background's clock** under (b) and (c) starts at its opening, like any block.
@@ -144,7 +145,7 @@ readout accuracy.
   - a few small nodes near the size threshold.
   The current 7-node example has uniform background words and single labels.
 - Flag and front-matter names for the fit driver (e.g. `gate_clock: block`,
-  `background_open: start|after_leaves|last`, `background_seed_scale`), with the
+  `background_open: start|after_leaves|last`), with the
   defaults reproducing today.
 - The simulator's pass criteria, set before running: e.g. a variant is worth a
   refit if it lowers background leakage into node rows or raises interior-node

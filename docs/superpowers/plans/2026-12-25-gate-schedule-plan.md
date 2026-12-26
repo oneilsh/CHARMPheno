@@ -34,7 +34,7 @@
   - `"start"`: background height −1, as today.
   - `"after_leaves"`: background height 1, so it opens with the first interior level, and `_gate_H` is unchanged.
   - `"last"`: background height `H + 1`, and `_gate_H = H + 1`, so the full gate starts at `warm × (H + 1)`.
-- **Background seed** (spec decisions): when the background opens late, its rows are seeded with the word counts of all training documents. Scale = the existing open-seed rule (the mean row mass of open node topics), times `background_seed_scale` (default 1.0).
+- **Background seed** (spec decisions): when the background opens late, its rows are seeded with the word counts of all training documents. Scale = the existing open-seed rule (the mean row mass of open node topics). (A `background_seed_scale` option was built, then removed by the maintainer on 2026-12-26 as an unneeded hyperparameter.)
 - **Documents with no open topic** (spec call 5): no CAVI and zero statistics; no α-group contribution in that round. Runner corpus and minibatch counts are unchanged.
 - **The simulator runs in minibatch mode** (spec call 1): `VIConfig(mini_batch_fraction=0.1, learning_rate_tau0=64, learning_rate_kappa=0.51)`, warm 4, at least 3 seeds per variant.
 - Tests:
@@ -64,7 +64,7 @@
 
 **Interfaces:**
 - Produces:
-  - `DagGatedOnlineLDA.set_gate_schedule(warm, open_seed=None, init_seed=None, *, clock="global", background_open="start", tau0=None, kappa=None, background_seed_scale=1.0)`. `clock="block"` requires `tau0` and `kappa`, else `ValueError`. `background_open` is in `{"start", "after_leaves", "last"}`, else `ValueError`. Non-default options with `warm <= 0` raise `ValueError`.
+  - `DagGatedOnlineLDA.set_gate_schedule(warm, open_seed=None, init_seed=None, *, clock="global", background_open="start", tau0=None, kappa=None)`. `clock="block"` requires `tau0` and `kappa`, else `ValueError`. `background_open` is in `{"start", "after_leaves", "last"}`, else `ValueError`. Non-default options with `warm <= 0` raise `ValueError`.
   - `gate_open_seed_counts(docs, lay, V, *, mode="subtree", background=False)` and `leaves_first_seeds(..., background=False)`. With `background=True`, the background rows hold the word counts of all documents.
 
 - [ ] **Step 1: Issue and branch.** `cd /Users/oneilsh/Documents/projects/tislab/CHARM/spark-vi && git checkout main && git pull --ff-only && git checkout -b claude/gate-schedule-options`. Then `gh issue create -R oneilsh/spark-vi` titled "Gate schedule: per-block step clock and background timing (opt-in)", with the why from the spec in domain-neutral words.
@@ -75,7 +75,7 @@
   - `test_block_clock_gives_a_new_block_a_fresh_step`: after a block opens at t_open, the row update of that block equals `(1-ρ)·old + ρ·target` with `ρ = (tau0 + 1) ** -kappa`, while a leaf row uses `(tau0 + t + 1) ** -kappa` (check via a one-step `update_global` call on constructed `global_params`).
   - `test_background_closed_until_its_level`: with `background_open="last"`, background rows of λ are unchanged (frozen) for `t < warm * H`, open at `warm * H`, and `_gate_H == H + 1`. With `"after_leaves"`, open at `warm`.
   - `test_empty_open_set_document_contributes_nothing`: a corpus with labelled-background documents (empty frontier) and `background_open="last"`; `local_update` in round 0 returns statistics with zero rows for every topic from those documents and no NaN; α-group statistics exclude them.
-  - `test_background_seeded_with_all_documents_when_it_opens_late`: at the opening step, the background rows ∝ the column sums of all documents' counts (normalised compare), times `background_seed_scale`.
+  - `test_background_seeded_with_all_documents_when_it_opens_late`: at the opening step, the background rows ∝ the column sums of all documents' counts (normalised compare).
   - `test_resume_keeps_clocks_and_closed_background`: fit N iterations, take `global_params`, continue M; equal to an N+M fit (same seed).
   - `test_invalid_options_raise`: `clock="block"` without tau0, an unknown `background_open`, options with `warm=0` → `ValueError`.
 
@@ -85,7 +85,7 @@
   - **Background height:** set `_topic_height[:n_bg]` from `background_open`; `_gate_H` follows the Global Constraints.
   - **The open-set filter in `local_update` and `_gated_alpha_update`:** `allowed = allowed[open_mask[allowed]]` with `open_mask = self._gate_open_mask(gate_level)` when `gate_level is not None`. Skip the document when it is empty. `DagLayout.allowed_set` is unchanged.
   - **`_gate_step`:** treat background rows like node rows for freezing and seeding.
-  - **The seed's mass reference:** keep `node_open` (the mean mass of open node rows), times `background_seed_scale` for background rows.
+  - **The seed's mass reference:** keep `node_open` (the mean mass of open node rows).
   - **`update_global`, block clock:** compute per-row ρ from `gate_iter` and `gate_open_at` (rows with `gate_open_at < 0` take ρ = 0, i.e. frozen, which `_gate_step` also enforces), and blend `(1-ρ_row)·lam + ρ_row·target` per domain. The global path is untouched.
   - **Docstrings** state the why: a late opener's step has already decayed; the background as the only always-open sink; the clock is the schedule's own state, so a resumed fit stays consistent.
 
@@ -102,8 +102,8 @@
 - Test: `tests/test_mllib_dag_gated_lda.py` (extend)
 
 **Interfaces:**
-- Consumes: Task 1's `set_gate_schedule(..., clock, background_open, tau0, kappa, background_seed_scale)` and `leaves_first_seeds(..., background=...)`.
-- Produces: Params `gateClock` (`"global"`), `gateBackgroundOpen` (`"start"`), `gateBackgroundSeedScale` (`1.0`), with getters and setters. They are passed through with `tau0 = learningOffset`, `kappa = learningDecay`, and `background=True` for the seed builder unless the background opens at the start.
+- Consumes: Task 1's `set_gate_schedule(..., clock, background_open, tau0, kappa)` and `leaves_first_seeds(..., background=...)`.
+- Produces: Params `gateClock` (`"global"`), `gateBackgroundOpen` (`"start"`), with getters and setters. They are passed through with `tau0 = learningOffset`, `kappa = learningDecay`, and `background=True` for the seed builder unless the background opens at the start.
 
 - [ ] **Step 1: Write failing tests:**
   - `test_gate_clock_params_default_and_roundtrip`: defaults as above; set, save and load the estimator and model; values survive.
@@ -112,7 +112,7 @@
 - [ ] **Step 2: Run to verify failure.**
 - [ ] **Step 3: Implement** the Params with help text that states the why in one sentence each, and pass them through.
 - [ ] **Step 4: Run tests** → PASS; plus `tests/test_gate_schedule.py -m ""`.
-- [ ] **Step 5: Commit:** `git commit -m "DagGatedLDA (MLlib): gateClock, gateBackgroundOpen, gateBackgroundSeedScale"`.
+- [ ] **Step 5: Commit:** `git commit -m "DagGatedLDA (MLlib): gateClock, gateBackgroundOpen"`.
 
 ---
 
@@ -155,14 +155,14 @@
 - Test: `tests/scripts/test_gate_schedule_args.py` (extend)
 
 **Interfaces:**
-- Produces: front-matter keys `gate_clock` (`global|block`), `background_open` (`start|after_leaves|last`) and `background_seed_scale` (float). Driver flags `--gate-clock`, `--background-open` and `--background-seed-scale`, mapped to `gateClock`, `gateBackgroundOpen` and `gateBackgroundSeedScale`. All three are recorded in the manifest.
+- Produces: front-matter keys `gate_clock` (`global|block`), `background_open` (`start|after_leaves|last`). Driver flags `--gate-clock` and `--background-open`, mapped to `gateClock` and `gateBackgroundOpen`. Both are recorded in the manifest.
 
 - [ ] **Step 1: Re-vendor** after the merge; `git status spark-vi` lists only the expected files (not `spark_vi/dag/ops.py` or `layout.py`). Run the tripwire suite → PASS unchanged.
 - [ ] **Step 2: Write failing tests:**
-  - `test_gate_options_front_matter_to_flags`: a front matter with the three keys yields the three flags with the values.
-  - `test_gate_options_absent_means_defaults`: no keys → no flags, and the driver defaults to `global` / `start` / 1.0.
+  - `test_gate_options_front_matter_to_flags`: a front matter with the two keys yields the two flags with the values.
+  - `test_gate_options_absent_means_defaults`: no keys → no flags, and the driver defaults to `global` / `start`.
 - [ ] **Step 3: Implement**, run the tests → PASS.
-- [ ] **Step 4: Commit:** `git commit -m "Vendor spark-vi main <sha7> (gate schedule options); fit driver flags gate_clock, background_open, background_seed_scale"`.
+- [ ] **Step 4: Commit:** `git commit -m "Vendor spark-vi main <sha7> (gate schedule options); fit driver flags gate_clock, background_open"`.
 
 ---
 

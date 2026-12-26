@@ -20,7 +20,7 @@ Other candidates (none approved): readout head test (`--readout-l2` on 0190, no 
 ## Active work: gate schedule (plan executing, subagent-driven)
 
 - [Spec](docs/superpowers/specs/2026-12-25-gate-schedule-clocks-and-background-timing-design.md), [plan](docs/superpowers/plans/2026-12-25-gate-schedule-plan.md); ledger `.superpowers/sdd/2026-12-25-gate-schedule-plan/progress.md` (git-ignored).
-- Tasks 1-3 done in spark-vi (issue #29, **PR [#30](https://github.com/oneilsh/spark-vi/pull/30), head 0e43cac, awaiting the maintainer's merge**): `set_gate_schedule(clock=, background_open=, tau0=, kappa=, background_seed_scale=)`, shim Params `gateClock` / `gateBackgroundOpen` / `gateBackgroundSeedScale`, `examples/dag_gated_schedule_sim.py`. Defaults byte-identical (golden at bf0e43a). spark-vi slow tier: 1,037 passed + the regenerated metadata fixture.
+- Tasks 1-3 done in spark-vi (issue #29, **PR [#30](https://github.com/oneilsh/spark-vi/pull/30), head 17e92d4, awaiting the maintainer's merge**): `set_gate_schedule(clock=, background_open=, tau0=, kappa=)`, shim Params `gateClock` / `gateBackgroundOpen` (`gateBackgroundSeedScale` removed 2026-12-26), `examples/dag_gated_schedule_sim.py`. Defaults byte-identical (golden at bf0e43a). spark-vi slow tier: 1,037 passed + the regenerated metadata fixture.
 - 0194: late background lowers background leak in every seed (-0.016 to -0.029) and lifts parents without their own documents (+0.09 to +0.13); the per-block clock alone does little. Four variants pass; tie-break picks block/after_leaves and global/after_leaves. Caveats: interior gains only 1-1.6 paired sd; late background = timing + corpus-count seed (confounded); no dead blocks.
 - Earlier this round: 0192/0193 done; ADR 0062 (Perks prior stays).
 
@@ -46,4 +46,4 @@ None running (maintainer on a workspace VM). Run dirs 0188-0193 under `$RUNS_DIR
 
 ## Exact next step
 
-Maintainer merges spark-vi PR #30 (or authorises the merge). Then plan Task 4: `.venv/bin/python scripts/pull_spark_vi.py --public ../spark-vi --ref main`, check `git status spark-vi` (no `dag/ops.py`/`layout.py`), tripwires, driver flags `--gate-clock/--background-open/--background-seed-scale`; then Task 5: re-run the simulator from the vendored copy (expect the 0194 table), mark 0194 done, write 0195 + `scripts/jobs/exp_0195.sh`.
+Maintainer merges spark-vi PR #30 (or authorises the merge). Then plan Task 4: `.venv/bin/python scripts/pull_spark_vi.py --public ../spark-vi --ref main`, check `git status spark-vi` (no `dag/ops.py`/`layout.py`), tripwires, driver flags `--gate-clock/--background-open`; then Task 5: re-run the simulator from the vendored copy (expect the 0194 table), mark 0194 done, write 0195 + `scripts/jobs/exp_0195.sh`.
