@@ -17,7 +17,8 @@ WHAT THIS CLASS CHANGES in OnlineLDA:
   * initialize_global — the random Gamma draw (per domain when multi-domain), plus the
     leaves-first schedule's seeds when set.
   * update_global — optional per-node tied empirical-Bayes alpha (`set_alpha_policy`,
-    `gated_alpha_newton_step`), and the schedule's frozen / newly opened blocks.
+    `gated_alpha_newton_step`), and the schedule's frozen / newly opened blocks
+    (opt-in: a per-block step clock and a late-opening background).
   * compute_elbo, infer_local, iteration_summary — differ only in multi-domain mode.
 
 Multi-domain (MixEHR-style; Li, Nair, Lu et al. 2020, Nat. Commun.), keyed on the `domains`
@@ -159,13 +160,25 @@ class DagGatedOnlineLDA(OnlineLDA):
         self._topic_height = None
         self._open_seed = None
         self._init_seed = None
+        self.gate_clock = "global"
+        self.background_open = "start"
+        self.background_init = "random"
+        self._gate_tau0 = None
+        self._gate_kappa = None
         # Caller-owned, JSON-ready extras merged into `get_metadata` (so they ride
         # every checkpoint and the final VIResult), e.g. the MLlib shim's learned
         # node set. Driver-only: `__getstate__` drops them.
         self.extra_metadata: dict = {}
 
+    _GATE_CLOCKS = ("global", "block")
+    _BACKGROUND_OPEN = ("start", "after_leaves", "last")
+    _BACKGROUND_INIT = ("random", "corpus")
+
     def set_gate_schedule(self, warm: int, open_seed: np.ndarray | None = None,
-                          init_seed: np.ndarray | None = None) -> None:
+                          init_seed: np.ndarray | None = None, *,
+                          clock: str = "global", background_open: str = "start",
+                          background_init: str = "random",
+                          tau0: float | None = None, kappa: float | None = None) -> None:
         """Fit in ROUNDS by node height: leaves first, then each level up.
 
         Why: in a single-round gated fit a parent block can hold its dominant
@@ -196,33 +209,166 @@ class DagGatedOnlineLDA(OnlineLDA):
         that domain's lambda as it was, so a profile that covers only the primary
         domain replaces only that domain's start.
 
+        Three opt-in options (the defaults, `clock="global"`,
+        `background_open="start"` and `background_init="random"`, are today's
+        schedule, byte-identical):
+
+        `clock="block"`: each block's lambda step runs on its OWN clock, started
+        when the block opens: rho_k = (tau0 + (gate_iter - gate_open_at[k]) + 1)^-kappa,
+        so a block's first step after opening uses clock 0. Why: the runner's
+        Robbins-Monro step rho_t = (tau0 + t + 1)^-kappa (Hoffman, Blei, Wang &
+        Paisley 2013, JMLR, with t from 0) is one global number, so a block
+        that opens at a late round starts on an already-decayed step and has to win
+        its words back from sharp incumbents with a small step. With its own clock
+        the newcomer catches up while settled blocks keep their shrinking step (no
+        churn). Each block's own sequence still satisfies the Robbins-Monro
+        conditions for kappa in (0.5, 1]. `tau0` and `kappa` are required (the
+        runner's `VIConfig.learning_rate_tau0` / `learning_rate_kappa`); they are
+        ignored under `clock="global"`. In full batch the runner passes rho = 1 and
+        every open row takes rho = 1, so full batch is unchanged. The per-node alpha
+        step stays on the runner's global rate.
+
+        `background_open`: when the background block opens. "start" (default):
+        from iteration 0. "after_leaves": with height 1 (at `warm`), adding no
+        round when the DAG has an interior level (with only leaves, H = 0, it adds
+        one: the full gate starts at `warm`). "last": one round after the top node
+        level, so the full gate starts at `warm * (max_height + 1)`. With no
+        background topics (`n_bg = 0`) there is nothing to delay: a late
+        `background_open` adds no round and the fit is the "start" fit. Why: the
+        background is otherwise the only
+        block every document can use from iteration 0, the always-available sink
+        for words whose node blocks are not open yet; delaying it makes the open
+        node blocks claim those words first. A document with no open topic in a
+        round (every attested node still closed, or an empty-frontier document
+        while the background is closed) contributes nothing that round: no CAVI,
+        zero statistics, no alpha-group entry. When the background opens late its
+        rows are seeded from `open_seed`'s background rows (all documents' word
+        counts: `gate_open_seed_counts(..., background=True)`), at the open node
+        rows' mean mass. An `open_seed` whose
+        background rows are empty is refused (a ValueError) under a late background,
+        since the background would silently open unseeded; `open_seed=None` means
+        every late block, the background included, opens unseeded.
+
+        `background_init`: how the background rows start under
+        `background_open="start"`. "random" (default): the random Gamma(100, 1/100)
+        rows, near-flat. "corpus" (experimental): each background row starts at the
+        corpus average, `init_seed`'s background row (all documents' word counts:
+        `leaves_first_seeds(..., background_init=True)`) normalized and scaled to the
+        mean row mass of the leaf rows (seeded or not; a seeded leaf takes the random
+        rows' mass, so the scale is the same either way), times the
+        engine's usual independent Gamma(100, 1/100) jitter per entry (the
+        `_seed_rows` rule, its own jitter stream). The jitter is what separates the
+        background rows, as with "random"; only their mean moves. Why: a leaf starts
+        at its own documents' word counts, and those include the words common to
+        every document, so in the first steps a leaf topic can claim common words
+        before a near-flat background learns them. Started at the corpus rates, the
+        background competes for those words from the first step. This completes
+        one rule: every block starts at the mean of the documents it serves (a leaf
+        its own documents, an interior block its open-time seed, the background the
+        corpus); the plain volume-weighted corpus mean is the right one for the
+        background, whose job is the words common to everyone at their corpus
+        rates. Needs `warm > 0`, `background_open="start"` (a late background is
+        already seeded when it opens, from `open_seed`) and an `init_seed` whose
+        background rows have mass (refused otherwise); per domain under
+        multi-domain, like every seed. With no background topics it is a no-op.
+
         The state rides global_params (`gate_iter`, `gate_open_at`), so executors see
-        the round every iteration and a resumed fit continues the schedule; the seeds
+        the round every iteration and a resumed fit continues the schedule; the
+        block clock is read from the same state, so a resumed fit keeps every clock
+        consistent (absent empty minibatches; the block clock counts M-steps, the
+        runner counts iterations). The seeds
         are driver-only (`__getstate__` drops them). The clock is M-steps
         (`gate_iter` advances in update_global), so an iteration whose minibatch came
         up empty does not advance the schedule. `warm=0` (the default) is the
-        production gate, byte-identical."""
+        production gate, byte-identical; the options above need `warm > 0`."""
+        if clock not in self._GATE_CLOCKS:
+            raise ValueError(f"clock must be one of {self._GATE_CLOCKS}, got {clock!r}")
+        if background_open not in self._BACKGROUND_OPEN:
+            raise ValueError(f"background_open must be one of {self._BACKGROUND_OPEN}, "
+                             f"got {background_open!r}")
+        if clock == "block":
+            if tau0 is None or kappa is None:
+                raise ValueError("clock='block' needs tau0 and kappa (the runner's "
+                                 "learning_rate_tau0 / learning_rate_kappa)")
+            if not tau0 > 0:
+                raise ValueError(f"tau0 must be > 0, got {tau0!r}")
+            if not 0 < kappa <= 1:
+                raise ValueError(f"kappa must be in (0, 1], got {kappa!r}")
+        if background_init not in self._BACKGROUND_INIT:
+            raise ValueError(f"background_init must be one of {self._BACKGROUND_INIT}, "
+                             f"got {background_init!r}")
+        nondefault = (clock != "global" or background_open != "start"
+                      or background_init != "random")
+        if nondefault and int(warm) <= 0:
+            raise ValueError("clock / background_open / background_init options "
+                             f"need a gate schedule (warm > 0), got warm={warm}")
+        if background_init == "corpus" and background_open != "start":
+            raise ValueError(
+                "background_init='corpus' is defined only under background_open='start' "
+                f"(got {background_open!r}): a late background is already seeded "
+                "from open_seed's background rows when it opens")
+        # Validate the seeds before any assignment, so a rejected call leaves the
+        # previous schedule intact.
+        if int(warm) > 0:
+            open_seed = self._checked_seed(open_seed, "open_seed")
+            init_seed = self._checked_seed(init_seed, "init_seed")
+            if (open_seed is not None and background_open != "start" and self.lay.n_bg
+                    and not (open_seed[:self.lay.n_bg].sum(axis=1) > 0).all()):
+                raise ValueError(
+                    f"background_open={background_open!r} opens the background late, "
+                    "but open_seed's background rows have no mass: build the seed with "
+                    "gate_open_seed_counts(..., background=True), or pass "
+                    "open_seed=None for an unseeded background")
+            if background_init == "corpus" and self.lay.n_bg:
+                if init_seed is None:
+                    raise ValueError(
+                        "background_init='corpus' needs an init_seed whose background "
+                        "rows hold all documents' word counts (scaled to the mean row "
+                        "mass of the leaf rows, seeded or not): build it with "
+                        "leaves_first_seeds(..., background_init=True)")
+                if not (init_seed[:self.lay.n_bg].sum(axis=1) > 0).all():
+                    raise ValueError(
+                        "background_init='corpus', but init_seed's background rows "
+                        "have no mass: build it with "
+                        "leaves_first_seeds(..., background_init=True)")
         self.gate_warm = int(warm)
         self._init_seed = None
+        self.gate_clock = clock
+        self.background_open = background_open
+        self.background_init = background_init
+        self._gate_tau0 = None if tau0 is None else float(tau0)
+        self._gate_kappa = None if kappa is None else float(kappa)
         if self.gate_warm <= 0:
             self.gate_warm, self._gate_H, self._topic_height, self._open_seed = 0, 0, None, None
             return
         self._topic_height = np.full(self.K, -1, dtype=np.int64)   # bg: always open
         for u in self.lay.nodes:
             self._topic_height[self.lay.block[u]] = self.lay.height(u)
-        self._gate_H = int(self._topic_height.max()) if self.lay.nodes else 0
-        if open_seed is not None:
-            open_seed = np.asarray(open_seed, dtype=np.float64)
-            if open_seed.shape != (self.K, self.V):
-                raise ValueError(f"open_seed must be (K, V) = ({self.K}, {self.V}), "
-                                 f"got {open_seed.shape}")
+        node_H = int(self._topic_height.max()) if self.lay.nodes else 0
+        # n_bg = 0: no background to delay, so a late option is a no-op (-1).
+        bg_height = (-1 if self.lay.n_bg == 0 else
+                     {"start": -1, "after_leaves": 1,
+                      "last": node_H + 1}[background_open])
+        self._topic_height[:self.lay.n_bg] = bg_height
+        # The full gate starts once the highest block, node or background, is open.
+        self._gate_H = max(node_H, bg_height)
         self._open_seed = open_seed
-        if init_seed is not None:
-            init_seed = np.asarray(init_seed, dtype=np.float64)
-            if init_seed.shape != (self.K, self.V):
-                raise ValueError(f"init_seed must be (K, V) = ({self.K}, {self.V}), "
-                                 f"got {init_seed.shape}")
         self._init_seed = init_seed
+
+    def _checked_seed(self, seed, name):
+        """`seed` as a float64 (K, V) array, or None; a ValueError on another shape."""
+        if seed is None:
+            return None
+        seed = np.asarray(seed, dtype=np.float64)
+        if seed.shape != (self.K, self.V):
+            raise ValueError(f"{name} must be (K, V) = ({self.K}, {self.V}), "
+                             f"got {seed.shape}")
+        return seed
+
+    @property
+    def _background_late(self) -> bool:
+        """Whether the schedule opens a background block after iteration 0."""
+        return self.background_open != "start" and self.lay.n_bg > 0
 
     def _gate_level(self, t: int):
         """Max open height at iteration t, or None (everything open)."""
@@ -235,6 +381,20 @@ class DagGatedOnlineLDA(OnlineLDA):
             return np.ones(self.K, dtype=bool)
         return self._topic_height <= level
 
+    def _open_allowed(self, frontier, level) -> np.ndarray:
+        """The topics a document with `frontier` may use in round `level`:
+        `lay.allowed_set` (background + capped closure blocks), less any block the
+        schedule has not opened yet. Only the background can be dropped here (the
+        height cap already drops closed node blocks), so under
+        `background_open="start"` this is `allowed_set` itself. `allowed_set` is
+        sorted and always holds every background id 0..n_bg-1, so dropping a closed
+        background is a slice. May be empty."""
+        allowed = self.lay.allowed_set(frontier, max_height=level)
+        if (level is None or self.lay.n_bg == 0
+                or self._topic_height[0] <= level):
+            return allowed
+        return allowed[self.lay.n_bg:]
+
     def initialize_global(self, data_summary: Any | None) -> dict[str, np.ndarray]:
         gp = self._initialize_global_base(data_summary)
         if self.gate_warm > 0:
@@ -246,6 +406,13 @@ class DagGatedOnlineLDA(OnlineLDA):
                 rows[:self.lay.n_bg] = False
                 gp["lambda"] = self._seed_rows(gp["lambda"], rows, self._init_seed,
                                                ref=rows, t=-1)
+                if self.background_init == "corpus" and self.lay.n_bg:
+                    # The corpus-average background (set_gate_schedule), at the mean
+                    # mass of the leaf rows just seeded; its own jitter stream.
+                    bg = np.zeros(self.K, dtype=bool)
+                    bg[:self.lay.n_bg] = True
+                    gp["lambda"] = self._seed_rows(gp["lambda"], bg, self._init_seed,
+                                                   ref=rows, t=-2)
         return gp
 
     def _seed_rows(self, lam, rows, seed, *, ref, t):
@@ -423,7 +590,19 @@ class DagGatedOnlineLDA(OnlineLDA):
             # allowed_set(empty) == background block only, so a labeled background doc
             # (empty frontier) trains the background topics but NOT the node topics.
             # (Deployment / transform is a separate, deliberately ungated full-K path.)
-            allowed = self.lay.allowed_set(doc.frontier, max_height=gate_level)
+            allowed = self._open_allowed(doc.frontier, gate_level)
+            if allowed.size == 0:
+                # No open topic this round (the background closed under a
+                # background_open schedule, and every attested node still closed):
+                # the document sits the round out — no CAVI over an empty simplex,
+                # zero statistics, not counted. The runner's minibatch scale stays
+                # unbiased: in the full corpus this document contributes zero too.
+                # Under default options this also catches n_bg=0: a document with
+                # an empty frontier, or (warm > 0) an interior-only document in a
+                # warm round, used to run CAVI on zero topics. n_docs counted it,
+                # the theta-KL term and, with optimize_alpha, alpha went NaN, and
+                # its per-token log-likelihood was a phi_norm=1e-100 artefact.
+                continue
             if self.random_seed is None:
                 gamma_init = np.random.gamma(
                     shape=self.gamma_shape,
@@ -523,15 +702,24 @@ class DagGatedOnlineLDA(OnlineLDA):
         `lambda_stats` may arrive row-sparse (local_update's partials, or a reduce
         that never densified); it is densified first, so all arithmetic below is on
         plain (K, V) arrays.
+
+        Under the gate schedule's per-block clock (`set_gate_schedule(clock="block")`)
+        the scalar rate becomes one rate per topic row, rho_k from the block's own
+        clock (see `_block_rates`), and the blend is row-wise. Full batch (rate 1)
+        keeps the scalar path: every open row would take rho = 1 anyway.
         """
         lam = global_params["lambda"]
         alpha = global_params["alpha"]
         eta = global_params["eta"]
         stats = as_dense(target_stats["lambda_stats"])
+        rho = learning_rate
+        if (self.gate_clock == "block" and "gate_iter" in global_params
+                and learning_rate != 1.0):
+            rho = self._block_rates(global_params)[:, None]
         if self.domains is None:
             expElogbeta = expElogbeta_from_lambda(lam)
             target_lam = eta + expElogbeta * stats
-            new_lam = (1.0 - learning_rate) * lam + learning_rate * target_lam
+            new_lam = (1.0 - rho) * lam + rho * target_lam
         else:
             expElogbeta = self._assemble_expElogbeta(lam)
             eta_arr = np.asarray(eta, dtype=np.float64)
@@ -541,7 +729,7 @@ class DagGatedOnlineLDA(OnlineLDA):
             target = eta_arr + expElogbeta * stats
             target_dict = self._split_to_domains(target)
             new_lam = {
-                m: (1.0 - learning_rate) * lam[m] + learning_rate * target_dict[m]
+                m: (1.0 - rho) * lam[m] + rho * target_dict[m]
                 for m in range(len(self.domains))
             }
         new_alpha = alpha
@@ -557,6 +745,24 @@ class DagGatedOnlineLDA(OnlineLDA):
             out.update(self._gate_step(global_params, new_lam))
         return out
 
+    def _block_rates(self, global_params) -> np.ndarray:
+        """(K,) per-row step sizes under the per-block clock: an open row k takes
+        rho_k = (tau0 + c_k + 1)^-kappa with c_k = gate_iter - gate_open_at[k], the
+        number of M-steps since its block opened (the runner's form, Hoffman, Blei,
+        Wang & Paisley 2013, JMLR, on the block's own clock); a closed row takes 0
+        (frozen; `_gate_step` restores it exactly). The clock is the schedule's own
+        state in global_params, so a resumed fit or an empty minibatch (no M-step,
+        no advance) leaves it consistent. One Python-float evaluation per distinct
+        clock value, the same arithmetic as the runner's scalar, so a block open from
+        iteration 0 gets bit-for-bit the global rate (absent empty minibatches; the
+        block clock counts M-steps, the runner counts iterations)."""
+        t = int(global_params["gate_iter"])
+        open_at = np.asarray(global_params["gate_open_at"], dtype=np.int64)
+        rho = np.zeros(self.K, dtype=np.float64)
+        for o in np.unique(open_at[open_at >= 0]):
+            rho[open_at == o] = (self._gate_tau0 + (t - int(o)) + 1) ** -self._gate_kappa
+        return rho
+
     def _gate_step(self, global_params, new_lam):
         """Freeze closed blocks, advance the round, seed the blocks that open next
         (see set_gate_schedule). Returns the updated lambda + gate keys."""
@@ -569,7 +775,8 @@ class DagGatedOnlineLDA(OnlineLDA):
         open_at[newly] = t + 1
         node_open = (~closed).copy()
         node_open[:self.lay.n_bg] = False
-        # Freeze closed blocks, then seed the ones that open next iteration.
+        # Freeze closed blocks (node or background), then seed the ones that open
+        # next iteration.
         if self.domains is None:
             lam = np.array(new_lam, dtype=np.float64, copy=True)
             lam[closed] = old[closed]
@@ -579,8 +786,16 @@ class DagGatedOnlineLDA(OnlineLDA):
                 lam[m] = np.array(new_lam[m], dtype=np.float64, copy=True)
                 lam[m][closed] = old[m][closed]
         if self._open_seed is not None and newly.any():
-            lam = self._seed_rows(lam, newly, self._open_seed,
-                                  ref=(node_open if node_open.any() else ~closed), t=t)
+            ref = node_open if node_open.any() else ~closed
+            bg = np.zeros(self.K, dtype=bool)
+            bg[:self.lay.n_bg] = True
+            if (newly & ~bg).any():
+                lam = self._seed_rows(lam, newly & ~bg, self._open_seed, ref=ref, t=t)
+            if (newly & bg).any():
+                # A late-opening background (background_open != "start"): seeded
+                # from every document's word counts, the corpus mean, as a node's
+                # seed is its documents' mean; scaled to the open node rows' mass.
+                lam = self._seed_rows(lam, newly & bg, self._open_seed, ref=ref, t=t)
         return {"lambda": lam, "gate_iter": np.array(t + 1, dtype=np.int64),
                 "gate_open_at": open_at}
 
@@ -608,6 +823,17 @@ class DagGatedOnlineLDA(OnlineLDA):
         a warm round a closed block got no E[log theta] from any document, and
         counting it in a group would push its alpha on the prior term alone. Under
         the cap a closed block is in no group, so its alpha stays put (Δ = 0).
+        Under a late background (`background_open` != "start") a group can be
+        left with fewer than two open topics. Its documents' theta is then a point
+        mass (no topics: they sat the round out, see `local_update`; one topic:
+        theta = 1), which carries no information about alpha: its gradient and
+        Hessian terms are exactly zero, yet left in, an empty group's digamma(0)
+        turns the step into NaN and a one-topic group's all-zero Hessian row makes
+        the solve singular. So such groups are left out. Under "start" every group
+        holds the background and the groups are today's, byte-identical; the
+        exception is n_bg = 0, where a group can be empty under "start" too, and
+        `min_topics = 1` drops the empty ones (as it does for n_bg = 0 under a late
+        `background_open`, which is then a no-op: see `set_gate_schedule`).
         """
         nodes = self.lay.nodes
         B = self._block_sizes.shape[0]
@@ -617,11 +843,14 @@ class DagGatedOnlineLDA(OnlineLDA):
         for i, u in enumerate(nodes, start=1):
             a_tied[i] = alpha_full[self.lay.block[u][0]]
         # static group structure from the frontier histogram
-        groups = list(self._frontier_histogram.items())
-        group_counts = np.array([c for _, c in groups], dtype=np.float64)
+        groups = [(fr, c, self._open_allowed(fr, max_height))
+                  for fr, c in self._frontier_histogram.items()]
+        min_topics = 2 if self._background_late else 1
+        groups = [g for g in groups if g[2].size >= min_topics]
+        group_counts = np.array([c for _, c, _ in groups], dtype=np.float64)
         memb = np.zeros((len(groups), B), dtype=bool)
-        for g, (frontier, _) in enumerate(groups):
-            for k in self.lay.allowed_set(frontier, max_height=max_height):
+        for g, (_, _, allowed) in enumerate(groups):
+            for k in allowed:
                 memb[g, self._topic_to_tied[k]] = True
         delta = gated_alpha_newton_step(
             a_tied, self._block_sizes,

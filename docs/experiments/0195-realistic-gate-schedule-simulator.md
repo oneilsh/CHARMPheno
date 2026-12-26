@@ -191,14 +191,13 @@ Notes:
 
 ## Run
 
-From CHARMPheno. The simulator needs the gate-schedule options of spark-vi PR #30,
-which is not merged yet. Until it is, run against a spark-vi clone at commit 17e92d4,
-on branch `claude/gate-schedule-options`. Under the vendored `spark-vi/`, the tests
-that need it skip, with "needs spark-vi PR #30".
+From CHARMPheno. The simulator needs the gate-schedule options of spark-vi PR #30.
+That PR was merged on 2026-12-26 (4ab1f06) and is vendored, so `PYTHONPATH=.:spark-vi:charmpheno`
+works. The runs recorded here used a clone of the PR branch at 17e92d4, whose code paths
+are the same; the PR's later commits only added the opt-in `background_init`.
 
 ```bash
-export SPARK_VI_CLONE=/path/to/spark-vi        # checked out at 17e92d4
-export PYTHONPATH=.:$SPARK_VI_CLONE:charmpheno
+export PYTHONPATH=.:spark-vi:charmpheno          # vendored spark-vi at 4ab1f06 or later
 # inputs (public; fetched into the gitignored data/cache/)
 .venv/bin/python scripts/fetch_lda_beta.py                 # Hugging Face oneilsh/lda_pasc topics
 git fetch origin claude/mondo-usage-dashboard              # usage export, pinned at 9f2ab1fa in world.py

@@ -19,6 +19,10 @@ from spark_vi.core.broadcast import destroy_broadcast as _destroy_broadcast
 
 logger = logging.getLogger(__name__)
 
+# Accumulator row key for "every document" (the late background's seed). A string,
+# so it can never collide with an integer DAG node id.
+_ALL_DOCS = "all documents"
+
 
 def _seed_reduce_depth(n_rows: int, V: int) -> int:
     """treeReduce depth for a (n_rows, V) float32 accumulator: the driver receives
@@ -28,7 +32,8 @@ def _seed_reduce_depth(n_rows: int, V: int) -> int:
 
 
 def gate_open_seed_counts(docs, lay, V: int, *, mode: str = "subtree",
-                          own_idx: dict | None = None, leaves: bool = False):
+                          own_idx: dict | None = None, leaves: bool = False,
+                          background: bool = False):
     """The leaves-first schedule's open-time seed: a (K, V) array whose rows for each
     LATE-OPENING block (node height >= 1) hold the summed word counts of the
     documents whose gate admits that block — u in closure(frontier), i.e. a frontier
@@ -62,42 +67,87 @@ def gate_open_seed_counts(docs, lay, V: int, *, mode: str = "subtree",
     of the documents each leaf's gate admits, its own documents, for the estimator to
     apply at iteration 0. With every node block seeded from its own documents, the
     spectral init has nothing left to do under the schedule (`init: random`), and its
-    per-node batched scans (hours at K in the thousands) are skipped."""
+    per-node batched scans (hours at K in the thousands) are skipped.
+
+    `background=True` also fills the BACKGROUND rows with the summed word counts of
+    ALL documents (labelled-background ones included), in the same pass and in
+    either mode: the seed for a background block that opens late
+    (`set_gate_schedule(background_open="after_leaves" | "last")`). The background
+    is then the corpus mean, as a node's seed is the mean of its documents. Its
+    float32 cells are exact below 2^24 counts per word, approximate above (a seed
+    only needs the shape)."""
     if mode not in ("subtree", "balanced"):
         raise ValueError(f"unknown seed mode {mode!r}")
     if mode == "balanced":
-        return _balanced_seed(docs, lay, V, own_idx or {}, leaves=leaves)
+        return _balanced_seed(docs, lay, V, own_idx or {}, leaves=leaves,
+                              background=background)
     late = [u for u in lay.nodes if lay.height(u) >= 1 or leaves]
     row_of = {u: i for i, u in enumerate(late)}
+    if background:
+        row_of[_ALL_DOCS] = len(row_of)
     out = np.zeros((lay.K, V), dtype=np.float64)
-    if not late:
+    if not row_of:
         return out
     tot = _accumulate(docs, _subtree_part, _sum_or_none, lay, row_of, V,
-                      depth=_seed_reduce_depth(len(late), V))
+                      depth=_seed_reduce_depth(len(row_of), V))
     if tot is not None:
         for u, i in row_of.items():
-            out[lay.block[u]] = tot[i]
+            if u == _ALL_DOCS:
+                out[:lay.n_bg] = tot[i]
+            else:
+                out[lay.block[u]] = tot[i]
     return out
 
 
+def all_documents_counts(docs, lay, V: int) -> np.ndarray:
+    """(V,) summed word counts of ALL documents: the background rows of
+    `gate_open_seed_counts(..., background=True)` alone, in one pass that
+    accumulates a single row (so a caller that needs only the late background's
+    seed does not pay for every late node's row). Same float32 accumulation, so
+    the two agree exactly below 2^24 counts per word. `docs`: an RDD or an
+    in-memory iterable, as in `gate_open_seed_counts`."""
+    tot = _accumulate(docs, _subtree_part, _sum_or_none, lay, {_ALL_DOCS: 0}, V,
+                      depth=_seed_reduce_depth(1, V))
+    if tot is None:
+        return np.zeros(V, dtype=np.float64)
+    return tot[0].astype(np.float64)
+
+
 def leaves_first_seeds(docs, lay, V: int, *, mode: str = "subtree",
-                       own_idx: dict | None = None, leaves: bool = False):
+                       own_idx: dict | None = None, leaves: bool = False,
+                       background: bool = False, background_init: bool = False):
     """`(open_seed, init_seed)` for `DagGatedOnlineLDA.set_gate_schedule`: the seed
     pass (`gate_open_seed_counts`) split the way the schedule applies it. With
     `leaves`, the leaf rows (height 0) move to `init_seed`, applied at iteration 0,
     and `open_seed` keeps the rows applied as later blocks open; without it
-    `init_seed` is None. `docs`: an RDD or an in-memory iterable, as in
-    `gate_open_seed_counts`."""
+    `init_seed` is None. With `background`, the background rows (all documents'
+    counts) stay in `open_seed`: a late background opens like any later block.
+
+    With `background_init`, `init_seed`'s background rows hold all documents' word
+    counts (`all_documents_counts`' row), the iteration-0 corpus-average background
+    of `set_gate_schedule(background_init="corpus")`; without `leaves` the returned
+    `init_seed` then holds only those rows; the engine still scales the background
+    to the mean row mass of the leaf rows (seeded or not; a seeded leaf takes the
+    random rows' mass, so the scale is the same either way). The row comes from the same pass (the
+    pass's all-documents accumulator, `background=True`), so it costs no extra pass
+    over the documents; `open_seed`'s background rows stay as `background` sets them.
+    `docs`: an RDD or an in-memory iterable, as in `gate_open_seed_counts`."""
     seed = gate_open_seed_counts(docs, lay, V, mode=mode, own_idx=own_idx,
-                                 leaves=leaves)
-    if not leaves:
+                                 leaves=leaves, background=background or background_init)
+    corpus = seed[:lay.n_bg].copy() if background_init else None
+    if background_init and not background:
+        seed[:lay.n_bg] = 0.0
+    if not leaves and not background_init:
         return seed, None
     init = np.zeros_like(seed)
-    for u in lay.nodes:
-        if lay.height(u) == 0:
-            for k in lay.block[u]:
-                init[k] = seed[k]
-                seed[k] = 0.0
+    if leaves:
+        for u in lay.nodes:
+            if lay.height(u) == 0:
+                for k in lay.block[u]:
+                    init[k] = seed[k]
+                    seed[k] = 0.0
+    if background_init:
+        init[:lay.n_bg] = corpus
     return seed, init
 
 
@@ -132,13 +182,14 @@ def _accumulate(docs, part, comb, lay, rows, V, *, depth):
 
 def _subtree_part(docs, L, R, V):
     """Per-partition accumulator of the subtree seed: for each document, its counts
-    added to every late row its gate admits."""
+    added to every late row its gate admits (and to the all-documents row, when R
+    has one)."""
     acc = None
+    every = R.get(_ALL_DOCS)
     for d in docs:
-        if not d.frontier:
-            continue
-        us = {u for f in d.frontier for u in L.closure(f) if u in R}
-        if not us:
+        us = ({u for f in d.frontier for u in L.closure(f) if u in R}
+              if d.frontier else set())
+        if not us and every is None:
             continue
         if acc is None:
             acc = np.zeros((len(R), V), dtype=np.float32)
@@ -146,6 +197,8 @@ def _subtree_part(docs, L, R, V):
         cnt = np.asarray(d.counts, dtype=np.float32)
         for u in us:
             acc[R[u], idx] += cnt
+        if every is not None:
+            acc[every, idx] += cnt
     yield acc
 
 
@@ -166,11 +219,13 @@ def _sum_or_none(a, b):
 
 def _balanced_part(docs, L, rows, V):
     """Per-partition accumulators of the balanced seed: S (each node's subtree
-    documents' counts) and O (the counts of documents coded at the node itself)."""
+    documents' counts) and O (the counts of documents coded at the node itself),
+    plus the all-documents row of S when R has one."""
     R, Ro = rows
+    every = R.get(_ALL_DOCS)
     acc = None
     for d in docs:
-        if not d.frontier:
+        if not d.frontier and every is None:
             continue
         if acc is None:
             acc = (np.zeros((len(R), V), dtype=np.float32),
@@ -182,10 +237,13 @@ def _balanced_part(docs, L, rows, V):
         for f in d.frontier:
             if f in Ro:
                 acc[1][Ro[f], idx] += cnt
+        if every is not None:
+            acc[0][every, idx] += cnt
     yield acc
 
 
-def _balanced_seed(docs, lay, V: int, own_idx: dict, *, leaves: bool = False):
+def _balanced_seed(docs, lay, V: int, own_idx: dict, *, leaves: bool = False,
+                   background: bool = False):
     """`gate_open_seed_counts(mode="balanced")`: one pass accumulating, per node, the
     word counts of its subtree's documents (S) and of the documents coded at the node
     itself (O); the driver combines them child-balanced. Same broadcast / None-identity discipline;
@@ -194,7 +252,7 @@ def _balanced_seed(docs, lay, V: int, own_idx: dict, *, leaves: bool = False):
     out = np.zeros((lay.K, V), dtype=np.float64)
     late = [u for u in nodes if lay.height(u) >= 1]
     leaf = [u for u in nodes if lay.height(u) == 0] if leaves else []
-    if not late and not leaf:
+    if not late and not leaf and not background:
         return out
     # Only the rows the seed reads: S (subtree counts) for the children of late
     # nodes (and every leaf when `leaves`), O (own coded documents) for the late
@@ -202,9 +260,11 @@ def _balanced_seed(docs, lay, V: int, own_idx: dict, *, leaves: bool = False):
     kids = sorted({c for u in late for c in lay.children.get(u, []) if c != 0}
                   | set(leaf))
     row_of = {u: i for i, u in enumerate(kids)}           # S rows
+    if background:
+        row_of[_ALL_DOCS] = len(row_of)                   # every document's counts
     orow_of = {u: i for i, u in enumerate(late)}          # O rows
     tot = _accumulate(docs, _balanced_part, _sum_or_none, lay, (row_of, orow_of), V,
-                      depth=_seed_reduce_depth(len(kids) + len(late), V))
+                      depth=_seed_reduce_depth(len(row_of) + len(late), V))
     if tot is None:
         return out
     S, O = (t.astype(np.float64) for t in tot)
@@ -237,4 +297,6 @@ def _balanced_seed(docs, lay, V: int, own_idx: dict, *, leaves: bool = False):
         v = S[row_of[u]]
         if v.sum() > 0:
             out[lay.block[u]] = v
+    if background:
+        out[:lay.n_bg] = S[row_of[_ALL_DOCS]]
     return out

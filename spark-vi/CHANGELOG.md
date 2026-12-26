@@ -26,6 +26,37 @@ change is listed here.
   attaches to nodes can let one memorized token read as sharp; leaving it out stops
   it keeping a block the other domains show flat. The per-domain columns still
   report every domain.
+- Gate-schedule options for `DagGatedOnlineLDA.set_gate_schedule` (#29), all opt-in:
+  `clock="block"` (with `tau0`, `kappa`) runs each block's step on its own clock,
+  started when the block opens, rho = (tau0 + (gate_iter - open_at) + 1)^-kappa, so a
+  late opener does not start on an already-decayed step (full batch, rho = 1, is
+  unchanged; alpha stays on the runner's step); `background_open="after_leaves"` /
+  `"last"` opens the background block with height 1 / one round after the top node
+  level, seeded from all documents' counts
+  (`gate_open_seed_counts(..., background=True)`, `leaves_first_seeds(...,
+  background=True)`) at the open node rows' mean mass.
+  `background_init="corpus"` (experimental; with `background_open="start"` and an
+  `init_seed` from `leaves_first_seeds(..., background_init=True)`) starts the
+  background rows at all documents' counts, at the seeded leaf rows' mean mass with
+  the usual per-entry jitter, so a leaf cannot claim the common words before the
+  background learns them (shim Param `gateBackgroundInit`).
+  A document with no open topic in a round sits it out (no CAVI, zero statistics, no
+  alpha group). The MLlib shim's `DagGatedLDA` gains `gateClock`,
+  `gateBackgroundOpen` and `gateBackgroundInit` (fit-identity Params, passed
+  through with `tau0 = learningOffset`, `kappa = learningDecay`). The defaults
+  (`clock="global"`, `background_open="start"`) are byte-identical to
+  before, with one exception, for `n_bg=0`: documents with no allowed topic (an empty
+  frontier, or interior-only documents in a warm round) are skipped: `n_docs` no
+  longer counts them, the theta-KL term and, with `optimize_alpha`, alpha go from NaN
+  to finite, and the per-token log-likelihood artefact is gone. With `n_bg=0` a late
+  `background_open` is a no-op. The shim validates the new Params before reading the
+  data, warns when one is set but ignored, seeds a late background from all
+  documents' counts (`gated_init.all_documents_counts`) when the open-time seed comes
+  from a `gateSeedProfile` alone, and resumes a checkpoint written before these
+  Params under their defaults. `examples/dag_gated_schedule_sim.py`
+  compares the 2 x 3 variants over seeds on a planted DAG (depth 3, a multi-parent
+  node, Zipf background words, two-node and unlabelled documents, nodes near the
+  node-set threshold, interior-only documents).
 
 ## [0.2.0] - 2026-12-14
 
