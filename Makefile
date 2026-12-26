@@ -73,7 +73,7 @@ data-clean:
 # Unit tier (seconds): every package's tests minus `slow` (local Spark, simulator
 # fits) and `cluster`. The driver suites need the repo and both packages on the
 # path. See AGENTS.md "Testing" for when to run which tier.
-DRIVER_TESTS := tests/scripts scripts/tests analysis
+DRIVER_TESTS := tests/scripts tests/sim scripts/tests analysis
 DRIVER_PYTHONPATH := PYTHONPATH=.:spark-vi:charmpheno
 
 test:
