@@ -1,0 +1,747 @@
+"""Phases, paired statistics and verdicts of the realistic gate-schedule simulator.
+
+What this runs
+--------------
+The phased comparison of
+[the spec](../../docs/superpowers/specs/2026-12-26-realistic-gate-schedule-simulator-design.md)
+("Comparisons (phased)", "Pass rule", and call 3, which is the binding verdict rule),
+recorded in experiment 0195:
+
+- **Phase 1:** background timing {start, after_leaves, last} x the `balanced` seed,
+  global clock, on the default world. Baseline `start+balanced`.
+- **Phase 2:** seed rule {balanced, subtree, intersection} x the timings still in
+  contention after phase 1 (`in_contention`, at most two). Baseline: `balanced` at the
+  same timing. Phase 1's balanced fits are reused (same path).
+- **Phase 3:** one axis at a time around the default world (multi-label rate, warm,
+  shared-layer share). Each setting runs its own baseline (`start+balanced`) and the
+  phase-2 leaders (`phase2_leaders`, at most two), 3 seeds.
+
+Every fit runs in its own worker process (`ProcessPoolExecutor`, spawn context; the
+engine's `LocalRunner(processes=0)` does not fork on macOS, so parallelism is across
+fits). A worker builds its world itself (deterministic from the seed and the setting,
+about 7 s) and caches it for the next fit of the same world. One fit's record (scores,
+settings, wall times) is written as JSON to
+`<runs>/<world setting>/warm<w>/<timing>+<rule>/seed<k>.json` (gitignored); a record
+already on disk is reused, so a phase can resume, and phase 2 reads phase 1's
+balanced fits from the same paths.
+
+The support threshold (spec call 7) is fixed per world setting: the threshold
+`build_world` chooses at seed 0 is passed to every seed of that setting, so all seeds
+of a setting prune with one rule (`thresholds.json` in the runs directory).
+
+The verdict rule (spec call 3)
+------------------------------
+Per seed, the paired difference d = variant - baseline (the seeds share the corpus and
+the minibatch draws). Over seeds, mean and sample sd (ddof 1) of d (`paired`). A
+variant **wins** if
+
+- leak improves (mean d < -2 sd) and shared-layer capture does not worsen by more than
+  1 sd (mean d >= -1 sd), or capture improves (mean d > 2 sd) and leak does not worsen
+  by more than 1 sd (mean d <= 1 sd);
+- and leaf specific capture does not fall by more than 1 sd (mean d >= -1 sd);
+- and starved blocks do not rise (mean d <= 0).
+
+`leak` is the share of background tokens attributed to node blocks over the
+documents whose gate holds a node block (the maintainer's ruling; `leak_all` is
+recorded beside it). "Starved blocks" counts the union of the score's `starved_nodes`
+(data mass < 1) and `flat_nodes` (the production flat-block rule): the spec's
+"Starved blocks" score names both. No multiplicity correction beyond the 2-sd bar and
+the conditions on the other scores: a ranking device, not a hypothesis test.
+
+Depends on numpy, pandas (spikiness check only) and the other `analysis.sim` modules.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from multiprocessing import get_context
+from pathlib import Path
+
+import numpy as np
+
+# Score keys, in one place (the names `analysis.sim.score.score` returns).
+KEYS = {
+    "leak": "leak",
+    "leak_all": "leak_all",
+    "capture": "shared_capture",
+    "capture_single": "shared_capture_single_child",
+    "capture_multi": "shared_capture_multi_child",
+    "capture_own": "shared_capture_own",
+    "capture_no_own": "shared_capture_no_own",
+    "shared_to_bg": "shared_to_bg",
+    "shared_to_desc": "shared_to_desc",
+    "leaf": "spec_capture_leaf",
+    "spec_interior": "spec_capture_interior",
+    "soft_split": "soft_split",
+    "partial_to_bg": "partial_to_bg",
+    "js": "js_mean",
+    "starved": "starved",
+    "flat": "flat",
+    "starved_nodes": "starved_nodes",
+    "flat_nodes": "flat_nodes",
+    "n_blocks": "n_blocks",
+    "n_interior_single": "n_interior_single_child",
+    "n_interior_multi": "n_interior_multi_child",
+    "n_interior_no_own": "n_interior_no_own",
+}
+
+TIMING_ORDER = ("start", "after_leaves", "last")          # simplest first
+RULE_ORDER = ("balanced", "subtree", "intersection")      # simplest first
+BASE_TIMING, BASE_RULE = "start", "balanced"
+WIN_SD, GUARD_SD = 2.0, 1.0
+CAP = 2
+
+DEFAULT_WORLD = dict(n_docs=30000, target_nodes=(200, 400), shared_share=0.30,
+                     multilabel_rate=0.15, unlabelled_share=0.5)
+DEFAULT_WARM = 4
+# phase 3: (label, world setting name, world overrides, warm)
+PHASE3_SETTINGS = (
+    ("multilabel 0", "ml0", {"multilabel_rate": 0.0}, DEFAULT_WARM),
+    ("multilabel 0.30", "ml30", {"multilabel_rate": 0.30}, DEFAULT_WARM),
+    ("warm 1", "default", {}, 1),
+    ("warm 2", "default", {}, 2),
+    ("shared share 0.15", "sh15", {"shared_share": 0.15}, DEFAULT_WARM),
+    ("shared share 0.45", "sh45", {"shared_share": 0.45}, DEFAULT_WARM),
+)
+RUNS = Path("data/runs/sim")
+
+
+def vkey(timing: str, rule: str) -> str:
+    return f"{timing}+{rule}"
+
+
+# --------------------------------------------------------------------------------
+# Paired statistics and verdicts
+# --------------------------------------------------------------------------------
+
+def starved_count(s: dict) -> int:
+    """Blocks starved or flat in one fit (the union of the two node lists)."""
+    return len(set(s[KEYS["starved_nodes"]]) | set(s[KEYS["flat_nodes"]]))
+
+
+def _value(s: dict, metric):
+    if callable(metric):
+        return float(metric(s))
+    v = s
+    for part in str(metric).split("."):
+        v = v[part] if isinstance(v, dict) else float("nan")
+    return float(v) if v is not None else float("nan")
+
+
+def paired(results: dict, baseline_key: str, variant_key: str, metric):
+    """Mean and sample sd (ddof 1) over seeds of the per-seed difference
+    variant - baseline, and the number of seeds used: those present in both with a
+    finite value of `metric` (a score key, a dotted path, or a callable on the score
+    dict). sd is NaN for fewer than two seeds."""
+    b, v = results[baseline_key], results[variant_key]
+    d = []
+    for s in sorted(set(b) & set(v)):
+        x, y = _value(v[s], metric), _value(b[s], metric)
+        if math.isfinite(x) and math.isfinite(y):
+            d.append(x - y)
+    n = len(d)
+    if n == 0:
+        return float("nan"), float("nan"), 0
+    d = np.asarray(d)
+    return float(d.mean()), float(d.std(ddof=1)) if n > 1 else float("nan"), n
+
+
+@dataclass
+class Verdict:
+    """One variant against its baseline (spec call 3). `improved`: the scores that
+    improved by more than 2 paired sd ("leak", "capture"); `reasons`: why it does
+    not win (empty for a win); `diffs`: {score: (mean, sd, n)} of the paired
+    differences used; `z`: the larger improvement in paired sds among the improved
+    scores (0 if none), used to rank winners."""
+    win: bool
+    improved: list = field(default_factory=list)
+    reasons: list = field(default_factory=list)
+    diffs: dict = field(default_factory=dict)
+    z: float = 0.0
+
+
+def _gt(a, b):
+    """a > b, with NaN false (an sd of NaN, one seed, never clears a bar)."""
+    return bool(math.isfinite(a) and math.isfinite(b) and a > b)
+
+
+def verdict(results: dict, baseline_key: str, variant_key: str) -> Verdict:
+    """Spec call 3 (module docstring, "The verdict rule")."""
+    leak = paired(results, baseline_key, variant_key, KEYS["leak"])
+    cap = paired(results, baseline_key, variant_key, KEYS["capture"])
+    leaf = paired(results, baseline_key, variant_key, KEYS["leaf"])
+    stv = paired(results, baseline_key, variant_key, starved_count)
+    diffs = {"leak": leak, "capture": cap, "leaf": leaf, "starved": stv}
+    (lm, ls, _), (cm, cs, _) = leak, cap
+    leak_better = _gt(-lm, WIN_SD * ls)
+    cap_better = _gt(cm, WIN_SD * cs)
+    leak_worse = _gt(lm, GUARD_SD * ls)
+    cap_worse = _gt(-cm, GUARD_SD * cs)
+    improved = [k for k, ok in (("leak", leak_better), ("capture", cap_better)) if ok]
+    reasons = []
+    primary = (leak_better and not cap_worse) or (cap_better and not leak_worse)
+    if not improved:
+        reasons.append("neither leak nor capture improves by > 2 paired sd")
+    elif not primary:
+        if leak_better and cap_worse:
+            reasons.append("leak better but capture worse by > 1 paired sd")
+        if cap_better and leak_worse:
+            reasons.append("capture better but leak worse by > 1 paired sd")
+    if _gt(-leaf[0], GUARD_SD * leaf[1]):
+        reasons.append("leaf specific capture falls by > 1 paired sd")
+    if _gt(stv[0], 0.0):
+        reasons.append("starved blocks rise")
+    z = 0.0
+    if leak_better:
+        z = max(z, -lm / ls if ls > 0 else math.inf)
+    if cap_better:
+        z = max(z, cm / cs if cs > 0 else math.inf)
+    return Verdict(win=not reasons, improved=improved, reasons=reasons, diffs=diffs,
+                   z=z)
+
+
+def _better(metric):
+    return -1.0 if metric == KEYS["leak"] else 1.0
+
+
+def _mean(results, key, metric):
+    xs = [_value(s, metric) for s in results[key].values()]
+    xs = [x for x in xs if math.isfinite(x)]
+    return float(np.mean(xs)) if xs else float("nan")
+
+
+def near_best(results: dict, keymap: dict, timing: str) -> bool:
+    """Within 1 paired sd of the best timing on both scores (spec call 3). The best
+    timing per score is the one with the best mean (ties to the simpler); "within"
+    means the paired difference timing - best is no worse than 1 paired sd."""
+    for metric in (KEYS["leak"], KEYS["capture"]):
+        sgn = _better(metric)
+        order = [t for t in TIMING_ORDER if t in keymap]
+        best = order[0]
+        for t in order[1:]:
+            if sgn * _mean(results, keymap[t], metric) > sgn * _mean(results,
+                                                                    keymap[best], metric):
+                best = t
+        if best == timing:
+            continue
+        m, sd, _ = paired(results, keymap[best], keymap[timing], metric)
+        if _gt(-sgn * m, GUARD_SD * sd if math.isfinite(sd) else 0.0):
+            return False
+    return True
+
+
+def in_contention(results: dict, keymap: dict, cap: int = CAP) -> list:
+    """The timings that go on to phase 2 (spec call 3): `start` (the baseline); then
+    any timing that wins against it, ranked by `Verdict.z`; then any timing within 1
+    paired sd of the best timing on both scores, simplest first. At most `cap`.
+    `keymap`: {timing: results key}."""
+    base = keymap[BASE_TIMING]
+    others = [t for t in TIMING_ORDER if t in keymap and t != BASE_TIMING]
+    verdicts = {t: verdict(results, base, keymap[t]) for t in others}
+    winners = sorted((t for t in others if verdicts[t].win),
+                     key=lambda t: -verdicts[t].z)
+    near = [t for t in others if t not in winners and near_best(results, keymap, t)]
+    return [BASE_TIMING] + (winners + near)[:cap - 1]
+
+
+def phase2_leaders(results: dict, timings: list, rules=RULE_ORDER) -> list:
+    """The phase-2 leaders (pre-registered in exp 0195): for each timing in
+    contention, the rule that wins against `balanced` at that timing (the largest
+    `Verdict.z` if more than one), else `balanced`; `start+balanced` (the baseline)
+    is dropped. At most two (one per timing in contention)."""
+    out = []
+    for t in timings:
+        base = vkey(t, BASE_RULE)
+        wins = [(verdict(results, base, vkey(t, r)), r) for r in rules
+                if r != BASE_RULE and vkey(t, r) in results]
+        wins = [(v.z, r) for v, r in wins if v.win]
+        rule = max(wins)[1] if wins else BASE_RULE
+        if vkey(t, rule) != vkey(BASE_TIMING, BASE_RULE):
+            out.append(vkey(t, rule))
+    return out[:CAP]
+
+
+def fallback_leader(results: dict, base: str) -> str | None:
+    """When `phase2_leaders` is empty (pre-registered in exp 0195): the variant of
+    phases 1-2 with the largest improvement over `start+balanced`, in paired sds, on
+    leak or capture (so phase 3 still has a comparison)."""
+    best, best_z = None, -math.inf
+    for k in results:
+        if k == base:
+            continue
+        z = -math.inf
+        for metric in (KEYS["leak"], KEYS["capture"]):
+            m, sd, _ = paired(results, base, k, metric)
+            if math.isfinite(m) and math.isfinite(sd) and sd > 0:
+                z = max(z, _better(metric) * m / sd)
+        if z > best_z:
+            best, best_z = k, z
+    return best
+
+
+# --------------------------------------------------------------------------------
+# Spikiness check (read-only)
+# --------------------------------------------------------------------------------
+
+def _conc(rows: np.ndarray) -> dict:
+    rows = rows / rows.sum(axis=1, keepdims=True)
+    srt = -np.sort(-rows, axis=1)
+    top10 = srt[:, :10].sum(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ent = -np.nansum(np.where(rows > 0, rows * np.log(rows), 0.0), axis=1)
+    q = (10, 25, 50, 75, 90)
+    return {"n_topics": int(rows.shape[0]), "V": int(rows.shape[1]),
+            "top10": dict(zip(q, np.percentile(top10, q).round(3).tolist())),
+            "entropy_nats": dict(zip(q, np.percentile(ent, q).round(2).tolist()))}
+
+
+def _top_k(rows: np.ndarray, k: int) -> np.ndarray:
+    """Each row truncated to its top k entries (the Hugging Face topics' form)."""
+    out = np.zeros_like(rows)
+    idx = np.argsort(-rows, axis=1)[:, :k]
+    np.put_along_axis(out, idx, np.take_along_axis(rows, idx, axis=1), axis=1)
+    return out
+
+
+def spikiness_check(cache_dir="data/cache", dash_dir="dashboard/public/data") -> dict:
+    """Topic concentration (top-10 mass, entropy in nats; quantiles over topics) of
+    the Hugging Face topics (top 1,000 concepts each, renormalised) against the
+    dashboard demo topics, full rows and truncated to their top 1,000 the same way.
+    Reporting only (the spec's anti-goal: nothing generated comes from the dashboard
+    topics). The toy `gated_demo` model is skipped."""
+    import pandas as pd
+    hf = pd.read_parquet(Path(cache_dir) / "lda_beta_topk.parquet")
+    piv = hf.pivot_table(index="topic_id", columns="concept_id", values="weight",
+                         fill_value=0.0).to_numpy()
+    out = {"hf_top1000": _conc(piv)}
+    for p in sorted(Path(dash_dir).glob("*/model.json")):
+        m = json.loads(p.read_text())
+        beta = np.asarray(m["beta"], dtype=np.float64)
+        if beta.shape[1] < 1000:
+            continue
+        out[f"{p.parent.name}"] = _conc(beta)
+        out[f"{p.parent.name}_top1000"] = _conc(_top_k(beta, 1000))
+    return out
+
+
+def spikiness_markdown(sp: dict) -> str:
+    lines = ["| topics | K | V | top-10 mass p10 / p50 / p90 | entropy (nats) p10 / p50 / p90 |",
+             "|---|--:|--:|---|---|"]
+    for name, c in sp.items():
+        t, e = c["top10"], c["entropy_nats"]
+        lines.append(f"| {name} | {c['n_topics']} | {c['V']} | "
+                     f"{t[10]:.3f} / {t[50]:.3f} / {t[90]:.3f} | "
+                     f"{e[10]:.2f} / {e[50]:.2f} / {e[90]:.2f} |")
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------------
+# Workers
+# --------------------------------------------------------------------------------
+
+_WORLDS: dict = {}
+_SOURCES = None
+
+
+def _world(world_kw: dict, seed: int, threshold):
+    global _SOURCES
+    from analysis.sim.world import build_world, load_sources
+    key = (json.dumps(world_kw, sort_keys=True), seed, threshold)
+    if key not in _WORLDS:
+        if _SOURCES is None:
+            _SOURCES = load_sources()
+        kw = dict(world_kw)
+        kw["target_nodes"] = tuple(kw["target_nodes"])
+        _WORLDS.clear()                         # one world per worker at a time
+        _WORLDS[key] = build_world(_SOURCES, seed=seed, threshold=threshold, **kw)
+    return _WORLDS[key]
+
+
+def _jsonable(x):
+    if isinstance(x, dict):
+        return {str(k): _jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_jsonable(v) for v in x]
+    if isinstance(x, np.generic):
+        return x.item()
+    if isinstance(x, np.ndarray):
+        return x.tolist()
+    return x
+
+
+def run_task(task: dict) -> dict:
+    """One fit and its scores, written to `task["out"]` as JSON."""
+    from analysis.sim.fit import run_variant
+    from analysis.sim.score import score
+    t0 = time.perf_counter()
+    world = _world(task["world_kw"], task["seed"], task["threshold"])
+    t_world = time.perf_counter() - t0
+    fit = run_variant(world, timing=task["timing"], seed_rule=task["rule"],
+                      clock="global", warm=task["warm"], seed=task["seed"],
+                      iters=task.get("iters"))
+    sc = score(world, fit)
+    log = getattr(fit.model, "intersection_log", None)
+    rec = {
+        "task": {k: v for k, v in task.items() if k != "out"},
+        "score": sc,
+        "fit_s": round(fit.wall_s, 2), "iters": fit.iters, "settings": fit.settings,
+        "world_s": round(t_world, 2), "world_build_s": world.meta["build_s"],
+        "total_s": round(time.perf_counter() - t0, 2),
+        "world": {k: world.meta[k] for k in ("threshold", "n_kept", "V")},
+        "intersection": None if log is None else {
+            "n_openings": len(log),
+            "n_single_child": sum(r["single_child"] for r in log),
+            "n_fallback": sum(r["fallback"] for r in log)},
+        "pid": os.getpid(),
+    }
+    out = Path(task["out"])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(_jsonable(rec), indent=1))
+    return rec
+
+
+def _set_thread_env():
+    for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+              "VECLIB_MAXIMUM_THREADS"):
+        os.environ[v] = "1"
+
+
+def run_tasks(tasks: list, workers: int, log=print) -> list:
+    """Run the tasks whose JSON is not on disk, in parallel; return every record."""
+    todo = [t for t in tasks if not Path(t["out"]).exists()]
+    log(f"{len(tasks)} fits, {len(tasks) - len(todo)} on disk, {len(todo)} to run "
+        f"on {min(workers, max(1, len(todo)))} workers")
+    if todo:
+        _set_thread_env()                       # inherited by the spawned workers
+        t0 = time.perf_counter()
+        # order by world so a worker's cached world is reused when it can be
+        todo.sort(key=lambda t: (t["world_name"], t["seed"], t["warm"]))
+        with ProcessPoolExecutor(max_workers=min(workers, len(todo)),
+                                 mp_context=get_context("spawn")) as ex:
+            futs = {ex.submit(run_task, t): t for t in todo}
+            for i, f in enumerate(as_completed(futs), 1):
+                t = futs[f]
+                r = f.result()
+                log(f"[{i}/{len(todo)}] {t['world_name']} warm{t['warm']} "
+                    f"{t['timing']}+{t['rule']} seed{t['seed']}: fit {r['fit_s']:.0f}s "
+                    f"total {r['total_s']:.0f}s leak {r['score']['leak']:.4f} "
+                    f"cap {r['score']['shared_capture']:.4f} "
+                    f"({time.perf_counter() - t0:.0f}s elapsed)")
+    return [json.loads(Path(t["out"]).read_text()) for t in tasks]
+
+
+# --------------------------------------------------------------------------------
+# Thresholds, tasks, results
+# --------------------------------------------------------------------------------
+
+def threshold_for(world_name: str, world_kw: dict, runs: Path, log=print) -> int:
+    """The seed-0 threshold of a world setting (cached in `thresholds.json`), and
+    the seed-0 world's meta saved beside it for the experiment doc."""
+    path = runs / "thresholds.json"
+    cache = json.loads(path.read_text()) if path.exists() else {}
+    key = json.dumps(world_kw, sort_keys=True)
+    if key not in cache:
+        from analysis.sim.world import build_world, load_sources
+        kw = dict(world_kw)
+        kw["target_nodes"] = tuple(kw["target_nodes"])
+        w = build_world(load_sources(), seed=0, threshold=None, **kw)
+        cache[key] = int(w.meta["threshold"])
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / f"world_meta_{world_name}.json").write_text(
+            json.dumps(_jsonable(w.meta), indent=1))
+        path.write_text(json.dumps(cache, indent=1))
+        log(f"threshold for {world_name}: {cache[key]} "
+            f"({w.meta['n_kept']} kept nodes at seed 0)")
+    return cache[key]
+
+
+def make_task(runs: Path, world_name: str, world_kw: dict, threshold: int, warm: int,
+              variant: str, seed: int, iters=None) -> dict:
+    timing, rule = variant.split("+")
+    out = runs / world_name / f"warm{warm}" / variant / f"seed{seed}.json"
+    return dict(world_name=world_name, world_kw=world_kw, threshold=threshold,
+                warm=warm, timing=timing, rule=rule, seed=seed, iters=iters,
+                out=str(out))
+
+
+def to_results(records: list) -> dict:
+    """{variant: {seed: score}} from fit records of one world setting and warm."""
+    res = {}
+    for r in records:
+        t = r["task"]
+        res.setdefault(vkey(t["timing"], t["rule"]), {})[t["seed"]] = r["score"]
+    return res
+
+
+# --------------------------------------------------------------------------------
+# Markdown
+# --------------------------------------------------------------------------------
+
+def _f(x, nd=3):
+    if x is None or not math.isfinite(x):
+        return "n/a"
+    return f"{x:.{nd}f}".replace("-", "−")
+
+
+def _ms(results, key, metric, nd=3):
+    xs = [_value(s, metric) for s in results[key].values()]
+    xs = np.array([x for x in xs if math.isfinite(x)])
+    if xs.size == 0:
+        return "n/a"
+    sd = xs.std(ddof=1) if xs.size > 1 else float("nan")
+    return f"{_f(xs.mean(), nd)} ± {_f(sd, nd)}"
+
+
+def _d(results, base, key, metric, nd=3):
+    m, sd, n = paired(results, base, key, metric)
+    if n == 0:
+        return "n/a"
+    s = f"{m:+.{nd}f}".replace("-", "−")
+    return f"{s} ± {_f(sd, nd)}"
+
+
+SCORE_COLS = (("leak", KEYS["leak"]), ("leak_all", KEYS["leak_all"]),
+              ("shared capture", KEYS["capture"]), ("leaf specific", KEYS["leaf"]),
+              ("interior specific", KEYS["spec_interior"]),
+              ("starved ∪ flat", starved_count), ("starved", KEYS["starved"]),
+              ("flat", KEYS["flat"]), ("soft split (mean)", "soft_split.mean"),
+              ("JS mean", KEYS["js"]))
+SPLIT_COLS = (("single-child", KEYS["capture_single"]),
+              ("multi-child", KEYS["capture_multi"]),
+              ("own docs", KEYS["capture_own"]), ("no own docs", KEYS["capture_no_own"]),
+              ("shared → bg", KEYS["shared_to_bg"]),
+              ("shared → desc", KEYS["shared_to_desc"]))
+DIFF_COLS = (("leak", KEYS["leak"]), ("leak_all", KEYS["leak_all"]),
+             ("shared capture", KEYS["capture"]), ("single-child", KEYS["capture_single"]),
+             ("multi-child", KEYS["capture_multi"]), ("own", KEYS["capture_own"]),
+             ("no own", KEYS["capture_no_own"]), ("leaf specific", KEYS["leaf"]),
+             ("starved ∪ flat", starved_count))
+
+
+def _table(header, rows):
+    out = ["| " + " | ".join(header) + " |",
+           "|---|" + "|".join("--:" for _ in header[1:]) + "|"]
+    out += ["| " + " | ".join(r) + " |" for r in rows]
+    return "\n".join(out)
+
+
+def results_markdown(results: dict, base: str, variants: list, records: list) -> str:
+    """Mean ± sd per variant, capture splits, paired differences, verdicts."""
+    keys = [base] + [v for v in variants if v != base]
+    wall = {}
+    for r in records:
+        t = r["task"]
+        wall.setdefault(vkey(t["timing"], t["rule"]), []).append(r["fit_s"])
+    n = {k: len(results[k]) for k in keys}
+    lab = lambda k: f"{k} (baseline)" if k == base else k
+    rows = [[lab(k)] + [_ms(results, k, m, 1 if m in (starved_count, KEYS["starved"],
+                                                       KEYS["flat"]) else 3)
+                        for _, m in SCORE_COLS]
+            + [f"{np.mean(wall.get(k, [float('nan')])):.0f}"] for k in keys]
+    ns = sorted(set(n.values()))
+    parts = [f"Mean ± sd over seeds (n = {', '.join(map(str, ns))}):", "",
+             _table(["variant"] + [c for c, _ in SCORE_COLS] + ["fit s"], rows), "",
+             "Shared-layer capture, split (mean ± sd):", "",
+             _table(["variant"] + [c for c, _ in SPLIT_COLS],
+                    [[lab(k)] + [_ms(results, k, m) for _, m in SPLIT_COLS]
+                     for k in keys]), ""]
+    others = [k for k in keys if k != base]
+    if not others:
+        return "\n".join(parts)
+    parts += [f"Paired difference from {base} (per seed, then mean ± sd):", "",
+              _table(["variant"] + [c for c, _ in DIFF_COLS],
+                     [[k] + [_d(results, base, k, m, 1 if m is starved_count else 3)
+                             for _, m in DIFF_COLS] for k in others]), "",
+              "Against the pass rule (spec call 3):", ""]
+    vrows = []
+    for k in others:
+        v = verdict(results, base, k)
+        (lm, ls, _), (cm, cs, _) = v.diffs["leak"], v.diffs["capture"]
+        (fm, fs, _), (sm, _, _) = v.diffs["leaf"], v.diffs["starved"]
+        yn = lambda b: "yes" if b else "no"
+        vrows.append([
+            k,
+            f"{yn('leak' in v.improved)} ({_f(-lm / ls if ls else float('nan'), 1)} sd)",
+            f"{yn('capture' in v.improved)} ({_f(cm / cs if cs else float('nan'), 1)} sd)",
+            yn(not _gt(lm, GUARD_SD * ls)),
+            yn(not _gt(-cm, GUARD_SD * cs)),
+            yn(not _gt(-fm, GUARD_SD * fs)),
+            yn(not _gt(sm, 0.0)),
+            "**win**" if v.win else "no win"])
+    parts += [_table(["variant", "leak better > 2 sd", "capture better > 2 sd",
+                      "leak not worse > 1 sd", "capture not worse > 1 sd",
+                      "leaf ≥ −1 sd", "starved not up", "verdict"], vrows), "",
+              "(sd figures: improvement in paired sds, positive = better.)", ""]
+    return "\n".join(parts)
+
+
+def _append(doc: Path | None, text: str):
+    if doc is None:
+        print(text)
+        return
+    with open(doc, "a") as fh:
+        fh.write("\n" + text.rstrip() + "\n")
+
+
+def _wall_line(records, elapsed):
+    fit = [r["fit_s"] for r in records]
+    tot = [r["total_s"] for r in records]
+    return (f"Wall: {len(records)} fits; per fit {np.mean(fit):.0f} s mean "
+            f"({np.min(fit):.0f}–{np.max(fit):.0f}) fitting, {np.mean(tot):.0f} s with "
+            f"world and scoring; this invocation {elapsed / 60:.1f} min.")
+
+
+# --------------------------------------------------------------------------------
+# Phases
+# --------------------------------------------------------------------------------
+
+def phase1(args, log):
+    runs, wkw = Path(args.runs), _world_kw(args, {})
+    thr = threshold_for("default", wkw, runs, log)
+    variants = [vkey(t, BASE_RULE) for t in TIMING_ORDER]
+    tasks = [make_task(runs, "default", wkw, thr, DEFAULT_WARM, v, s, args.iters)
+             for v in variants for s in range(args.seeds)]
+    t0 = time.perf_counter()
+    recs = run_tasks(tasks, args.workers, log)
+    res = to_results(recs)
+    keymap = {t: vkey(t, BASE_RULE) for t in TIMING_ORDER}
+    cont = in_contention(res, keymap)
+    summary = {"contention": cont,
+               "verdicts": {k: verdict(res, keymap["start"], k).__dict__
+                            for k in variants[1:]}}
+    (runs / "phase1_summary.json").write_text(json.dumps(_jsonable(summary), indent=1))
+    md = ["## Phase 1 results: background timing × balanced", "",
+          f"Default world, warm {DEFAULT_WARM}, global clock, seeds 0–{args.seeds - 1}, "
+          f"threshold {thr}.", "",
+          results_markdown(res, keymap["start"], variants, recs),
+          f"**Timings in contention (spec call 3):** {', '.join(cont)}.", "",
+          _wall_line(recs, time.perf_counter() - t0)]
+    _append(args.out, "\n".join(md))
+    log(f"contention: {cont}")
+
+
+def phase2(args, log):
+    runs, wkw = Path(args.runs), _world_kw(args, {})
+    thr = threshold_for("default", wkw, runs, log)
+    timings = args.timings or json.loads(
+        (runs / "phase1_summary.json").read_text())["contention"]
+    variants = [vkey(t, r) for t in timings for r in RULE_ORDER]
+    tasks = [make_task(runs, "default", wkw, thr, DEFAULT_WARM, v, s, args.iters)
+             for v in variants for s in range(args.seeds)]
+    t0 = time.perf_counter()
+    recs = run_tasks(tasks, args.workers, log)
+    res = to_results(recs)
+    leaders = phase2_leaders(res, timings)
+    fallback = None
+    if not leaders:
+        p1 = to_results(run_tasks(
+            [make_task(runs, "default", wkw, thr, DEFAULT_WARM, vkey(t, BASE_RULE), s,
+                       args.iters) for t in TIMING_ORDER for s in range(args.seeds)],
+            args.workers, log))
+        allres = {**p1, **res}
+        fallback = fallback_leader(allres, vkey(BASE_TIMING, BASE_RULE))
+    summary = {"timings": timings, "leaders": leaders, "fallback": fallback}
+    (runs / "phase2_summary.json").write_text(json.dumps(summary, indent=1))
+    md = ["## Phase 2 results: seed rule × timings in contention", "",
+          f"Default world, warm {DEFAULT_WARM}, global clock, seeds 0–{args.seeds - 1}. "
+          f"Baseline: balanced at the same timing.", ""]
+    for t in timings:
+        md += [f"### Timing {t}", "",
+               results_markdown(res, vkey(t, BASE_RULE),
+                                [vkey(t, r) for r in RULE_ORDER],
+                                [r for r in recs if r["task"]["timing"] == t])]
+    md += [f"**Phase-2 leaders:** {', '.join(leaders) if leaders else 'none'}"
+           + (f"; fallback (pre-registered): {fallback}." if fallback else "."), "",
+           _wall_line(recs, time.perf_counter() - t0)]
+    _append(args.out, "\n".join(md))
+    log(f"leaders: {leaders} fallback: {fallback}")
+
+
+def phase3(args, log):
+    runs = Path(args.runs)
+    if args.variants:
+        leaders = args.variants
+    else:
+        s2 = json.loads((runs / "phase2_summary.json").read_text())
+        leaders = s2["leaders"] or ([s2["fallback"]] if s2["fallback"] else [])
+    base = vkey(BASE_TIMING, BASE_RULE)
+    variants = [base] + [v for v in leaders if v != base]
+    tasks, groups = [], []
+    for label, wname, over, warm in PHASE3_SETTINGS:
+        wkw = _world_kw(args, over)
+        thr = threshold_for(wname, wkw, runs, log)
+        ts = [make_task(runs, wname, wkw, thr, warm, v, s, args.iters)
+              for v in variants for s in range(args.seeds)]
+        tasks += ts
+        groups.append((label, wname, warm, thr, ts))
+    t0 = time.perf_counter()
+    recs = run_tasks(tasks, args.workers, log)
+    by_out = {t["out"]: r for t, r in zip(tasks, recs)}
+    md = ["## Phase 3 results: robustness, one axis at a time", "",
+          f"Variants: {', '.join(variants)}; seeds 0–{args.seeds - 1}; baseline "
+          f"{base} in each setting.", ""]
+    summ = []
+    for label, wname, warm, thr, ts in groups:
+        rr = [by_out[t["out"]] for t in ts]
+        res = to_results(rr)
+        md += [f"### {label} (world {wname}, warm {warm}, threshold {thr})", "",
+               results_markdown(res, base, variants, rr)]
+        for v in variants[1:]:
+            vd = verdict(res, base, v)
+            m, sd, _ = vd.diffs["leak"]
+            cm, cs, _ = vd.diffs["capture"]
+            summ.append([label, v, f"{m:+.4f} ± {_f(sd, 4)}".replace("-", "−"),
+                         f"{cm:+.4f} ± {_f(cs, 4)}".replace("-", "−"),
+                         "**win**" if vd.win else "no win"])
+    md += ["### Phase 3 summary", "",
+           _table(["setting", "variant", "Δ leak", "Δ shared capture", "verdict"], summ),
+           "", _wall_line(recs, time.perf_counter() - t0)]
+    _append(args.out, "\n".join(md))
+
+
+def _world_kw(args, over: dict) -> dict:
+    kw = dict(DEFAULT_WORLD)
+    if args.n_docs:
+        kw["n_docs"] = args.n_docs
+    if args.target_nodes:
+        kw["target_nodes"] = list(args.target_nodes)
+    kw.update(over)
+    kw["target_nodes"] = list(kw["target_nodes"])
+    return kw
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--phase", required=True, choices=["spikiness", "1", "2", "3"])
+    ap.add_argument("--seeds", type=int, default=None,
+                    help="seeds 0..N-1 (default 5; 3 in phase 3)")
+    ap.add_argument("--out", type=Path, default=None,
+                    help="experiment doc to append the tables to (default: stdout)")
+    ap.add_argument("--runs", default=str(RUNS))
+    ap.add_argument("--workers", type=int, default=12)
+    ap.add_argument("--iters", type=int, default=None, help="override (smoke only)")
+    ap.add_argument("--n-docs", type=int, default=None, help="override (smoke only)")
+    ap.add_argument("--target-nodes", type=int, nargs=2, default=None,
+                    help="override (smoke only)")
+    ap.add_argument("--timings", nargs="+", default=None,
+                    help="phase 2: override the timings in contention")
+    ap.add_argument("--variants", nargs="+", default=None,
+                    help="phase 3: override the leaders (timing+rule)")
+    args = ap.parse_args(argv)
+    if args.seeds is None:
+        args.seeds = 3 if args.phase == "3" else 5
+    log = lambda m: print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
+    if args.phase == "spikiness":
+        _append(args.out, spikiness_markdown(spikiness_check()))
+        return
+    {"1": phase1, "2": phase2, "3": phase3}[args.phase](args, log)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
