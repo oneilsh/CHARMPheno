@@ -15,15 +15,16 @@ Last update: 2026-12-26. Branch: `claude/dismech-ribbon`.
 | [0194](docs/experiments/0194-gate-schedule-simulator.md) | gate-schedule variants, toy planted DAG | done; refit decision resolved by 0195: no refit |
 | [0195](docs/experiments/0195-realistic-gate-schedule-simulator.md) | timing × seed rule on a realistic simulated world (usage export + HF topics) | done: no variant beats `start` + `balanced` |
 | [0196](docs/experiments/0196-background-corpus-seed.md) | background seeded with corpus counts at iteration 0 (maintainer's hypothesis) | done: leak −0.005 to −0.012 (10 of 11 pairs), capture −0.002 to −0.004; no win under the rule; adopt-or-not is the maintainer's call |
+| [0197](docs/experiments/0197-background-corpus-init.md) | 0190 refit with `gate_background_init: corpus` (Perks prior kept); adopt as default if no worse (pre-registered) | **planned: ready to run** |
 
-Nothing queued. Candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch; a modelling look at parents' shared-layer gap (insight 0111).
+Other candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch; a modelling look at parents' shared-layer gap (insight 0111).
 
 ## Active work / results this round
 
 - **Gate-schedule options** (spark-vi #29, **PR [#30](https://github.com/oneilsh/spark-vi/pull/30) merged 4ab1f06, issue #29 closed, vendored 41dfc62c**):
   - `clock`, `background_open` and `background_init` (`gateBackgroundInit`: the background seeded at iteration 0 with corpus counts, opt-in and off by default until a cluster run checks it; exp 0196); `background_seed_scale` was removed at the maintainer's request.
   - Defaults are byte-identical. The realistic simulator needs `background_open`.
-  - The plan's Tasks 4–5 (re-vendor, driver flags, refit) are superseded: no refit is planned.
+  - Driver flags `--gate-clock`, `--gate-background-open`, `--gate-background-init` (front matter `gate_clock` / `gate_background_open` / `gate_background_init`), commit 22ffcd10; unset keeps the preset.
 - **Realistic simulator** (`analysis/sim/`: world, fit, score, run; tests in `tests/sim`):
   - [spec](docs/superpowers/specs/2026-12-26-realistic-gate-schedule-simulator-design.md), [plan](docs/superpowers/plans/2026-12-26-realistic-sim-plan.md). Built subagent-driven, with every task reviewed plus a final whole-branch review; rulings are in the experiment doc and the spec's calls.
   - It runs against the spark-vi clone branch until PR #30 is vendored.
@@ -54,12 +55,18 @@ Nothing queued. Candidates (none approved): readout head test (`--readout-l2` on
 
 ## Cluster
 
-None running (maintainer on a workspace VM). Run dirs 0188-0193 under `$RUNS_DIR`.
+None running. 0197 is ready (job `scripts/jobs/exp_0197.sh`; needs 0190's run dir and 0192's `npmi_cross_top10.json`). Run dirs 0188-0193 under `$RUNS_DIR`.
 
 ## Exact next step
 
-spark-vi PR #30 is merged and vendored (tripwires unchanged). Next, when a refit is wanted:
-1. Add driver flags for `gate_clock`, `background_open` and `background_init` (`dag_gated_fit.py` `_FLAG_TO_PARAM`, `scripts/run_experiment.py`).
-2. Write a cluster refit of 0190 with `background_init: corpus`, ideally bundled with the next refit for another reason, to decide whether it becomes the default.
+Maintainer runs 0197 on the cluster:
 
-Other candidates are in the queue above.
+```bash
+cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
+export RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+mkdir -p "$RUNS_DIR/0197-background-corpus-init"
+L="$RUNS_DIR/0197-background-corpus-init/job_log.md"
+nohup bash scripts/jobs/exp_0197.sh > "$L" 2>&1 &
+```
+
+Then read the log against the doc's pre-registered criteria. If it passes, change the recommended preset's `gateBackgroundInit` upstream in spark-vi (a PR) and re-vendor.
