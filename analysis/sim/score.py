@@ -37,8 +37,17 @@ model does not see sources, so no other rule could be read off it. Each source's
 attributed mass therefore sums to its token count.
 
 Accumulated as `mass[source, block]` (`Attribution.mass`), plus `realised[source,
-block]`: the source's token count in documents whose gate holds the block (what the
-JS distance weights by).
+block]`: the source's token count credited to the block, for the JS distance's
+weights. A source's targets are the kept blocks whose `Truth.block_keys` list it (its
+landing; for a partly shared set, every member's landing). In document d its tokens
+are credited only to its **deepest targets in d's gate**: the targets in the gate that
+are not strict ancestors of another target in the gate. A single-target source is
+credited to its target whenever the gate holds it; a partly shared set with a member
+pruned onto the parent is credited to the parent only in documents where no other
+member's block is open, so the parent's expected row does not count tokens its
+children carry. `mass_contested` holds a partly shared set's attributed mass over
+**contested** documents only, those whose gate holds a member block other than the
+parent's landing (the soft split reads it).
 
 The scores, and the choices made
 --------------------------------
@@ -55,27 +64,41 @@ The scores, and the choices made
   tokens; also by height, by whether `u` has documents of its own (some frontier
   holds it), and by single-child vs multi-child parent (kept children in the engine
   DAG). A shared layer landing only on engine leaves (a planted parent whose children
-  were all pruned into it) has no children to compete with and is counted
-  (`n_shared_sources_on_leaves`) but not scored. Where the uncaptured mass went is
+  were all pruned into it) has no children to compete with: it is kept out of the
+  `shared_capture` mean and reported on its own as `shared_capture_leaf_landing`
+  (mean over those leaves; `n_shared_sources_on_leaves` counts the sources).
+  Shared layers on different lines of descent may reuse a concept (the world allows
+  it, as real sibling families share workup codes), so a comorbid document's copy of
+  that word cannot be told apart by any model: an irreducible capture loss, the same
+  for every variant, so it cancels in paired differences. Where the uncaptured mass went is
   pooled in `shared_to_bg` and `shared_to_desc` (blocks of `u`'s kept descendants).
 - **Specific capture**, per kept node: its specific sources (and those of nodes landing
   on it), captured share pooled over tokens, mean over leaves and over interior nodes
   separately. A word that is a specific concept of more than one planted node is
   excluded from every specific source (its source would be scored against two
-  nodes); `n_spec_words_excluded` / `n_spec_tokens_excluded` report how many.
-- **Soft split**, per partly shared set `(p; members)`: mass in the parent's landing
-  over mass in the parent's and members' landings (members' blocks less the
-  parent's), as a distribution over sets (mean, quartiles); `partial_to_bg` pools the
-  share lost to the background. No target.
+  nodes); `n_spec_words_excluded` / `n_spec_tokens_excluded` report how many. On
+  the default world (seed 0) 84 of the 88 excluded words are truly ambiguous (their
+  nodes land on different kept blocks); the other 4 land on one block and are excluded
+  anyway, for a simple rule.
+- **Soft split**, per partly shared set `(p; members)`, over its contested documents
+  (`mass_contested`: the gate holds a member block other than the parent's landing,
+  so parent and child actually compete): mass in the parent's landing over mass in
+  the parent's and members' landings (members' blocks less the parent's), as a
+  distribution over sets (mean, quartiles); `partial_to_bg` pools the share lost to
+  the background over all documents. No target.
 - **JS** (`block_js`): Jensen-Shannon divergence, base 2 (so in [0, 1]), between a
   kept block's normalised data row (lambda - eta, clipped at 0, summed over the
   block's topics, normalised) and its expected distribution: the mixture of its
   `Truth.block_keys` sources, each source's planted distribution weighted by its
-  realised token count in the block's documents (those whose gate holds the block).
+  realised token count credited to the block (`realised`: documents where the
+  block is one of the source's deepest targets in the gate, "Attribution").
   Exact: the expected row is what a block would hold if it absorbed exactly its
   planted sources' tokens in its documents, in expectation over the word draws. A
   block with no data mass, or whose sources have no tokens in its documents, has no
-  JS (counted as `n_js_undefined`).
+  JS (counted as `n_js_undefined`). Using the planted within-source distributions
+  rather than each block's realised word counts leaves a small JS floor from the
+  finite word draws in small blocks; the corpus is shared within a seed, so the floor
+  is the same across paired variants.
 - **Starved**: blocks with data mass (lambda summed over the block less eta x V per
   topic) below 1 token. **Flat**: the production flat-block rule of
   `DagGatedLDAModel.nodeStatistics` / `dropUnsupportedNodes`, recomputed from its
@@ -113,7 +136,9 @@ class Attribution:
     - `blocks`: `"bg"`, then the kept nodes' user ids in engine order; `block_col`.
     - `mass`: (n_sources, n_blocks), attributed tokens (specific sources less their
       excluded words); `realised`: (n_sources, n_blocks), each source's full token
-      count in the documents whose gate holds the block.
+      count credited to its deepest targets in each document's gate.
+    - `mass_contested`: (n_sources, n_blocks), partly shared sets' attributed mass
+      over their contested documents (other rows zero).
     - `own_docs`: `{engine id: documents whose frontier holds it}`.
     - `bg_tokens_nodeless`: background tokens in documents gated to the background
       alone (they cannot leak).
@@ -125,6 +150,7 @@ class Attribution:
     block_col: dict
     mass: np.ndarray
     realised: np.ndarray
+    mass_contested: np.ndarray
     own_docs: dict
     bg_tokens_nodeless: float
     n_spec_words_excluded: int
@@ -192,6 +218,31 @@ def attribute(world, fit, *, doc_ids=None, keep_word_mass=False,
     gshape = float(getattr(model, "gamma_shape", 100.0))
     rseed = getattr(model, "random_seed", None)
 
+    # each source's target blocks (engine ids), strict ancestors, contested members
+    eid = world.ns.engine_id
+    ecol = {e: block_col[world.ns.user_ids[e]] for e in lay.nodes}
+    targets = {}
+    for u, ks in truth.block_keys.items():
+        if u in eid:
+            for k in ks:
+                targets.setdefault(k, set()).add(eid[u])
+    strict_anc = {e: set(lay.closure(e)) - {e, 0} for e in lay.nodes}
+    member_cols = {}
+    for sid, (p, members) in truth.partial_sets.items():
+        pc = {block_col[x] for x in truth.landing.get(p, ())}
+        member_cols[sid] = {block_col[x] for m in members
+                            for x in truth.landing.get(m, ())} - pc
+    mass_contested = np.zeros((n_src, n_blk))
+    deep_cache = {}
+
+    def deepest(front, gate_nodes, key):
+        ck = (front, key)
+        if ck not in deep_cache:
+            t = targets.get(key, set()) & gate_nodes
+            deep_cache[ck] = [ecol[x] for x in sorted(t)
+                              if not any(x in strict_anc[y] for y in t if y != x)]
+        return deep_cache[ck]
+
     gate_cache = {}
     own_docs = Counter()
     bg_nodeless = 0.0
@@ -204,9 +255,10 @@ def attribute(world, fit, *, doc_ids=None, keep_word_mass=False,
         if front not in gate_cache:
             allowed = lay.allowed_set(sorted(front))
             cols = np.unique(topic_col[allowed])
+            gate_nodes = set().union(*(lay.closure(f) for f in front)) - {0}
             gate_cache[front] = (allowed, cols,
-                                 np.searchsorted(cols, topic_col[allowed]))
-        allowed, cols, local = gate_cache[front]
+                                 np.searchsorted(cols, topic_col[allowed]), gate_nodes)
+        allowed, cols, local, gate_nodes = gate_cache[front]
         srcs = truth.source_counts[d]
         rows = np.array([key_row[k] for k in srcs], dtype=np.int64)
         used = []
@@ -217,8 +269,11 @@ def attribute(world, fit, *, doc_ids=None, keep_word_mass=False,
                 used.append((idx, np.where(drop, 0.0, cnt)))
             else:
                 used.append((idx, cnt))
-        tot = np.array([c.sum() for _, c in srcs.values()])
-        realised[np.ix_(rows, cols)] += tot[:, None]
+        for r, (k, (_, c)) in zip(rows, srcs.items()):
+            if k == ("bg",):
+                realised[r, 0] += c.sum()
+            else:
+                realised[r, deepest(front, gate_nodes, k)] += c.sum()
         if cols.size == 1:                            # background alone: no CAVI
             for r, (k, (idx, c)) in zip(rows, zip(srcs, used)):
                 mass[r, 0] += c.sum()
@@ -242,14 +297,18 @@ def attribute(world, fit, *, doc_ids=None, keep_word_mass=False,
         np.add.at(rb, local, resp)                    # summed within blocks
         for r, (k, (idx, c)) in zip(rows, zip(srcs, used)):
             pos = np.searchsorted(doc.indices, idx)
-            mass[r, cols] += rb[:, pos] @ c
+            m = rb[:, pos] @ c
+            mass[r, cols] += m
+            if k[0] == "partial" and member_cols[k[1]].intersection(cols.tolist()):
+                mass_contested[r, cols] += m
             if word_mass is not None:
                 for j, (w, cc) in enumerate(zip(idx.tolist(), c.tolist())):
                     v = np.zeros(n_blk)
                     v[cols] = rb[:, pos[j]] * cc
                     word_mass[(k, w)] = word_mass.get((k, w), 0) + v
     return Attribution(keys=keys, key_row=key_row, blocks=blocks, block_col=block_col,
-                       mass=mass, realised=realised, own_docs=dict(own_docs),
+                       mass=mass, realised=realised, mass_contested=mass_contested,
+                       own_docs=dict(own_docs),
                        bg_tokens_nodeless=bg_nodeless,
                        n_spec_words_excluded=int(excl.sum()),
                        n_spec_tokens_excluded=n_excl_tok,
@@ -381,7 +440,8 @@ def score(world, fit) -> dict:
         r = attr.key_row[("partial", sid)]
         pc = {attr.block_col[x] for x in land.get(p, ())}
         cc = {attr.block_col[x] for m in members for x in land.get(m, ())} - pc
-        mp, mc = M[r, sorted(pc)].sum(), M[r, sorted(cc)].sum()
+        mp = attr.mass_contested[r, sorted(pc)].sum()
+        mc = attr.mass_contested[r, sorted(cc)].sum()
         lost += M[r, 0]
         ptot += M[r].sum()
         if pc and cc and mp + mc > 0:
@@ -416,6 +476,8 @@ def score(world, fit) -> dict:
                          if sh_tok > 0 else float("nan")),
         "shared_to_desc": (sum(r["shared_to_desc"] for r in interior) / sh_tok
                            if sh_tok > 0 else float("nan")),
+        "shared_capture_leaf_landing": _ratio_mean(leaves, "shared_captured",
+                                                   "shared_tokens"),
         "spec_capture_leaf": _ratio_mean(leaves, "spec_captured", "spec_tokens"),
         "spec_capture_interior": _ratio_mean(interior, "spec_captured", "spec_tokens"),
         "soft_split": {"mean": _mean(shares), "q25": float(q[0]), "q50": float(q[1]),

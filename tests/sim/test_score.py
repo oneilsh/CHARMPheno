@@ -57,7 +57,8 @@ PERFECT = {0: [0, 1, 2, 3], 1: [4, 5, 6], 2: [7, 8, 11, 15], 3: [9, 10, 11],
            4: [12, 13], 5: [14]}
 
 
-def _world(sources=SOURCES, docs=DOCS):
+def _world(sources=SOURCES, docs=DOCS, n_words=V, partial_sets=None, landing=None,
+           block_keys=None):
     lay = DagLayout({1: 0, 2: 1, 3: 1, 4: 0, 5: 4}, n_bg=1, tpn=1)
     user_ids = ("ROOT", "P", "C1", "C2", "Q", "Q1")
     ns = SimpleNamespace(engine_id=dict(ENG), user_ids=user_ids,
@@ -78,31 +79,39 @@ def _world(sources=SOURCES, docs=DOCS):
         cnt = np.array([bow[w] for w in sorted(bow)], np.float64)
         gdocs.append(GatedBOWDocument(idx, cnt, int(cnt.sum()),
                                       frontier=[ENG[u] for u in front]))
-    landing = {u: (u,) for u in ENG}
-    landing["G"] = ("C1",)
-    block_keys = {"P": [("spec", "P"), ("shared", "P")],
-                  "C1": [("spec", "C1"), ("partial", 0), ("spec", "G")],
-                  "C2": [("spec", "C2"), ("partial", 0)],
-                  "Q": [("spec", "Q"), ("shared", "Q")], "Q1": [("spec", "Q1")]}
-    truth = Truth(nodes={}, sources=src, partial_sets={0: ("P", ("C1", "C2"))},
+    land = {u: (u,) for u in ENG}
+    land["G"] = ("C1",)
+    land.update(landing or {})
+    keys = {"P": [("spec", "P"), ("shared", "P")],
+            "C1": [("spec", "C1"), ("partial", 0), ("spec", "G")],
+            "C2": [("spec", "C2"), ("partial", 0)],
+            "Q": [("spec", "Q"), ("shared", "Q")], "Q1": [("spec", "Q1")]}
+    for u, ks in (block_keys or {}).items():
+        keys[u] = keys[u] + ks
+    psets = {0: ("P", ("C1", "C2"))}
+    psets.update(partial_sets or {})
+    landing, block_keys = land, keys
+    truth = Truth(nodes={}, sources=src, partial_sets=psets,
                   bg_topics=None, bg_dist=None, labels=[d[0] for d in docs],
                   source_counts=counts, dag={}, ancestors={}, planted_children={},
                   landing=landing, block_keys=block_keys)
-    return World(docs=gdocs, lay=lay, V=V, vocab=np.arange(V), truth=truth, ns=ns,
+    return World(docs=gdocs, lay=lay, V=n_words, vocab=np.arange(n_words), truth=truth,
+                 ns=ns,
                  meta={})
 
 
 def _fit(world, rows):
     """A FitResult whose lambda is eta + BIG on each row's listed words (or an explicit
     (V,) data row)."""
-    lam = np.full((world.lay.K, V), ETA)
+    n, eta = world.V, 1.0 / world.V
+    lam = np.full((world.lay.K, n), eta)
     for k, r in rows.items():
         if isinstance(r, np.ndarray):
             lam[k] += r
         else:
             lam[k, r] += BIG
-    model = DagGatedOnlineLDA(world.lay, V, alpha=0.5, eta=ETA, random_seed=0)
-    gp = {"lambda": lam, "alpha": np.full(world.lay.K, 0.5), "eta": np.array(ETA)}
+    model = DagGatedOnlineLDA(world.lay, n, alpha=0.5, eta=eta, random_seed=0)
+    gp = {"lambda": lam, "alpha": np.full(world.lay.K, 0.5), "eta": np.array(eta)}
     return FitResult(global_params=gp, model=model, wall_s=0.0, iters=0)
 
 
@@ -238,3 +247,59 @@ def test_score_a_tiny_fit(tiny_world):
     for k in ("leak", "shared_capture", "spec_capture_leaf"):
         assert 0.0 <= s[k] <= 1.0 or math.isnan(s[k])
     assert s["n_blocks"] == len(tiny_world.lay.nodes)
+
+
+def test_partial_set_with_a_member_pruned_onto_the_parent():
+    """Set 1 = (P; C1, H), H pruned onto P (word 16; H's specific word 17). An
+    H-labelled document (frontier P) is not contested: its set tokens can only go to
+    P, so the soft split ignores it; in a C1 document P is C1's ancestor, so the
+    realised count credits C1 only."""
+    src = dict(SOURCES)
+    src[("partial", 1)] = [16]
+    src[("spec", "H")] = [17]
+    docs = list(DOCS) + [
+        (("P",), {("bg",): {0: 1}, ("partial", 1): {16: 4}, ("spec", "H"): {17: 2}}),
+        (("C1",), {("bg",): {0: 1}, ("partial", 1): {16: 2}, ("spec", "C1"): {7: 2}}),
+    ]
+    w = _world(sources=src, docs=docs, n_words=18, partial_sets={1: ("P", ("C1", "H"))},
+               landing={"H": ("P",)},
+               block_keys={"P": [("partial", 1), ("spec", "H")],
+                           "C1": [("partial", 1)]})
+    rows = dict(PERFECT)
+    rows[1] = [4, 5, 6, 17]
+    rows[2] = [7, 8, 11, 15, 16]                   # set 1's word belongs to C1
+    f = _fit(w, rows)
+    a = attribute(w, f)
+    r = a.key_row[("partial", 1)]
+    assert a.realised[r, a.block_col["P"]] == pytest.approx(4.0)
+    assert a.realised[r, a.block_col["C1"]] == pytest.approx(2.0)
+    assert a.realised[a.key_row[("spec", "H")], a.block_col["P"]] == pytest.approx(2.0)
+    assert a.mass_contested[r].sum() == pytest.approx(2.0, rel=1e-6)
+    s = score(w, f)
+    assert s["soft_split"]["n"] == 2
+    assert s["soft_split"]["mean"] < 1e-3          # counting all documents gave ~1/3
+
+
+@pytest.mark.slow
+def test_scorer_matches_local_update(tiny_world):
+    """Pinned to the engine: per (block, word), the scorer's attributed mass equals
+    `local_update`'s lambda_stats * expElogbeta under the production gate (no
+    `gate_iter`), with a random lambda."""
+    from spark_vi.models.topic.dag_gated_lda import expElogbeta_from_lambda
+    w = tiny_world
+    rng = np.random.default_rng(1)
+    lam = 1.0 / w.V + rng.gamma(0.5, size=(w.lay.K, w.V)) * 20.0
+    model = DagGatedOnlineLDA(w.lay, w.V, alpha=0.5, eta=1.0 / w.V, random_seed=3)
+    gp = {"lambda": lam, "alpha": np.full(w.lay.K, 0.5), "eta": np.array(1.0 / w.V)}
+    stats = model.local_update(w.docs, gp)["lambda_stats"].toarray()
+    eng_topic = stats * expElogbeta_from_lambda(lam)
+    a = attribute(w, FitResult(global_params=gp, model=model, wall_s=0.0, iters=0),
+                  keep_word_mass=True, spec_exclusion=False)
+    eng = np.zeros((len(a.blocks), w.V))
+    eng[0] = eng_topic[:w.lay.n_bg].sum(axis=0)
+    for e in w.lay.nodes:
+        eng[a.block_col[w.ns.user_ids[e]]] = eng_topic[w.lay.block[e]].sum(axis=0)
+    ours = np.zeros_like(eng)
+    for (_, word), v in a.word_mass.items():
+        ours[:, word] += v
+    np.testing.assert_allclose(ours, eng, rtol=0, atol=1e-10)
