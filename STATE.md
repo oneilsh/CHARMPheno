@@ -17,7 +17,7 @@ Last update: 2026-12-25. Branch: `claude/dismech-ribbon`.
 
 Nothing queued. Candidates (none approved; the maintainer picks):
 
-- **Gate schedule (spec drafted, awaiting approval):** [per-block step clocks + background timing](docs/superpowers/specs/2026-12-25-gate-schedule-clocks-and-background-timing-design.md); simulator (minibatch, 3 seeds) first, then 1-2 refits vs 0190. Next after approval: writing-plans.
+- **Gate schedule (spec approved, plan written):** [spec](docs/superpowers/specs/2026-12-25-gate-schedule-clocks-and-background-timing-design.md), [plan](docs/superpowers/plans/2026-12-25-gate-schedule-plan.md), 5 tasks: spark-vi engine options + MLlib Params + simulator (issue, PR, STOP for merge), re-vendor + driver flags, simulator exp 0194 run locally, refit exp 0195 planned. Next: maintainer picks execution method (subagent-driven or inline), then Task 1.
 - **Readout head test (no refit):** re-read 0190 with a stronger per-node head penalty (`--readout-l2`, now 100) or a reduced feature set, to test whether 0191's new-diagnosis gain came from fewer features (insight 0110 update).
 - n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch.
 
@@ -49,6 +49,6 @@ None running (maintainer on a workspace VM). Run dirs 0188-0193 under `$RUNS_DIR
 
 ## Exact next step
 
-Ask the maintainer which candidate to run. If the readout head test: write exp 0194 as a readout-only re-read of 0190 (pattern: `docs/experiments/0159-gated-npmi-on-0153-0158.md`, job like `scripts/jobs/exp_0192.sh`) sweeping `--readout-l2` (e.g. 100 / 300 / 1000) with `--readout-stacked --readout-hierarchy mondo --readout-nodes analysis/cloud/label_sets/dismech_ribbon.tsv --prev-history`, each into its own tag, then `compare_incident_runs.py` against 0190 at l2 100.
+Ask the maintainer: execute the gate-schedule plan subagent-driven or inline? Then Task 1 in the spark-vi clone (issue first, branch `claude/gate-schedule-options`). The readout-head test (no refit) remains a separate candidate.
 
 Last pushed commit before the audit checkpoint: `6d842173`.
