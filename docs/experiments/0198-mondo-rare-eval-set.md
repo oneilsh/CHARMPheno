@@ -80,6 +80,9 @@ The per-node results stay in each run directory as
 
 ## Next read: up and down the hierarchy (not in this job)
 
+Tool: [hierarchy_read.py](../../analysis/cloud/hierarchy_read.py) (no Spark; runs on the
+VM against the two run directories and the set TSV).
+
 Once both runs have per-node results on the set, a follow-on read uses them with the
 readout DAG. It needs no new readout:
 
