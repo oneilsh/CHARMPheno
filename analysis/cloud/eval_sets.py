@@ -19,11 +19,17 @@ Counts per set: nodes; nodes the run's readout DAG holds (`readout_dag.json`); n
 with per-node incident results (>= EGRESS_FLOOR incident positives and negatives;
 `prevalence_check.node_aucs_from_metrics`) in the given prevalence file, by band of
 incident positives. A node outside the readout that produced the file has no incident
-count yet: the remaining counts need a readout over the set (`--write-tsv` writes it
-as a label-set TSV for `--readout-nodes`, inside the run directory).
+count yet: the remaining counts need a readout over the set.
+
+The evaluation set chosen (2026-12-28, exp 0198): rare-tagged kept nodes at any depth.
+Not leaves: a fitted leaf is defined by coverage (its children were pruned), so a leaf
+set selects the nodes with the least training data. `--write-rare OUT --kept-in RUN
+[--kept-in RUN]` writes the rare-tagged terms kept in those runs (their union) as a
+label set for `--readout-nodes` and for `compare_incident_runs.py --only`.
 
     python3 analysis/cloud/eval_sets.py <run> [--ribbon TSV] [--prevalence FILE]
-        [--mondo-version V] [--mondo-cache DIR] [--write-tsv NAME]
+        [--mondo-version V] [--mondo-cache DIR]
+    python3 analysis/cloud/eval_sets.py --write-rare OUT --kept-in RUN [--kept-in RUN]
 """
 from __future__ import annotations
 
@@ -101,29 +107,57 @@ def read_label_set(tsv) -> set:
     return {ln.rstrip("\n").split("\t")[i] for ln in lines[1:] if ln.strip()}
 
 
-def write_label_set(path: Path, nodes, label_of: dict, rare: set, gene: set) -> None:
-    """A label-set TSV for `--readout-nodes` (mondo_id, disorder_name, category)."""
+def rare_subset_header(version: str) -> str:
+    """The pin of the Mondo rare label set: release and rule (`dismech_ribbon`
+    reads it as the set's identity)."""
+    return (f"# mondo_subset: rare (GARD|Orphanet|NORD subsets) + germline gene "
+            f"({GERMLINE_GENE}) as category; Mondo {version}")
+
+
+def write_label_set(path: Path, nodes, label_of: dict, gene: set, header: str) -> None:
+    """A label-set TSV for `--readout-nodes` (mondo_id, disorder_name, category:
+    'Genetic' for a germline-gene term, else 'Rare')."""
     with open(path, "w") as fh:
-        fh.write("# Mondo-only evaluation set (analysis/cloud/eval_sets.py)\n")
+        fh.write(header.rstrip("\n") + "\n")
         fh.write("mondo_id\tdisorder_name\tcategory\n")
         for n in sorted(nodes):
-            cat = "Genetic" if n in gene else ("Rare" if n in rare else "")
-            fh.write(f"{n}\t{label_of.get(n, '')}\t{cat}\n")
+            name = str(label_of.get(n, "")).replace("\t", " ")
+            fh.write(f"{n}\t{name}\t{'Genetic' if n in gene else 'Rare'}\n")
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("run", type=Path)
+    p.add_argument("run", type=Path, nargs="?")
     p.add_argument("--ribbon", default="analysis/cloud/label_sets/dismech_ribbon.tsv")
     p.add_argument("--prevalence", default="prevalence_check_stacked_nodes.json")
     p.add_argument("--mondo-version", default="2026-06-02")
     p.add_argument("--mondo-cache", default="data/mondo")
-    p.add_argument("--write-tsv", default="", metavar="NAME",
-                   help="write the rare kept leaves as a label-set TSV into the run dir")
+    p.add_argument("--write-rare", default="", metavar="OUT",
+                   help="write the rare-tagged Mondo terms of the release as a "
+                        "label-set TSV; with --kept-in, only those kept in a run")
+    p.add_argument("--kept-in", type=Path, action="append", default=[],
+                   metavar="RUN", help="(--write-rare) keep the terms in this run's "
+                                       "node set; repeat for the union of runs")
     a = p.parse_args(argv)
     from aou_mondo.ontology import load_mondo
     m = load_mondo(a.mondo_version, a.mondo_cache)
     rare, gene = mondo_tags(m.nodes_df, m.edges_df)
+    if a.write_rare:
+        members, header = rare, rare_subset_header(a.mondo_version)
+        if a.kept_in:
+            kept_any = set()
+            for run in a.kept_in:
+                ns = json.loads((run / "label_dag.json").read_text())["node_set"]
+                kept_any |= kept_nodes_and_leaves(ns)[0]
+            members = rare & kept_any
+            header += "; kept in " + ", ".join(r.name for r in a.kept_in)
+        write_label_set(Path(a.write_rare), members, m.label_of, gene, header)
+        print(f"wrote {len(members)} rare-tagged Mondo terms ({len(members & gene)} "
+              f"with a germline gene) -> {a.write_rare}")
+        if a.run is None:
+            return 0
+    if a.run is None:
+        p.error("a run directory is needed to count (or give --write-rare)")
     node_set = json.loads((a.run / "label_dag.json").read_text())["node_set"]
     kept, leaves = kept_nodes_and_leaves(node_set)
     ribbon = read_label_set(a.ribbon) if a.ribbon else set()
@@ -144,10 +178,6 @@ def main(argv=None) -> int:
           f"{len(ribbon & rare)} rare-tagged, {len(ribbon & gene)} with a germline gene")
     for line in count_lines(sets, in_readout, inc):
         print(line)
-    if a.write_tsv:
-        out = a.run / a.write_tsv
-        write_label_set(out, leaves & rare, m.label_of, rare, gene)
-        print(f"wrote {len(leaves & rare)} rare kept leaves -> {out} (workspace-internal)")
     return 0
 
 

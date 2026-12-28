@@ -47,6 +47,9 @@ CLASSIFICATION_KEYS = (
 COLUMNS = ("mondo_id", "disorder_name", "category", *CLASSIFICATION_KEYS,
            "dismech_file")
 _HEADER_PREFIX = "# dismech_commit: "
+# A label set cut from Mondo itself (analysis/cloud/eval_sets.py write-rare): the
+# header names the release and the rule, which pin it as a commit pins a ribbon.
+_MONDO_HEADER_PREFIX = "# mondo_subset: "
 # Members a ribbon can never contain, whatever DisMech says. MONDO:0000001 is the
 # ONTOLOGY ROOT ("disease"); DisMech's Dorsalgia.yaml carries it as its disease_term
 # (a curation error, reported upstream), and as a label node it is an ancestor of
@@ -94,6 +97,7 @@ class Ribbon:
     commit: str
     rows: tuple
     path: str = ""
+    source: str = "dismech"   # "mondo" for a Mondo-subset label set
 
     @property
     def mondo_ids(self) -> set:
@@ -193,11 +197,15 @@ def load_ribbon(path) -> Ribbon:
     header (an un-pinned label set is not a label set)."""
     text = Path(path).read_text(encoding="utf-8")
     first, _, rest = text.partition("\n")
-    if not first.startswith(_HEADER_PREFIX):
+    if first.startswith(_MONDO_HEADER_PREFIX):
+        source, commit = "mondo", first[len(_MONDO_HEADER_PREFIX):].strip()
+    elif first.startswith(_HEADER_PREFIX):
+        source, commit = "dismech", first[len(_HEADER_PREFIX):].strip()
+    else:
         raise ValueError(
             f"{path}: missing '{_HEADER_PREFIX.strip()}' header; a ribbon TSV must "
-            "name the DisMech commit it was cut from (dismech_ribbon.py --commit).")
-    commit = first[len(_HEADER_PREFIX):].strip()
+            "name the DisMech commit it was cut from (dismech_ribbon.py --commit), "
+            f"or a Mondo label set its release and rule ('{_MONDO_HEADER_PREFIX.strip()}').")
     rows = []
     for rec in csv.DictReader(io.StringIO(rest), delimiter="\t"):
         rows.append(RibbonRow(
@@ -206,7 +214,7 @@ def load_ribbon(path) -> Ribbon:
             classifications={k: rec[k] for k in CLASSIFICATION_KEYS
                              if rec.get(k)},
             dismech_file=rec.get("dismech_file", "")))
-    return Ribbon(commit=commit, rows=tuple(rows), path=str(path))
+    return Ribbon(commit=commit, rows=tuple(rows), path=str(path), source=source)
 
 
 def label_set_identity(ribbon: Ribbon) -> str:
@@ -216,6 +224,9 @@ def label_set_identity(ribbon: Ribbon) -> str:
     must."""
     ids = sorted(ribbon.mondo_ids)
     digest = hashlib.sha256("\n".join(ids).encode("utf-8")).hexdigest()[:12]
+    if ribbon.source == "mondo":
+        pin = hashlib.sha256(ribbon.commit.encode("utf-8")).hexdigest()[:12]
+        return f"mondo:{pin}:{len(ids)}:{digest}"
     return f"dismech:{ribbon.commit[:12]}:{len(ids)}:{digest}"
 
 

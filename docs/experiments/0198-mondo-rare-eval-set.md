@@ -1,0 +1,109 @@
+---
+id: 198
+slug: mondo-rare-eval-set
+status: planned
+model_class: readout
+# NOT A FIT. Re-reads the finished runs 0190 and 0197 with the per-node stacked readout
+# restricted to the Mondo rare evaluation set, and the new-diagnosis check on it.
+# Pooled counts and summary AUCs only; per-node JSON stays in the run directories.
+---
+
+# 0198 — The Mondo rare evaluation set: rare-tagged kept nodes at any depth
+
+**Status:** planned. **Date:** 2026-12-28. **Runs re-read:** [0190](0190-gene-domain-total-floor.md),
+[0197](0197-background-corpus-init.md) (the configuration of record). **Tools:**
+[eval_sets.py](../../analysis/cloud/eval_sets.py),
+[compare_incident_runs.py](../../analysis/cloud/compare_incident_runs.py) (`--only`).
+
+## Why
+
+The per-node readout has been evaluated on the DisMech ribbon (`--readout-nodes
+dismech_ribbon.tsv`). The maintainer decided (2026-12-28) to replace it, for three
+reasons:
+
+1. DisMech is growing toward Mondo in general and is less of a ribbon.
+2. There is no reference to cite for it.
+3. It moves fast and would be out of date by the end of review.
+
+The paper is rare-disease focused. The replacement is a rule over things the run
+already pins: **rare-tagged kept nodes at any depth**. A kept node is in the fitted
+node set after the drop. Rare-tagged means GARD, Orphanet or NORD lists the Mondo term
+in the release's `subsets` (`aou_mondo.usage.rare_from_nodes`; Mondo's umbrella `rare`
+token alone does not count). It is the rule the public usage dashboard uses. The set
+also carries a category: `Genetic` when Mondo has a "has material basis in germline
+mutation in" relation (RO:0004003) for the term, else `Rare`.
+
+**Not leaves.** A fitted leaf is defined by coverage: its children were pruned for too
+few training documents. A leaf set selects the nodes with the least training data,
+the hardest set chosen for its hardness alone. Leaves are not reported separately.
+How results change up and down the hierarchy is a separate read (below).
+
+## What the ribbon readout covered (counts on 0197, Mondo 2026-06-02)
+
+From `eval_sets.py` on 0197's ribbon readout. Counts of nodes only.
+
+| set | nodes | with ≥ 20 incident positives (ribbon readout) |
+|---|--:|--:|
+| kept | 2,891 | 835 |
+| kept ∩ ribbon | 408 | 224 |
+| kept leaves | 1,437 | 113 |
+| rare kept | 789 | 171 (at least: only ribbon nodes and their ancestors were read) |
+| rare kept leaves | 455 | 33 (all in the ribbon) |
+| kept leaves with a germline gene | 26 | 4 |
+
+- **The ribbon's per-node result was mostly about groupings.** Of the 835 kept nodes
+  with incident results, 224 are ribbon nodes. The rest are their ancestors, which get
+  heads because the stacked score multiplies up the closure, and they enter the
+  median. Here `compare_incident_runs.py --only` restricts the comparison to the set's
+  own nodes.
+- **Rare kept leaves are thin on new diagnoses** (33 of 147 ribbon leaves reach 20,
+  most in the 20–50 band). The germline-gene leaves are too few for a per-node read.
+- **Mondo release:** 16,137 rare-tagged terms of 33,842; 6,948 with a germline gene.
+  The DisMech ribbon: 3,226 terms, 2,780 (86%) rare-tagged, 1,583 with a germline gene.
+
+## Measurements
+
+Reported, not gated. The 0197 decision stands (a maintainer override, recorded in
+0197).
+
+1. **The set.** Rare-tagged terms kept in 0190 or 0197 (their union, written to the
+   run directory). In each run: rare kept nodes, and how many have ≥ 20 incident
+   positives, by band.
+2. **New diagnoses on the set,** 0190 (A) vs 0197 (B): `history_stacked` and
+   `history_flat`, set members only, paired by Mondo id. Macro incident AUC, median
+   paired B − A, wins, bands of incident positives. The same within `Genetic` (a
+   germline gene) and `Rare`.
+3. **Detection and ranking** as the node-subset readout reports them.
+
+The per-node results stay in each run directory as
+`prevalence_check_stacked_nodes_rare.json`.
+
+## Next read: up and down the hierarchy (not in this job)
+
+Once both runs have per-node results on the set, a follow-on read uses them with the
+readout DAG. It needs no new readout:
+
+- incident AUC by node height in the fitted DAG and by Mondo depth (pooled per band);
+- parent–child pairs where both have results: child minus parent AUC, and how much the
+  stacked product adds over each node's own head (`history_stacked` − `history_flat`)
+  as a function of depth. This shows whether children gain from stacking within their
+  parents, or are capped by them.
+
+## Run
+
+Readout only. Needs the 0190 and 0197 run directories, each with `### DONE` and
+`conversion_sidecar.json`. On a fresh cluster the first readout rebuilds the bundle
+(`case-finding-cache MISS`); 0190 and 0197 share it.
+
+```bash
+cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
+export RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+mkdir -p "$RUNS_DIR/0198-mondo-rare-eval-set"
+L="$RUNS_DIR/0198-mondo-rare-eval-set/job_log.md"
+nohup bash scripts/jobs/exp_0198.sh > "$L" 2>&1 &
+sleep 5; ls -la "$L"; tail -f "$L"
+```
+
+## Run log
+
+- 2026-12-28. Planned.

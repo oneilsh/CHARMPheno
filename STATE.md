@@ -16,6 +16,7 @@ Last update: 2026-12-26. Branch: `claude/dismech-ribbon`.
 | [0195](docs/experiments/0195-realistic-gate-schedule-simulator.md) | timing × seed rule on a realistic simulated world (usage export + HF topics) | done: no variant beats `start` + `balanced` |
 | [0196](docs/experiments/0196-background-corpus-seed.md) | background seeded with corpus counts at iteration 0 (maintainer's hypothesis) | done: leak −0.005 to −0.012 (10 of 11 pairs), capture −0.002 to −0.004; no win under the rule; adopt-or-not is the maintainer's call |
 | [0197](docs/experiments/0197-background-corpus-init.md) | 0190 refit with `gate_background_init: corpus` (Perks prior kept); adopt as default if no worse (pre-registered) | done: misses criterion 4 by 0.0004 (stacked new-diagnosis median −0.0014); flat blocks −12, detection +0.004. **Adopted by maintainer override** (mirrors node seeding); 0197 = new config of record |
+| [0198](docs/experiments/0198-mondo-rare-eval-set.md) | readout-only: 0190 and 0197 on the Mondo rare evaluation set (rare-tagged kept nodes, any depth; replaces the DisMech ribbon) | **planned: ready to run** |
 
 Other candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch; a modelling look at parents' shared-layer gap (insight 0111).
 
@@ -59,6 +60,13 @@ None running. Run dirs 0188-0193 and 0197 under `$RUNS_DIR`.
 
 ## Exact next step
 
-spark-vi PR #31 merged (cfd1c3e) and vendored: the recommended preset now uses `gateBackgroundInit: corpus`; earlier experiments pin `random`.
+Maintainer runs 0198 (readout only; outputs tagged `nodes_rare`, the ribbon files stay):
 
-Open design question (maintainer, 2026-12-28): replace the DisMech ribbon as the evaluation set with a Mondo-only rule; the paper is rare-disease focused, so rare-tagged sets lead. `analysis/cloud/eval_sets.py` counted the candidates on 0197 (counts in the conversation of 2026-12-28; to be written into the design). Decide the primary set (rare kept leaves vs rare kept nodes at any depth), then a readout-only pass over it on 0190 and 0197.
+```bash
+cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
+export RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+mkdir -p "$RUNS_DIR/0198-mondo-rare-eval-set"
+nohup bash scripts/jobs/exp_0198.sh > "$RUNS_DIR/0198-mondo-rare-eval-set/job_log.md" 2>&1 &
+```
+
+Then: record results in 0198; build the hierarchy read (AUC by height/depth, parent-child stacking) on its per-node outputs. Decided 2026-12-28: evaluation set = rare-tagged kept nodes at any depth (GARD/Orphanet/NORD subsets; Genetic = Mondo germline-gene relation); no leaf subset (leaves = least-data nodes).

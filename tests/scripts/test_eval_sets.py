@@ -50,10 +50,62 @@ def test_incident_counts_join_through_the_readout_dag(tmp_path):
     assert none == {}
 
 
-def test_label_set_round_trip(tmp_path):
-    out = tmp_path / "set.tsv"
+def test_rare_label_set_loads_as_a_mondo_label_set(tmp_path):
+    import dismech_ribbon as dr
+    out = tmp_path / "rare.tsv"
     es.write_label_set(out, {"MONDO:0000002", "MONDO:0000004"},
-                       {"MONDO:0000002": "a"}, {"MONDO:0000002"}, {"MONDO:0000004"})
+                       {"MONDO:0000002": "a\tb"}, {"MONDO:0000004"},
+                       es.rare_subset_header("2026-06-02"))
     assert es.read_label_set(out) == {"MONDO:0000002", "MONDO:0000004"}
-    rows = [ln.split("\t") for ln in out.read_text().splitlines()[2:]]
-    assert rows[0][2] == "Rare" and rows[1][2] == "Genetic"
+    rb = dr.load_ribbon(out)
+    assert rb.source == "mondo" and rb.mondo_ids == {"MONDO:0000002", "MONDO:0000004"}
+    assert [r.category for r in rb.rows] == ["Rare", "Genetic"]
+    ident = dr.label_set_identity(rb)
+    assert ident.startswith("mondo:") and ":2:" in ident
+    other = tmp_path / "rare2.tsv"
+    es.write_label_set(other, {"MONDO:0000002", "MONDO:0000004"}, {}, set(),
+                       es.rare_subset_header("2026-07-01"))
+    assert dr.label_set_identity(dr.load_ribbon(other)) != ident   # release pins it
+
+
+def test_compare_only_keeps_the_sets_own_nodes(tmp_path, capsys):
+    """--only: the readout's ancestors (scored for the stacked product) drop out."""
+    import compare_incident_runs as cir
+    for run in ("a", "b"):
+        d = tmp_path / run
+        d.mkdir()
+        (d / "readout_dag.json").write_text(json.dumps(
+            {"int2cid": {"1": 2, "2": 3, "3": 4}, "name_by_id": {}}))
+        per = {str(i): {"auc_incident": 0.6 + 0.01 * i, "n_pos_incident": 30}
+               for i in (1, 2, 3)}
+        (d / "p.json").write_text(json.dumps(
+            {"history_stacked": {"per_node": per}, "history_flat": {"per_node": per}}))
+    tsv = tmp_path / "set.tsv"
+    tsv.write_text("# mondo_subset: x\nmondo_id\tcategory\nMONDO:0000002\tRare\n"
+                   "MONDO:0000004\tGenetic\n")
+    cir.main(["x", str(tmp_path / "a"), "p.json", str(tmp_path / "b"), "p.json",
+              "--only", str(tsv)])
+    out = capsys.readouterr().out
+    assert "## history_stacked — 2 nodes shared" in out
+
+
+def test_write_rare_kept_in_runs_is_the_union_of_their_kept_rare_nodes(tmp_path, monkeypatch):
+    import types
+    for name, nodes in (("r1", ["MONDO:0000002"]), ("r2", ["MONDO:0000003", "MONDO:0000005"])):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "label_dag.json").write_text(json.dumps(
+            {"node_set": {"nodes": nodes, "parents": [[n, []] for n in nodes]}}))
+    nodes = pd.DataFrame({"id": ["MONDO:0000002", "MONDO:0000003", "MONDO:0000004"],
+                          "subsets": ["gard_rare", "nord_rare", "orphanet_rare"],
+                          "name": ["a", "b", "c"]})
+    edges = pd.DataFrame({"subject": ["MONDO:0000003"], "relation": [es.GERMLINE_GENE]})
+    fake = types.SimpleNamespace(nodes_df=nodes, edges_df=edges,
+                                 label_of=dict(zip(nodes.id, nodes.name)))
+    import aou_mondo.ontology as onto
+    monkeypatch.setattr(onto, "load_mondo", lambda *a, **k: fake)
+    out = tmp_path / "rare.tsv"
+    assert es.main(["--write-rare", str(out), "--kept-in", str(tmp_path / "r1"),
+                    "--kept-in", str(tmp_path / "r2")]) == 0
+    assert es.read_label_set(out) == {"MONDO:0000002", "MONDO:0000003"}
+    assert "kept in r1, r2" in out.read_text().splitlines()[0]

@@ -14,7 +14,10 @@ incident-positive band.
 named by a label-set TSV's `category` column (the DisMech ribbon's: Mendelian,
 Complex, Genetic, ...). Mendelian and Genetic pool into one group, because a gene
 token can only help a disease with a genetic cause; every other category pools into
-the second. Still pooled: counts of nodes and summary AUCs per group."""
+the second. Still pooled: counts of nodes and summary AUCs per group.
+
+`--only <label-set tsv>` (exp 0198) keeps only the nodes the TSV lists: a node-subset
+readout also scores the set's ancestors, which would otherwise dominate the median."""
 from __future__ import annotations
 
 import json
@@ -91,11 +94,23 @@ def main(argv):
         i = argv.index("--by-category")
         cats = load_categories(argv[i + 1])
         del argv[i:i + 2]
+    only = None
+    if "--only" in argv:
+        i = argv.index("--only")
+        only = set(load_categories(argv[i + 1]))
+        del argv[i:i + 2]
     runA, jsA, runB, jsB = argv[1:5]
     raw = argv[5] if len(argv) > 5 else None
     for arm in ("history_stacked", "history_flat"):
         A, B = by_cid(runA, jsA, arm), by_cid(runB, jsB, arm)
         R = by_cid(runA, raw, arm) if raw else None
+        if only is not None:
+            # The set's own nodes: a node-subset readout also scores the subset's
+            # readout ancestors (the stacked product needs their heads), which
+            # are not members unless the set lists them (exp 0198).
+            A = {k: v for k, v in A.items() if k in only}
+            B = {k: v for k, v in B.items() if k in only}
+            R = {k: v for k, v in R.items() if k in only} if R is not None else None
         c = compare(A, B, R)
         print(f"## {arm} — {c['n']} nodes shared")
         if not c["n"]:

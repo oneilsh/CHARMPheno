@@ -423,6 +423,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "ancestors; every other head is masked to a constant. Outputs "
                         "tagged 'nodes_…'; with --readout-stacked --prev-history the "
                         "whole-history prevalence check follows on those heads.")
+    p.add_argument("--readout-nodes-tag", default="", metavar="NAME",
+                   help="With --readout-nodes: tag the outputs 'nodes_NAME_…' instead "
+                        "of 'nodes_…', so a readout over a second node set (e.g. the "
+                        "Mondo rare subset, exp 0198) does not overwrite the ribbon's "
+                        "files in the same run directory.")
     p.add_argument("--diff-max-patients", type=int, default=600)
     p.add_argument("--diff-survey", type=int, default=0, metavar="MAX_MEMBERS",
                    help="(--differential) exp 0150 SURVEY: every Mondo group matching "
@@ -1511,7 +1516,9 @@ def main(argv=None) -> int:
                 _mtag = ({"model": "rawm", "relevance": "rawr"}.get(args.raw_select, "raw")
                          + f"{int(args.raw_baseline)}" + (f"_{_mtag}" if _mtag else ""))
             if args.readout_nodes:
-                _mtag = "nodes" + (f"_{_mtag}" if _mtag else "")
+                _ntag = "nodes" + (f"_{args.readout_nodes_tag}"
+                                   if args.readout_nodes_tag else "")
+                _mtag = _ntag + (f"_{_mtag}" if _mtag else "")
             if args.readout_stacked:
                 # Its own tag: the arm re-solves the SAME heads plus a changed
                 # root head, and the record's results/heads files stay the
