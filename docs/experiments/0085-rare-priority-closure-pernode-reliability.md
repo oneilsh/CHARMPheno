@@ -3,6 +3,7 @@ id: 85
 slug: rare-priority-closure-pernode-reliability
 status: pending
 model_class: gated_pc
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 cohort: population_rare_priority
 cohort_def: population_rare_priority
 disease: rare_priority

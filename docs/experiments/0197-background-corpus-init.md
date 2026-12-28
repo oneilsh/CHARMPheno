@@ -195,3 +195,17 @@ worse stacked new-diagnosis read. The pre-registered rule asked for non-inferior
 that read and it misses narrowly, so `gateBackgroundInit` stays `random`. Adopting it
 anyway would mean changing the rule after seeing the result. That is the maintainer's
 call, and it should be recorded as such.
+
+## Decision (2026-12-28): adopted, overriding the rule
+
+The maintainer adopted `corpus` despite the miss: it starts the background the way
+every node block starts (from the documents it serves), and the cost is one read short
+of its threshold by 0.0004, with coverage, detection and the background's generality
+better. This is a post-hoc override of the pre-registered rule, recorded as such.
+
+- spark-vi PR #31 moves the recommended preset to `gateBackgroundInit: corpus` (the
+  Param default stays `random`).
+- Every earlier gated experiment's front matter pins `gate_background_init: random`
+  (guard test `test_pre_0197_gated_experiments_pin_random_background_init`), so each
+  re-runs as recorded.
+- 0197 replaces 0190 as the configuration of record.

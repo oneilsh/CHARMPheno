@@ -3,6 +3,7 @@ id: 168
 slug: dag-gated-api-validation-on-0163-config
 status: done
 model_class: dag_gated
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 # The cluster validation of the DAG-gated user API redesign (plan 2026-11-02, WP 14):
 # 0163's configuration, re-fit on the new estimator. Every key below is read by
 # scripts/run_experiment.py and reaches a dag_gated_fit.py flag (checked against both

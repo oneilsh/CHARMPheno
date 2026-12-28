@@ -3,6 +3,7 @@ id: 173
 slug: cleaned-model-of-record-gate-warm4
 status: done
 model_class: dag_gated
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 # The first cleaned model of record (spec R14): 0172's configuration (gate_warm 4,
 # 150 iterations: past the starvation cliff), then dropUnsupportedNodes at a strict
 # threshold (supportFraction > 0.9: the stable core of flat blocks, not the marginal

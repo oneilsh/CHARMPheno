@@ -7,6 +7,7 @@ status: superseded
 # corr: weak AND infeasible). Full-K is the best ESTIMATOR but not a viable co-fit SHAPING
 # head. Replaced by bounded-support + exact Newton (0102 path-cousins; then MI-selection).
 model_class: gated_pc
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 cohort: population_mondo_cardiovascular
 cohort_def: population_mondo_cardiovascular
 disease: rare_priority

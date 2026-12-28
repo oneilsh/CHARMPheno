@@ -3,6 +3,7 @@ id: 125
 slug: mondo-cardiovascular-tpn5-spectral-guided-noprenatal
 status: done
 model_class: gated_pc
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 cohort: population_mondo_all
 cohort_def: population_mondo_all
 disease: rare_priority

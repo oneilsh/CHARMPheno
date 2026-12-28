@@ -3,6 +3,7 @@ id: 175
 slug: eta-inv-vocab-per-domain
 status: done
 model_class: dag_gated
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 # 0174 with eta = 1/V_m per domain (topic_concentration inv_vocab) instead of the 1/K
 # default; everything else identical. A model-of-record candidate (criteria below).
 cohort: population_mondo_all

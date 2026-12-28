@@ -208,10 +208,12 @@ def test_gate_schedule_options_reach_the_estimator():
     ns = gpc.parse_args(base)
     assert ns.gate_clock is None and ns.gate_background_open is None
     assert ns.gate_background_init is None
+    from spark_vi.mllib.topic.dag_gated_lda import RECOMMENDED_PARAMS
     est = gpc._build_estimator(ns)
     g = est.getOrDefault
     assert g("gateClock") == "global" and g("gateBackgroundOpen") == "start"
-    assert g("gateBackgroundInit") == "random"
+    assert g("gateBackgroundInit") == RECOMMENDED_PARAMS.get("gateBackgroundInit",
+                                                             "random")
     ns = gpc.parse_args(base + ["--gate-clock", "block", "--gate-background-open",
                                 "start", "--gate-background-init", "corpus"])
     est = gpc._build_estimator(ns)
@@ -220,3 +222,24 @@ def test_gate_schedule_options_reach_the_estimator():
     assert g("gateBackgroundInit") == "corpus"
     with pytest.raises(SystemExit):
         gpc.parse_args(base + ["--gate-background-init", "mean"])
+
+
+def test_pre_0197_gated_experiments_pin_random_background_init():
+    """The recommended preset moved to gateBackgroundInit 'corpus' after exp 0197.
+    Every earlier gated experiment must say 'random' in its front matter, so
+    re-running it fits what it actually ran."""
+    from pathlib import Path
+    root = Path(rex.__file__).resolve().parents[1]
+    missing = []
+    for doc in sorted((root / "docs" / "experiments").glob("[0-9][0-9][0-9][0-9]-*.md")):
+        try:
+            fm = rex.read_frontmatter(doc)
+        except ValueError:
+            continue
+        if not fm or fm.get("model_class") not in ("dag_gated", "gated_pc"):
+            continue
+        if int(fm.get("id", 0)) >= 197 or "cohort" not in fm:
+            continue
+        if fm.get("gate_background_init") != "random":
+            missing.append(doc.name)
+    assert not missing, missing

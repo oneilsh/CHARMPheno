@@ -3,6 +3,7 @@ id: 181
 slug: aou-mondo-labels-model-of-record
 status: done
 model_class: dag_gated
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 # 0175 with the clinical paper's label space: labels from the vendored aou-on-mondo
 # ladder on condition_occurrence (source-exact first, guards-v5, HPO rung) and the
 # measurement domain without bare-presence tokens. Plan 2026-12-15-aou-mondo-labels.

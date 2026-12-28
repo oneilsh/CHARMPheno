@@ -3,6 +3,7 @@ id: 171
 slug: starvation-trace-0169-config
 status: done
 model_class: dag_gated
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 # 0169's configuration (150 iterations) with the starved-topic trace on, to see WHEN
 # node blocks starve; the job first runs the offline starvation report on the fitted
 # models of 0168, 0170 and 0169. Same bundle key as 0168-0170.

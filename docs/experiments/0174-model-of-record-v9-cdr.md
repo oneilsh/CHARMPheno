@@ -3,6 +3,7 @@ id: 174
 slug: model-of-record-v9-cdr
 status: planned
 model_class: dag_gated
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 # The model of record on the v9 workspace's CDR: 0173's configuration (gate_warm 4, 150
 # iterations, unsupported nodes dropped at supportFraction > 0.9), re-fit in the new
 # workspace (the CDR comes from the workspace env, `make setup`). The job also writes

@@ -3,6 +3,7 @@ id: 170
 slug: local-engine-fit-0168-config
 status: done
 model_class: dag_gated
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 # 0168's configuration with the fit's E-step on the driver: LocalRunner over forked
 # processes (engine 'local'). The bundle, node set, seed passes and NPMI stay on Spark.
 # Same bundle key as 0168/0169 (the engine is not a bundle input).

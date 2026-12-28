@@ -3,6 +3,7 @@ id: 169
 slug: descriptive-model-of-record-0163-config-long-fit
 status: done
 model_class: dag_gated
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 # The descriptive model of record: 0168's configuration (0163's, on the new API) with a
 # longer fit, for the topic descriptions themselves (eventual export; no readout).
 # Same bundle key as 0168 (max_iter is not a bundle input), so on the same cluster the

@@ -3,6 +3,7 @@ id: 172
 slug: starvation-gate-warm4
 status: done
 model_class: dag_gated
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 # 0171 with twice as many iterations per level while the leaves-first gate opens
 # (gate_warm 4: 60 iterations of rounds over heights 0..14, then 90 at the full gate),
 # to test whether blocks starve because they open with too little training.

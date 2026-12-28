@@ -15,7 +15,7 @@ Last update: 2026-12-26. Branch: `claude/dismech-ribbon`.
 | [0194](docs/experiments/0194-gate-schedule-simulator.md) | gate-schedule variants, toy planted DAG | done; refit decision resolved by 0195: no refit |
 | [0195](docs/experiments/0195-realistic-gate-schedule-simulator.md) | timing × seed rule on a realistic simulated world (usage export + HF topics) | done: no variant beats `start` + `balanced` |
 | [0196](docs/experiments/0196-background-corpus-seed.md) | background seeded with corpus counts at iteration 0 (maintainer's hypothesis) | done: leak −0.005 to −0.012 (10 of 11 pairs), capture −0.002 to −0.004; no win under the rule; adopt-or-not is the maintainer's call |
-| [0197](docs/experiments/0197-background-corpus-init.md) | 0190 refit with `gate_background_init: corpus` (Perks prior kept); adopt as default if no worse (pre-registered) | done: misses criterion 4 by 0.0004 (stacked new-diagnosis median −0.0014); flat blocks −12, detection +0.004, background +8 pp of λ mass; default stays `random` unless the maintainer overrides |
+| [0197](docs/experiments/0197-background-corpus-init.md) | 0190 refit with `gate_background_init: corpus` (Perks prior kept); adopt as default if no worse (pre-registered) | done: misses criterion 4 by 0.0004 (stacked new-diagnosis median −0.0014); flat blocks −12, detection +0.004. **Adopted by maintainer override** (mirrors node seeding); 0197 = new config of record |
 
 Other candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch; a modelling look at parents' shared-layer gap (insight 0111).
 
@@ -38,7 +38,7 @@ Other candidates (none approved): readout head test (`--readout-l2` on 0190, no 
 
 ## Decisions
 
-- Genes stay in the reference model; config of record = 0190 (genes attach-only, `doc_floor_mode: total`).
+- Genes stay in the reference model; config of record = **0197** (0190 + `gate_background_init: corpus`; genes attach-only, `doc_floor_mode: total`).
 - Topic-word prior: Perks prior `inv_vocab` stays ([ADR 0062](docs/decisions/0062-topic-word-prior-perks.md)); 0190/0193/0191 = the paper's prior-strength ablation. Corpus-centred / learned / proportional priors parked.
 - `thin` lives in spark-vi; the cross JSON key `thin_domains` means "nothing shown".
 - Rejected: a frozen or shared gene background; a stronger topic-word prior.
@@ -59,4 +59,5 @@ None running. Run dirs 0188-0193 and 0197 under `$RUNS_DIR`.
 
 ## Exact next step
 
-Maintainer decides on 0197: keep `random` (the pre-registered rule), or adopt `corpus` anyway (a recorded override; then a spark-vi PR changes the preset's `gateBackgroundInit`, and re-vendor). Other candidates are in the queue above.
+1. spark-vi PR [#31](https://github.com/oneilsh/spark-vi/pull/31) (preset → `gateBackgroundInit: corpus`): merge needs the maintainer's go-ahead; then re-vendor (`scripts/pull_spark_vi.py`) and run the tripwires. Earlier experiments already pin `random`.
+2. Open design question (maintainer, 2026-12-28): replace the DisMech ribbon as the evaluation set with a Mondo-only selection (candidates: kept leaves after the drop; Mondo's rare subset; Mondo germline-gene relations for the genetic subset). Needs a short design before any re-readout.

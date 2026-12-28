@@ -3,6 +3,7 @@ id: 176
 slug: eta-inv-vocab-seed-replicate
 status: done
 model_class: dag_gated
+gate_background_init: random   # pinned 2026-12-28: the recommended preset moved to corpus (exp 0197); this run used random
 # 0175 (the model of record) with seed 43 instead of 42; everything else identical:
 # a seed replicate of the flat-block count (0174: 176, 0175: 195).
 cohort: population_mondo_all
