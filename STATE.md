@@ -15,7 +15,7 @@ Last update: 2026-12-26. Branch: `claude/dismech-ribbon`.
 | [0194](docs/experiments/0194-gate-schedule-simulator.md) | gate-schedule variants, toy planted DAG | done; refit decision resolved by 0195: no refit |
 | [0195](docs/experiments/0195-realistic-gate-schedule-simulator.md) | timing × seed rule on a realistic simulated world (usage export + HF topics) | done: no variant beats `start` + `balanced` |
 | [0196](docs/experiments/0196-background-corpus-seed.md) | background seeded with corpus counts at iteration 0 (maintainer's hypothesis) | done: leak −0.005 to −0.012 (10 of 11 pairs), capture −0.002 to −0.004; no win under the rule; adopt-or-not is the maintainer's call |
-| [0197](docs/experiments/0197-background-corpus-init.md) | 0190 refit with `gate_background_init: corpus` (Perks prior kept); adopt as default if no worse (pre-registered) | **planned: ready to run** |
+| [0197](docs/experiments/0197-background-corpus-init.md) | 0190 refit with `gate_background_init: corpus` (Perks prior kept); adopt as default if no worse (pre-registered) | done: misses criterion 4 by 0.0004 (stacked new-diagnosis median −0.0014); flat blocks −12, detection +0.004, background +8 pp of λ mass; default stays `random` unless the maintainer overrides |
 
 Other candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch; a modelling look at parents' shared-layer gap (insight 0111).
 
@@ -55,18 +55,8 @@ Other candidates (none approved): readout head test (`--readout-l2` on 0190, no 
 
 ## Cluster
 
-None running. 0197 is ready (job `scripts/jobs/exp_0197.sh`; needs 0190's run dir and 0192's `npmi_cross_top10.json`). Run dirs 0188-0193 under `$RUNS_DIR`.
+None running. Run dirs 0188-0193 and 0197 under `$RUNS_DIR`.
 
 ## Exact next step
 
-Maintainer runs 0197 on the cluster:
-
-```bash
-cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
-export RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
-mkdir -p "$RUNS_DIR/0197-background-corpus-init"
-L="$RUNS_DIR/0197-background-corpus-init/job_log.md"
-nohup bash scripts/jobs/exp_0197.sh > "$L" 2>&1 &
-```
-
-Then read the log against the doc's pre-registered criteria. If it passes, change the recommended preset's `gateBackgroundInit` upstream in spark-vi (a PR) and re-vendor.
+Maintainer decides on 0197: keep `random` (the pre-registered rule), or adopt `corpus` anyway (a recorded override; then a spark-vi PR changes the preset's `gateBackgroundInit`, and re-vendor). Other candidates are in the queue above.

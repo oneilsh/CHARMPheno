@@ -1,7 +1,7 @@
 ---
 id: 197
 slug: background-corpus-init
-status: planned
+status: done
 model_class: dag_gated
 cohort: population_mondo_all
 cohort_def: population_mondo_all
@@ -68,7 +68,7 @@ doc_floor_mode: total   # eligibility on the total of counting-domain tokens, fl
 
 # 0197 — Background seeded with the corpus word counts, on 0190's configuration
 
-**Status:** planned. **Date:** 2026-12-26. **Control:** [0190](0190-gene-domain-total-floor.md)
+**Status:** done. **Date:** 2026-12-26. **Control:** [0190](0190-gene-domain-total-floor.md)
 (paired: same documents, same configuration). **Simulator:** [0196](0196-background-corpus-seed.md).
 **Engine:** spark-vi PR #30 (`gateBackgroundInit`), vendored at 4ab1f06.
 
@@ -142,3 +142,56 @@ cluster while it runs.
 ## Run log
 
 - 2026-12-26. Planned.
+- 2026-12-28. Ran `exp_0197.sh` to `### DONE 0197`. `DOCUMENT SET: MATCHES 0190`
+  (284,710 fit documents, 71,013 test persons). Receipt present ("background starts at
+  all documents' counts (corpus average)"). Fit 6,810 s (0190: 6,934 s).
+
+## Results
+
+**Verdict: misses criterion 4 by 0.0004, so under the pre-registered rule the default
+stays `random`.** Everything else passes, and coverage and detection improve slightly.
+
+| | 0190 (random) | 0197 (corpus) | change | criterion |
+|---|--:|--:|--:|---|
+| fit documents / test persons | 284,710 / 71,013 | 284,710 / 71,013 | 0 / 0 | 1: matched |
+| corpus-average receipt | | present | | 2: passes |
+| node blocks flat before the drop (> 0.9) | 42 | 30 | −12 | 3: passes |
+| nodes kept | 2,879 | 2,891 | +12 | 3: passes |
+| detection, root / stacked: AUC / AP | 0.8206 / 0.9914 | 0.8246 / 0.9916 | +0.0040 / +0.0002 | 4: passes |
+| ranking within parent cohort, macro AUC / AP (not paired) | 0.7405 / 0.4775 (962) | 0.7409 / 0.4773 (963) | +0.0004 / −0.0002 | |
+| new diagnoses, history_stacked (855 shared nodes) | 0.6978 | 0.6960 | median −0.0014, B wins 372/855 | 4: ≥ −0.001, **misses** |
+| new diagnoses, history_flat (855) | 0.6029 | 0.6028 | median −0.0001, B wins 414/855 | |
+| Mendelian or Genetic, stacked (14 nodes) | 0.7624 | 0.7750 | median +0.0088, B wins 10/14 | |
+| NPMI conditions / drugs, gated, median B−A | | | +0.0000 / +0.0000 | 4: passes |
+| node rows with nothing over the corpus rate, per clinical domain | | | +0.0 pp in each | 5: passes |
+| node topics' share of λ mass, iteration 140 | 72.6% | 64.3% | −8.3 pp | |
+
+- **The miss.** The stacked new-diagnosis median is −0.0014, against a threshold of
+  −0.001. It is the read 0190 itself was judged on (0190 vs 0189: −0.0019, also a
+  miss). The loss is small but consistent: B wins 372 of 855 nodes (43.5%), and the
+  median is −0.001 to −0.005 in every band of incident positives. The flat read is null
+  (−0.0001, 414/855). No seed replicate exists for this read, so the run-to-run noise
+  is not known.
+- **Where the mass went.** The background ends with 35.7% of the λ mass instead of
+  27.4%, about 8 percentage points more. From iteration 20 on, the node share stays
+  7–10 points below 0190's. Node rows got a little thinner (thin rows: condition
+  +1.3, measurement +1.0, drug +2.2 pp; hidden condition words +3.3 pp). This is
+  what the seed was meant to do: common codes go to the background. It may also be
+  where the small new-diagnosis loss comes from: thinner node rows give the per-node
+  heads slightly weaker features. This run cannot tell which.
+- **The background is more general.** Background topics dominated by one gene (top gene
+  ≥ 0.3, raw view): 79 of 200, against 133. Hidden background gene words −19 pp. The
+  background topics' evidence is spread more evenly (fewer below 5e4, more above).
+- **Coverage.** 12 fewer flat blocks, nearly all in the 200–500 support bin (36 → 24).
+- **Positive controls hold** (raw view, model weights read in the workspace; pooled
+  here). PKD1, LDLR (familial hypercholesterolemia), MYBPC3, FBN1, F8, BRCA1 and BRCA2
+  come first, and TTN first for dilated cardiomyopathy. As in 0190/0193, G6PD
+  deficiency is noise, and "hypercholesterolemia, familial, 1" does not put LDLR first.
+
+**Reading.** The simulator's prediction (0196) holds in direction: a small trade, with
+no big win and no big loss. On real data the trade shows up as more background mass,
+more general background topics, slightly better coverage and detection, and a slightly
+worse stacked new-diagnosis read. The pre-registered rule asked for non-inferiority on
+that read and it misses narrowly, so `gateBackgroundInit` stays `random`. Adopting it
+anyway would mean changing the rule after seeing the result. That is the maintainer's
+call, and it should be recorded as such.
