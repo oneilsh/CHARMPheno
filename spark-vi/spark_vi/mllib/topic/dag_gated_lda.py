@@ -657,7 +657,13 @@ _DAG_GATED_LDA_DEFAULTS = dict(
 #   first, each starting from the term counts of the documents it admits, so a
 #   deep block does not start flat against sharp ancestor topics (4 rather than 2:
 #   a little less starvation; measured on a clinical corpus with ~2,800 node
-#   blocks: 168 vs 205 blocks starved after 150 iterations).
+#   blocks: 168 vs 205 blocks starved after 150 iterations);
+# - gateBackgroundInit "corpus": the background starts at the corpus average, as
+#   every node block starts at the term counts of the documents it serves, so a
+#   leaf seeded from its documents cannot claim the terms common to all documents
+#   before the background learns them. Chosen for that consistency; measured, it is
+#   a small trade rather than a gain (same clinical corpus: 30 vs 42 flat blocks,
+#   a more general background, per-node prediction within 0.002).
 # Blocks the data cannot sustain still starve (decay to the flat prior):
 # nodeStatistics() reports them and dropUnsupportedNodes() removes them.
 # Not in the preset: minDocsPerNode (scale it to the corpus: a block needs enough
@@ -669,6 +675,7 @@ RECOMMENDED_PARAMS = dict(
     docConcentration=[0.5], optimizeDocConcentration=False,
     gammaShape=100.0, caviMaxIter=100, caviTol=1e-3,
     gateWarm=4, gateOpenSeed=True, gateSeedMode="balanced", gateSeedLeaves=True,
+    gateBackgroundInit="corpus",
 )
 
 # Params whose setter encodes structured input; routed through it from kwargs.
@@ -756,11 +763,12 @@ class DagGatedLDAEstimator(_DagGatedLDAParams, Estimator, DriverParamsWritable):
         gateNBg=200, gateTpn=1, maxIter=60, learningOffset=64, learningDecay=0.51,
         subsamplingRate=0.1, docConcentration=[0.5], optimizeDocConcentration=False,
         gammaShape=100, caviMaxIter=100, caviTol=1e-3,
-        gateWarm=4, gateOpenSeed=True, gateSeedMode='balanced', gateSeedLeaves=True
+        gateWarm=4, gateOpenSeed=True, gateSeedMode='balanced', gateSeedLeaves=True,
+        gateBackgroundInit='corpus'
 
     i.e. a wide background, a short Robbins-Monro warm-up, a fixed alpha, and the
     leaves-first schedule with every block seeded from its documents' term counts
-    when it opens. Set ``minDocsPerNode`` for the corpus alongside it (a block needs
+    when it opens, the background from all documents' counts at iteration 0. Set ``minDocsPerNode`` for the corpus alongside it (a block needs
     enough documents to estimate a topic; ~100 on large corpora). Blocks the data
     cannot sustain still starve: ``nodeStatistics()`` reports them and
     ``dropUnsupportedNodes()`` removes them.

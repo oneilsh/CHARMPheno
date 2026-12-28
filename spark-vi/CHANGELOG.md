@@ -6,6 +6,14 @@ change is listed here.
 
 ## [Unreleased]
 
+### Changed
+- The recommended preset (`RECOMMENDED_PARAMS`, `DagGatedLDAEstimator.recommended`)
+  now sets `gateBackgroundInit="corpus"`: the background starts at the corpus average,
+  as every node block starts from the documents it serves. The Param's own default
+  stays `"random"`. A fit built from the preset therefore differs from one built
+  before; pass `gateBackgroundInit="random"` to reproduce it. A checkpoint written
+  before the Param existed resumes only with `"random"` (its fit identity says so).
+
 ### Added
 - `spark_vi.eval.topic.cross_npmi`: cross-domain NPMI for a multi-domain model. Each
   topic's per-domain top words are counted in one pass (`cross_domain_npmi_counts`,

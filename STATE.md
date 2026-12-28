@@ -59,5 +59,6 @@ None running. Run dirs 0188-0193 and 0197 under `$RUNS_DIR`.
 
 ## Exact next step
 
-1. spark-vi PR [#31](https://github.com/oneilsh/spark-vi/pull/31) (preset → `gateBackgroundInit: corpus`): merge needs the maintainer's go-ahead; then re-vendor (`scripts/pull_spark_vi.py`) and run the tripwires. Earlier experiments already pin `random`.
-2. Open design question (maintainer, 2026-12-28): replace the DisMech ribbon as the evaluation set with a Mondo-only selection (candidates: kept leaves after the drop; Mondo's rare subset; Mondo germline-gene relations for the genetic subset). Needs a short design before any re-readout.
+spark-vi PR #31 merged (cfd1c3e) and vendored: the recommended preset now uses `gateBackgroundInit: corpus`; earlier experiments pin `random`.
+
+Open design question (maintainer, 2026-12-28): replace the DisMech ribbon as the evaluation set with a Mondo-only rule; the paper is rare-disease focused, so rare-tagged sets lead. `analysis/cloud/eval_sets.py` counted the candidates on 0197 (counts in the conversation of 2026-12-28; to be written into the design). Decide the primary set (rare kept leaves vs rare kept nodes at any depth), then a readout-only pass over it on 0190 and 0197.

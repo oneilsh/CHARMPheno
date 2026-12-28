@@ -61,14 +61,15 @@ an equal-weight mean of its children's normalized subtree term distributions plu
 share for documents labelled at the node itself; optionally leaf blocks start from
 their own documents' term counts at iteration 0 (`gateSeedLeaves`). The schedule's
 state rides `global_params`, so executors see it and a resumed fit continues it; the
-seeds are driver-only. Two experimental options (a simulator comparison is pending)
-change the schedule: `gateClock="block"` runs each block's step size on its own clock,
-started when it opens, and `gateBackgroundOpen` delays the background block (seeded
-from all documents' counts when it opens) so the node blocks claim their words before
-the shared sink exists. A third, `gateBackgroundInit="corpus"` (a simulator gain, unconfirmed on real
-data), starts an iteration-0 background at the corpus average (at the leaves' mean
-mass), completing the rule that every block starts at the mean of the documents it
-serves.
+seeds are driver-only. Two experimental options (a simulator comparison found no
+gain) change the schedule: `gateClock="block"` runs each block's step size on its own
+clock, started when it opens, and `gateBackgroundOpen` delays the background block
+(seeded from all documents' counts when it opens) so the node blocks claim their words
+before the shared sink exists. A third, `gateBackgroundInit="corpus"`, starts an
+iteration-0 background at the corpus average (at the leaves' mean mass), completing
+the rule that every block starts at the mean of the documents it serves. The
+recommended preset uses it for that consistency; on real data it was a small trade,
+not a gain.
 
 **$\alpha$ held fixed by default.** A learned $\alpha$ collapses toward $1/K$, where a
 document's words go to its ancestors' and the background's blocks and deep blocks stay

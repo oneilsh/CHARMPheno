@@ -662,7 +662,8 @@ def test_recommended_preset_and_overrides():
         gateNBg=200, gateTpn=1, maxIter=60, learningOffset=64.0, learningDecay=0.51,
         subsamplingRate=0.1, docConcentration=[0.5], optimizeDocConcentration=False,
         gammaShape=100.0, caviMaxIter=100, caviTol=1e-3, gateWarm=4,
-        gateOpenSeed=True, gateSeedMode="balanced", gateSeedLeaves=True)
+        gateOpenSeed=True, gateSeedMode="balanced", gateSeedLeaves=True,
+        gateBackgroundInit="corpus")
     est = DagGatedLDAEstimator.recommended()
     for k, v in RECOMMENDED_PARAMS.items():
         assert est.isSet(k) and est.getOrDefault(k) == v, k
@@ -683,6 +684,20 @@ def test_recommended_preset_fits(spark):
     gp = model.result.global_params
     assert int(gp["gate_iter"]) == 4 and (np.asarray(gp["gate_open_at"]) >= 0).all()
     np.testing.assert_allclose(model.trainedAlpha(), 0.5)    # held fixed
+    assert model.result.metadata["fit_identity"]["gateBackgroundInit"] == "corpus"
+
+
+def test_recommended_preset_background_init_overrides_and_warns():
+    """The preset's corpus background can be overridden back to random; under a late
+    background or no background topics it is reported ignored, not applied."""
+    from spark_vi.mllib.topic.dag_gated_lda import DagGatedLDAEstimator
+    rec = DagGatedLDAEstimator.recommended
+    assert rec(gateBackgroundInit="random").getOrDefault("gateBackgroundInit") == "random"
+    assert not any("gateBackgroundInit" in m for m in rec()._ignored_seed_extras())
+    late = rec(gateBackgroundOpen="last")
+    assert any("gateBackgroundInit" in m and "ignored" in m
+               for m in late._ignored_seed_extras())
+    assert late._background_init(200) == "random"
 
 
 # --------------------------------------------------------------------------- #
