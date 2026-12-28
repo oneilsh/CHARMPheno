@@ -1,7 +1,7 @@
 ---
 id: 198
 slug: mondo-rare-eval-set
-status: planned
+status: done
 model_class: readout
 # NOT A FIT. Re-reads the finished runs 0190 and 0197 with the per-node stacked readout
 # restricted to the Mondo rare evaluation set, and the new-diagnosis check on it.
@@ -10,7 +10,7 @@ model_class: readout
 
 # 0198 — The Mondo rare evaluation set: rare-tagged kept nodes at any depth
 
-**Status:** planned. **Date:** 2026-12-28. **Runs re-read:** [0190](0190-gene-domain-total-floor.md),
+**Status:** done. **Date:** 2026-12-28. **Runs re-read:** [0190](0190-gene-domain-total-floor.md),
 [0197](0197-background-corpus-init.md) (the configuration of record). **Tools:**
 [eval_sets.py](../../analysis/cloud/eval_sets.py),
 [compare_incident_runs.py](../../analysis/cloud/compare_incident_runs.py) (`--only`).
@@ -114,3 +114,45 @@ sleep 5; ls -la "$L"; tail -f "$L"
   refusal message (fixed: `[readout] EXIT: …`). The job now builds both sidecars first
   and, where the rare-set heads are already saved, runs the check from them with no
   solve (exp 0181's resume path). Relaunch with the same command.
+- 2026-12-28. Relaunched to `### DONE 0198`. Both sidecars built; 0190's check ran from
+  the saved heads; 0197's readout solved (798 set terms → 1,457 of 2,947 readout heads).
+
+## Results
+
+**The set.** 788 rare-tagged kept nodes in 0190 and 789 in 0197 (798 in their union; 22
+with a germline gene). 306 reach 20 incident positives in each run: 165 with 20–50,
+75 with 50–100, 47 with 100–300, 17 with 300–1,000 and 2 with more. The rare kept
+leaves among them: 123 (the ribbon readout reached 33).
+
+**Detection and ranking** (as the node-subset readout reports them): root / stacked
+detection AUC 0.8206 (0190) and 0.8246 (0197); ranking within parent cohort macro AUC
+0.7177 in both (1,055 and 1,056 heads, ancestors included).
+
+**New diagnoses on the set, 0190 (A) vs 0197 (B), set members only:**
+
+| read | nodes | A | B | median B − A | B wins |
+|---|--:|--:|--:|--:|--:|
+| history_stacked | 306 | 0.7122 | 0.7069 | −0.0044 | 132 / 306 |
+| history_flat | 306 | 0.5998 | 0.6003 | −0.0001 | 149 / 306 |
+| stacked, Genetic (germline gene) | 5 | 0.7847 | 0.7940 | +0.0070 | 4 / 5 |
+
+By band of incident positives, the stacked median B − A is −0.005 (20–50), −0.001
+(50–100), −0.008 (100–300) and −0.000 (300–1,000). Five germline-gene nodes are too
+few to read.
+
+**Reading.** On the paper's evaluation set the corpus-seeded background costs more
+than it did on the ribbon: stacked median −0.0044 (ribbon: −0.0014), B better on 43% of
+nodes (a sign test puts that about 2.4 standard deviations below an even split, though
+nodes are not independent). The per-node heads alone (`history_flat`) do not move.
+Because the stacked score is the node's head times its ancestors' heads, an unchanged
+flat read with a worse stacked read points at the ancestors' heads: the rare nodes'
+parents and groupings predict a little worse under the corpus seed. That fits the
+simulator (0196: parents capture less of their shared layer under the corpus seed) and
+0197 (the background ends with about 8 points more of the topic-word mass). It is a
+hypothesis; the hierarchy read can test it from these outputs, by comparing the two
+runs' ancestor heads directly.
+
+The 0197 adoption was an override on a ribbon cost of −0.0014 against a −0.001
+threshold. On this set the same read misses by 0.0034. Whether `corpus` stays the
+configuration of record is the maintainer's call.
+
