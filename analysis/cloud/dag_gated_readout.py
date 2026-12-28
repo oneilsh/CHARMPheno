@@ -1619,7 +1619,15 @@ if __name__ == "__main__":
     try:
         _rc = main()
     except SystemExit as _e:                      # argparse errors etc.
-        _rc = _e.code if isinstance(_e.code, int) else 1
+        if isinstance(_e.code, int):
+            _rc = _e.code
+        else:
+            # A SystemExit("message") is a refusal with its reason (e.g. the
+            # prevalence check's sidecar MISS): print it, or the log ends silently
+            # with only make's "Error 1" (exp 0198).
+            if _e.code is not None:
+                print(f"[readout] EXIT: {_e.code}", flush=True)
+            _rc = 1
     except BaseException:                         # a crash must not wedge the sweep either
         import traceback
         traceback.print_exc()

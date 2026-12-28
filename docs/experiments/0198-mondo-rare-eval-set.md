@@ -107,3 +107,10 @@ sleep 5; ls -la "$L"; tail -f "$L"
 ## Run log
 
 - 2026-12-28. Planned.
+- 2026-12-28. First launch on a fresh cluster: the bundle rebuilt (11,571 s), the 0190
+  rare-set heads solved (798 set terms → 1,457 of 2,934 readout heads with ancestors;
+  6,444 s) and were saved, then the new-diagnosis check stopped: the conversion sidecar
+  lives on HDFS and was gone with the earlier cluster. The readout swallowed the
+  refusal message (fixed: `[readout] EXIT: …`). The job now builds both sidecars first
+  and, where the rare-set heads are already saved, runs the check from them with no
+  solve (exp 0181's resume path). Relaunch with the same command.
