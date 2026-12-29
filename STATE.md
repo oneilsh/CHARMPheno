@@ -72,3 +72,5 @@ nohup bash scripts/jobs/exp_0200.sh > "$RUNS_DIR/0200-voi-ranking-validation/job
 ```
 
 Check the Spark preflight's tail line reads "1 passed" (not "1 skipped"). After `### DONE 0200 (tables)`: the maintainer picks 2–3 worked-example umbrellas from `voi_model_tables.tsv` (0197 run dir, workspace-internal) before running `score`.
+
+After this: deliberate paper planning with the maintainer, including a separate branch holding a simplified, reviewable view of only the experiments that support the paper (its structure and execution model may differ a lot from this branch's experiment tracking).
