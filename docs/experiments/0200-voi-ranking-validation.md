@@ -47,7 +47,8 @@ The spec is normative; in short:
   about which member a patient has. The prior over members comes from the umbrella's
   qualifying training patients. The presence model uses L = 40, rho = 0.3. Excluded facts:
   the condition codes in 0197's code map (`code_map.tsv`) that attest the umbrella or any
-  node below it.
+  node below it, and (pre-score amendment, see the run log) every condition code the OMOP
+  concept hierarchy places below one of them.
 - **Qualifying patients:** label-year labels (closure on the fitted node set) in exactly
   one member's subtree, counted on a 25% sample of the training split and on the whole test
   split. Primary population: all of them. Secondary: incident at the umbrella, meaning no
@@ -114,12 +115,17 @@ Step 2, the pick: the maintainer reads
 worked-example umbrellas (Mondo ids) to a TSV with an `umbrella` column, in the 0200 run
 directory.
 
-Step 3, held-out scores (no Spark; on the VM or the cluster):
+Step 3, held-out scores (no Spark; on the VM or the cluster). `widen` writes the
+widened exclusions (a targeted BigQuery query on `concept_ancestor`); `tables` rebuilds
+the model tables with them; `score` refuses without them:
 
 ```bash
 cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
 export RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
-PYTHONPATH=.:spark-vi:charmpheno:analysis/cloud python3 analysis/cloud/voi_eval.py score \
+export PYTHONPATH=.:spark-vi:charmpheno:analysis/cloud
+python3 analysis/cloud/voi_eval.py widen "$RUNS_DIR/0197-background-corpus-init"
+python3 analysis/cloud/voi_eval.py tables "$RUNS_DIR/0197-background-corpus-init"
+python3 analysis/cloud/voi_eval.py score \
   "$RUNS_DIR/0197-background-corpus-init" \
   --examples "$RUNS_DIR/0200-voi-ranking-validation/examples.tsv" \
   >> "$RUNS_DIR/0200-voi-ranking-validation/job_log.md" 2>&1
@@ -147,3 +153,24 @@ tail -60 "$RUNS_DIR/0200-voi-ranking-validation/job_log.md"
     (incident 91,702). Both are large: a patient often carries more than one sibling
     diagnosis, or only the umbrella's. The qualifying counts they are set aside from come
     with `score`.
+- 2026-12-29. Names: the run directory had no `concept_names.csv`, so the first model
+  tables showed raw ids, and some gene words took condition names through a fallback
+  keyed on concept ids (fixed in `voi_tables.code_name`, ed3fda81; names resolved with
+  `resolve_vocab_names.py`, 15,533 of 15,533 features).
+- 2026-12-29. **Pre-score amendment (no test fact read yet).** The named model tables
+  showed a member's own diagnosis under more specific codes among the top condition facts
+  (SNOMED "hypertrophic obstructive cardiomyopathy" and "hypertrophic cardiomyopathy" for
+  hypertrophic cardiomyopathy; three "hemoglobin SS disease" codes for sickle cell
+  disease; "multiple congenital cysts of kidney" for autosomal dominant polycystic kidney
+  disease). The code map lists only the standard codes Mondo's cross-references reach, so
+  codes below them stayed candidates. Decision (maintainer): widen the exclusion to every
+  condition code the OMOP concept hierarchy places below an excluded code
+  (`voi_eval.py widen`, `code_map_descendants.tsv`); `score` refuses without it. Not
+  caught by design: codes above or beside the excluded ones (a generic "cardiomyopathy"
+  is shared by all members and stays). Measurement, drug and gene facts cannot name a
+  diagnosis and are unaffected.
+- 2026-12-29. Proposed picks, confirmed by the examples file the maintainer writes (its
+  sha256 is the first line of `voi_scores.tsv`). From the blind, unwidened model tables; the amendment changes which
+  facts are candidates, not which umbrellas qualify): MONDO:0000426 autosomal dominant
+  disease (the gene example: FBN1, PKD1, PKD2 lead its gene table), MONDO:0000591
+  intrinsic cardiomyopathy (rare-tagged), MONDO:0006025 autosomal recessive disease.

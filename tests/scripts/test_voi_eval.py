@@ -305,6 +305,7 @@ def _synthetic_run(tmp_path, *, low_domain1=False, V=(14, 12), test_totals=(200,
                             domain=a[:, 2].astype(np.int32),
                             vocab=a[:, 3].astype(np.int32),
                             n_all=a[:, 4], n_incident=a[:, 5])
+    (run / ve.WIDEN_FILE).write_text("std_cid\tnode_cid\n")   # widened, nothing added
     return run
 
 
@@ -564,3 +565,70 @@ def test_tables_and_score_print_pooled_exclusions_and_set_aside(tmp_path, monkey
     assert "with at least one excluded code: 1" in out
     assert "set aside, positive only at the umbrella: train 40; test 40 (incident 30)" in out
     assert "MONDO:" not in out
+
+
+# --- pre-score amendment: exclusions widened by the OMOP concept hierarchy --------------
+
+def test_widen_code_map_adds_descendants_of_attesting_codes_only():
+    own = {10: {100}, 20: {200, 201}}
+    pairs = [(100, 101), (100, 102), (999, 103), (201, 200), (200, 101)]
+    out = ve.widen_code_map(own, pairs)
+    assert out == {10: {101, 102}, 20: {101}}     # 999 attests nothing; 200 already 20's
+
+
+def test_widened_idx_unions_descendants_into_engine_nodes():
+    own_idx = {1: {5}, 2: set()}
+    extra = {1000: {7001, 7002}, 2000: {7003, 9999}}   # 9999 not in the vocabulary
+    int2cid = {0: 1, 1: 1000, 2: 2000}
+    vm0 = {7001: 11, 7002: 12, 7003: 13}
+    assert ve.widened_idx(own_idx, extra, int2cid, vm0) == {1: {5, 11, 12}, 2: {13}}
+
+
+def test_tables_drop_the_widened_codes_from_the_candidates(tmp_path, monkeypatch, capsys):
+    run = _synthetic_run(tmp_path)
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    assert ve.main(["tables", str(run)]) == 0
+    rows = [l.split("\t") for l in (run / "voi_model_tables.tsv").read_text().splitlines()[1:]]
+    assert any(r[4] == "condition" and r[6] == "11" for r in rows)
+    ctx = _fake_ctx(["condition", "measurement"])
+    ctx.excl_idx = {1: {13, 11}, 2: {12}}
+    monkeypatch.setattr(ve, "_context", lambda run: ctx)
+    assert ve.main(["tables", str(run)]) == 0
+    rows = [l.split("\t") for l in (run / "voi_model_tables.tsv").read_text().splitlines()[1:]]
+    cond = [r for r in rows if r[4] == "condition"]
+    assert cond and not any(r[6] in ("11", "12", "13") for r in cond)
+
+
+def test_score_refuses_without_the_widened_exclusions_unless_no_widen(tmp_path, monkeypatch):
+    run = _synthetic_run(tmp_path)
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    (run / ve.WIDEN_FILE).unlink()
+    import pytest
+    with pytest.raises(SystemExit, match="widen"):
+        ve.main(["score", str(run), "--no-examples"])
+    assert not (run / "voi_scores.tsv").exists()
+    assert ve.main(["score", str(run), "--no-examples", "--no-widen"]) == 0
+
+
+def test_widen_writes_the_descendant_code_map(tmp_path, monkeypatch, capsys):
+    import json
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "code_map.tsv").write_text("std_cid\tnode_cid\n100\t1000\n200\t2000\n")
+    (run / "bundle_meta.json").write_text(json.dumps(
+        {"vocab_maps": [{"100": 0, "101": 1, "200": 2, "201": 3}, {"5": 0}]}))
+    (run / "manifest.json").write_text(json.dumps(
+        {"corpus_manifest": {"cdr": "proj.ds", "billing": "bill"}}))
+    seen = {}
+
+    def fake_pairs(vocab_cids, cdr, billing, **kw):
+        seen.update(vocab=sorted(vocab_cids), cdr=cdr, billing=billing)
+        return [(100, 101), (200, 201), (100, 100)]
+    monkeypatch.setattr(ve, "bq_descendant_pairs", fake_pairs)
+    assert ve.main(["widen", str(run)]) == 0
+    assert seen == {"vocab": [100, 101, 200, 201], "cdr": "proj.ds", "billing": "bill"}
+    lines = (run / ve.WIDEN_FILE).read_text().splitlines()
+    assert lines[0] == "std_cid\tnode_cid"
+    assert sorted(lines[1:]) == ["101\t1000", "201\t2000"]
+    out = capsys.readouterr().out
+    assert "2 condition vocabulary codes" in out and "2 nodes" in out

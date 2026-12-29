@@ -85,6 +85,71 @@ def exclusions(own_idx, sub):
     return out
 
 
+WIDEN_FILE = "code_map_descendants.tsv"   # the exp 0200 pre-score amendment
+
+
+def widen_code_map(own_by_node, pairs):
+    """{node_cid: {std_cid}}: the condition codes the OMOP concept hierarchy places below
+    a node's attestation codes, that do not already attest that node.
+
+    Why: `code_map.tsv` lists only the standard codes that Mondo's cross-references
+    reach. A more specific code below one of them (SNOMED "hypertrophic obstructive
+    cardiomyopathy" under "hypertrophic cardiomyopathy", "hemoglobin SS disease without
+    crisis" under sickle cell disease) names the same diagnosis; left in, it ranks as an
+    informative fact only because it IS the diagnosis. `pairs` are (ancestor, descendant)
+    rows of `concept_ancestor` (a transitive closure, so one hop suffices); a descendant
+    of an attesting code joins every node that code attests. Exp 0200, decided before
+    `score` read any test fact."""
+    by_anc = {}
+    for node, stds in own_by_node.items():
+        for c in stds:
+            by_anc.setdefault(int(c), set()).add(int(node))
+    out = {}
+    for a, d in pairs:
+        for node in by_anc.get(int(a), ()):
+            if int(d) not in own_by_node[node]:
+                out.setdefault(node, set()).add(int(d))
+    return out
+
+
+def widened_idx(own_idx, extra_by_node, int2cid, vm0):
+    """Per engine node: its attestation vocab indices plus the widened codes' (codes
+    outside the condition vocabulary are dropped; root 0 has none)."""
+    out = {int(e): {int(v) for v in vs} for e, vs in own_idx.items()}
+    for e, cid in int2cid.items():
+        if int(e) == 0:
+            continue
+        add = {int(vm0[c]) for c in extra_by_node.get(int(cid), ()) if c in vm0}
+        if add:
+            out.setdefault(int(e), set()).update(add)
+    return out
+
+
+def bq_descendant_pairs(vocab_cids, cdr, billing, *, bq_bin="bq", batch=1000):
+    """(ancestor, descendant) rows of `<cdr>.concept_ancestor` whose descendant is one of
+    `vocab_cids` (the condition vocabulary), strict descendants only. A targeted
+    client-side `bq query` per batch (no Spark); a seam the tests replace."""
+    import csv
+    import subprocess
+    ids = sorted({int(c) for c in vocab_cids})
+    out = []
+    for i in range(0, len(ids), batch):
+        in_list = ",".join(str(c) for c in ids[i:i + batch])
+        sql = (f"SELECT ancestor_concept_id, descendant_concept_id "
+               f"FROM `{cdr}.concept_ancestor` WHERE descendant_concept_id IN ({in_list}) "
+               f"AND min_levels_of_separation > 0")
+        cmd = [bq_bin, "--project_id", billing, "--format", "csv", "query",
+               "--use_legacy_sql=false", "--max_rows", "100000000", "--quiet", sql]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise SystemExit(f"[voi-eval] bq query failed (batch {i // batch}): "
+                             f"{res.stderr.strip()}")
+        rdr = csv.reader(res.stdout.splitlines())
+        next(rdr, None)
+        out += [(int(r[0]), int(r[1])) for r in rdr if len(r) >= 2 and r[0].strip()]
+    return out
+
+
 def model_table(lam_dom, evidence, n_bg, blocks, members, prior_counts, exclude, *,
                 L=40.0, rho=0.3, subtrees):
     """Model VOI table for one umbrella in one domain.
@@ -579,9 +644,21 @@ def _context(run):
     if not cm.exists():
         raise SystemExit("[voi-eval] needs <run>/code_map.tsv (the attestation codes "
                          "excluded from the candidate facts)")
-    return vt.load_voi_context(run, bundle_meta_path=str(bm) if bm.exists() else None,
-                               own_codes_path=str(cm),
-                               names_path=str(nm) if nm.exists() else None)
+    ctx = vt.load_voi_context(run, bundle_meta_path=str(bm) if bm.exists() else None,
+                              own_codes_path=str(cm),
+                              names_path=str(nm) if nm.exists() else None)
+    wf = run / WIDEN_FILE
+    if wf.exists():
+        import inspect_topics as it
+        _, int2cid = it.node_order(json.loads((run / "manifest.json").read_text()))
+        vm0 = {c: i for i, c in ctx.inv_maps[0].items()}
+        ctx.excl_idx = widened_idx(ctx.own_idx, it.load_code_map(str(wf)), int2cid, vm0)
+    return ctx
+
+
+def _excl_idx(ctx):
+    """The exclusion index: widened (`WIDEN_FILE` loaded) or the code map's own."""
+    return getattr(ctx, "excl_idx", None) or ctx.own_idx
 
 
 def _mondo_info(version, cache):
@@ -672,7 +749,8 @@ def _model_tables(ctx, node_set, train_tot, test_tot):
     """{(umbrella, domain): model_table output} for every umbrella with >= 2 kept members
     (>= 20 test patients, `kept_members`) that have a profile. The prior is the kept
     members' qualifying TRAINING patients; excluded facts are the domain-0 attestation
-    codes of every node in the umbrella's subtree. `test_tot` is the population's member
+    codes of every node in the umbrella's subtree (widened by the concept hierarchy when
+    `WIDEN_FILE` is present). `test_tot` is the population's member
     totals: n_all for the all-patients population, n_incident for the incident one."""
     umbs, sub = umbrella_members(node_set), subtree(node_set)
     out = {}
@@ -683,7 +761,7 @@ def _model_tables(ctx, node_set, train_tot, test_tot):
             continue
         pos_of = {m: pos for pos, m in enumerate(members)}
         prior = {m: train_tot.get((u, pos_of[m]), 0) for m in kept}
-        excl0 = exclusions(ctx.own_idx, sub[u])
+        excl0 = exclusions(_excl_idx(ctx), sub[u])
         for d, lam in enumerate(ctx.lams):
             try:
                 tab = model_table(lam, ctx.sh["evidence"], ctx.n_bg, ctx.block, kept,
@@ -744,8 +822,15 @@ def _check_exclusions(ctx, node_set):
                          "(code_map.tsv matched no condition vocabulary index): the "
                          "exclusions would be empty, refusing")
     umbs, sub = umbrella_members(node_set), subtree(node_set)
-    n = sum(bool(exclusions(ctx.own_idx, sub[u])) for u in umbs)
-    return f"umbrellas with at least one excluded code: {n} of {len(umbs)}"
+    n = sum(bool(exclusions(_excl_idx(ctx), sub[u])) for u in umbs)
+    line = f"umbrellas with at least one excluded code: {n} of {len(umbs)}"
+    ex = getattr(ctx, "excl_idx", None)
+    if ex is None:
+        return line + "\nexclusions not widened (no " + WIDEN_FILE + ")"
+    own = {v for vs in ctx.own_idx.values() for v in vs}
+    added = {v for vs in ex.values() for v in vs} - own
+    return (line + f"\nexclusions widened by the OMOP concept hierarchy: +{len(added)} "
+            f"condition vocabulary codes ({WIDEN_FILE})")
 
 
 def _setup(run, mondo_version, mondo_cache):
@@ -1004,7 +1089,32 @@ def _example_md(ctx, node_set, curie, label_of, test, tables, picks):
     return "\n".join(out) + "\n"
 
 
-def cmd_score(run, examples, mondo_version, mondo_cache, rescore_same_picks=False):
+def cmd_widen(run, bq_bin="bq", batch=1000):
+    """Write `<run>/code_map_descendants.tsv` (`widen_code_map` over the condition
+    vocabulary); print pooled counts (codes and nodes, no patients)."""
+    import inspect_topics as it
+    run = Path(run)
+    own = it.load_code_map(str(run / "code_map.tsv"))
+    vm0 = {int(c) for c in json.loads((run / "bundle_meta.json").read_text())["vocab_maps"][0]}
+    cm = json.loads((run / "manifest.json").read_text()).get("corpus_manifest", {})
+    if not cm.get("cdr") or not cm.get("billing"):
+        raise SystemExit("[voi-eval] widen: no cdr/billing in the run's manifest.json")
+    pairs = bq_descendant_pairs(vm0, cm["cdr"], cm["billing"], bq_bin=bq_bin, batch=batch)
+    extra = widen_code_map(own, pairs)
+    with open(run / WIDEN_FILE, "w") as fh:
+        fh.write("std_cid\tnode_cid\n")
+        for node in sorted(extra):
+            for c in sorted(extra[node]):
+                fh.write(f"{c}\t{node}\n")
+    codes = {c for cs in extra.values() for c in cs}
+    print(f"[voi-eval] widen: {len(pairs)} concept_ancestor rows over {len(vm0)} condition "
+          f"vocabulary codes; {len(codes)} condition vocabulary codes added to the "
+          f"exclusions of {len(extra)} nodes -> {run / WIDEN_FILE}")
+    return 0
+
+
+def cmd_score(run, examples, mondo_version, mondo_cache, rescore_same_picks=False,
+              no_widen=False):
     """Score every (umbrella, domain) on both populations; write voi_scores.tsv (first
     line: the picks' sha256) and, with picks, voi_examples.md; print pooled counts and
     `summary_lines`.
@@ -1012,6 +1122,10 @@ def cmd_score(run, examples, mondo_version, mondo_cache, rescore_same_picks=Fals
     The examples file is read and checked first (and the run refused if it was already
     scored, `_check_rescore`), against the blind model tables only, before the test fact
     counts are loaded."""
+    if not no_widen and not (Path(run) / WIDEN_FILE).exists():
+        raise SystemExit(f"[voi-eval] score needs <run>/{WIDEN_FILE} (run `voi_eval.py "
+                         "widen <run>` first: the exp 0200 pre-score amendment), or "
+                         "--no-widen")
     picks = _read_examples(examples) if examples is not None else None
     path = Path(run) / "voi_scores.tsv"
     picks_hash = _picks_hash(examples)
@@ -1051,6 +1165,10 @@ def main(argv=None):
         description="VOI ranking validation on the workspace VM (spec 2026-12-29): "
                     "`tables` (model only), then `score` (held-out).")
     sp = p.add_subparsers(dest="cmd", required=True)
+    w = sp.add_parser("widen", help="exclusions widened by the OMOP concept hierarchy")
+    w.add_argument("run", type=Path)
+    w.add_argument("--bq-bin", default="bq")
+    w.add_argument("--batch-size", type=int, default=1000)
     for name in ("tables", "score"):
         s = sp.add_parser(name)
         s.add_argument("run", type=Path, help="the fitted run dir with the count files")
@@ -1062,14 +1180,19 @@ def main(argv=None):
                            help="TSV with an 'umbrella' column (Mondo curies), picked "
                                 "from voi_model_tables.tsv before scoring")
             g.add_argument("--no-examples", action="store_true")
+            s.add_argument("--no-widen", action="store_true",
+                           help="score with the code map's exclusions only (not the "
+                                "exp 0200 rule)")
             s.add_argument("--rescore-same-picks", action="store_true",
                            help="re-score a run already scored, with the same examples "
                                 "file (sha256 in voi_scores.tsv's first line)")
     a = p.parse_args(argv)
+    if a.cmd == "widen":
+        return cmd_widen(a.run, a.bq_bin, a.batch_size)
     if a.cmd == "tables":
         return cmd_tables(a.run, a.mondo_version, a.mondo_cache)
     return cmd_score(a.run, a.examples, a.mondo_version, a.mondo_cache,
-                     rescore_same_picks=a.rescore_same_picks)
+                     rescore_same_picks=a.rescore_same_picks, no_widen=a.no_widen)
 
 
 if __name__ == "__main__":

@@ -89,6 +89,13 @@ pattern. That is an honest interpretability result, and the paper frames it that
   range.
 - **Excluded facts:** codes that attest any member or the umbrella (the code map's attestation
   codes for the umbrella's subtree), as `voi_tables` already excludes "own" codes.
+  **Amended 2026-12-29, before `score` read any test fact:** also every condition code
+  that the OMOP concept hierarchy (`concept_ancestor`) places below one of those codes.
+  The model tables showed more specific codes for a member's own diagnosis among the top
+  facts (SNOMED "hypertrophic obstructive cardiomyopathy" for hypertrophic
+  cardiomyopathy; "hemoglobin SS disease" codes for sickle cell disease), which are
+  informative only because they are the diagnosis. `voi_eval.py widen` writes
+  `code_map_descendants.tsv`; `score` refuses without it (`--no-widen` overrides).
 
 ### Held-out information (one Spark pass over the train and test splits)
 
