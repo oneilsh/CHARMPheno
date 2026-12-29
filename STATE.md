@@ -16,7 +16,7 @@ Last update: 2026-12-26. Branch: `claude/dismech-ribbon`.
 | [0195](docs/experiments/0195-realistic-gate-schedule-simulator.md) | timing × seed rule on a realistic simulated world (usage export + HF topics) | done: no variant beats `start` + `balanced` |
 | [0196](docs/experiments/0196-background-corpus-seed.md) | background seeded with corpus counts at iteration 0 (maintainer's hypothesis) | done: leak −0.005 to −0.012 (10 of 11 pairs), capture −0.002 to −0.004; no win under the rule; adopt-or-not is the maintainer's call |
 | [0197](docs/experiments/0197-background-corpus-init.md) | 0190 refit with `gate_background_init: corpus` (Perks prior kept); adopt as default if no worse (pre-registered) | done: misses criterion 4 by 0.0004 (stacked new-diagnosis median −0.0014); flat blocks −12, detection +0.004. **Adopted by maintainer override** (mirrors node seeding); 0197 = new config of record |
-| [0198](docs/experiments/0198-mondo-rare-eval-set.md) | readout-only: 0190 and 0197 on the Mondo rare evaluation set (rare-tagged kept nodes, any depth; replaces the DisMech ribbon) | done: 306 nodes evaluable; 0197 vs 0190 stacked new-diagnosis median −0.0044 (B wins 132/306), flat −0.0001; corpus choice reopened |
+| [0198](docs/experiments/0198-mondo-rare-eval-set.md) | readout-only: 0190 and 0197 on the Mondo rare evaluation set (rare-tagged kept nodes, any depth; replaces the DisMech ribbon) | done: 306 nodes evaluable; stacked −0.0044, flat −0.0001; hierarchy read → insight 0112; **corpus kept** (R17 ties, cost on R19 only) |
 
 Other candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch; a modelling look at parents' shared-layer gap (insight 0111).
 
@@ -60,4 +60,4 @@ None running. Run dirs 0188-0193 and 0197 under `$RUNS_DIR`.
 
 ## Exact next step
 
-Maintainer decides, given 0198: keep `gateBackgroundInit: corpus` (0197) as the configuration of record, or go back to `random` (0190; a spark-vi PR reverting the preset, the 82 pins stay valid). Candidate first: the hierarchy read on 0198's per-node outputs (ancestor heads 0190 vs 0197; AUC by height/depth; stacked − flat by depth), which tests whether the loss sits in the ancestors' heads.
+Design value of information (paper spec R18) beyond two or three worked examples, on 0197 (brainstorm with the maintainer; several definitions of VOI are possible). Prior work to start from: workup VOI spec `docs/superpowers/specs/2026-10-28-workup-voi-design.md`, exps 0138–0141, 0148–0151, 0166–0167, insights 0098, 0102, 0103, 0105. Decided 2026-12-29: `corpus` stays (0197 = config of record); R19 weighted least; no seed replicate.

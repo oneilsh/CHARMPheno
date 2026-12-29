@@ -168,3 +168,15 @@ while parents' lose. Stacking lifts the own head by +0.08 (depth 4) to +0.13 (de
 below) and keeps stacked AUC level with depth (0.70–0.72). Leaves are not the weakest
 band under stacking (0.717). Write-up: [insight 0112](../insights/0112-the-corpus-seeded-background-sharpens-leaf-heads-but-weakens-parent-heads-and-stacking-passes-the-parents-loss-down.md).
 
+### Decision (maintainer, 2026-12-29): `corpus` stays
+
+The corpus seed's cost falls on one claim only. The per-node heads estimate P(child |
+parent), so conditional diagnosis (paper spec R17) reads them directly: within-parent
+ranking ties (0.7177 in both runs). Value of information (R18) works within a group from
+the same conditionals. New-diagnosis case-finding (R19) reads the stacked product and
+pays about −0.005, roughly an eighth of the gap R19 already reports between raw codes
+and topics. The maintainer weighs R19 least (common in this literature, a low ceiling,
+not strongly clinically informed), and the loss may be within run-to-run noise. 0197
+remains the configuration of record; no seed replicate is planned. Next: a design for
+value of information beyond worked examples.
+
