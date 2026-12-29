@@ -28,15 +28,12 @@ jobs:
         working-directory: dashboard
         env: { VITE_BASE: /CHARMPheno/ }
         run: npm run build
-      - name: Add Mondo-usage dashboard (static, served at /mondo-aou-usage/)
+      - name: Add redirect for the retired Mondo-usage dashboard (/mondo-aou-usage/)
         run: |
+          # The dashboard moved to https://oneilsh.github.io/aou-on-mondo/; only a
+          # redirect page is served at the old address (no data).
           mkdir -p dashboard/dist/mondo-aou-usage
           cp mondo-usage-dashboard/index.html dashboard/dist/mondo-aou-usage/
-          cp mondo-usage-dashboard/mondo_usage.json dashboard/dist/mondo-aou-usage/
-          cp mondo-usage-dashboard/mondo_usage.sample.json dashboard/dist/mondo-aou-usage/
-          # HPO phenotype axis: ships WITH the Mondo payload — the dual-axis Mondo payload
-          # has phenotype terms removed, so it is only coherent alongside hpo_usage.json.
-          cp mondo-usage-dashboard/hpo_usage.json dashboard/dist/mondo-aou-usage/
       - name: Add DAG-gated topic browser (static, served at /dag-topics/)
         env: { DAG_RELEASE: '0174' }
         run: |
@@ -56,8 +53,8 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: dashboard/dist
           publish_branch: gh-pages
-          # Replace gh-pages with a single fresh commit each deploy. The dashboard
-          # ships multi-MB binary payloads (mondo_usage.json); keeping full history
+          # Replace gh-pages with a single fresh commit each deploy. The dashboards
+          # ship multi-MB JSON payloads (dag-dashboard exports); keeping full history
           # bloats the pack every push and GitHub eventually rejects it with
           # "remote: fatal error in commit_refs". Pages only needs the latest tree.
           force_orphan: true

@@ -11,8 +11,8 @@
   Browser for a `dag-gated-export/1` directory (docs/superpowers/specs/2026-11-11-dag-gated-dashboard-export.md).
   Single file, vanilla JS, no build step. The DAG engine (lazy expansion, reachability edges,
   caps, search, node menu, lineage highlight, pan/zoom, drag-to-reorder) and the docked
-  detail drawer are COPIED from mondo-usage-dashboard/index.html on main (developed
-  separately there; not shared). The relevance ranking is a port of the main dashboard's
+  detail drawer were COPIED from the Mondo-usage dashboard (since retired here and moved to
+  oneilsh/aou-on-mondo; not shared). The relevance ranking is a port of the main dashboard's
   CodePanel (dashboard/src/lib/inference.ts `relevance`, λ = 0.6 default).
   Data: ./data/ by default, or ?data=<path>.
 -->
@@ -823,7 +823,7 @@ function diffHTML(n){
 }
 
 /* ============================== DAG engine =============================== */
-// Copied from mondo-usage-dashboard/index.html (main) and adapted: node value = banded
+// Copied from the Mondo-usage dashboard (now in oneilsh/aou-on-mondo) and adapted: node value = banded
 // support; visibility filter = "only nodes with a topic" (strict: hidden nodes are skipped
 // THROUGH, so their topic descendants are still reachable, joined by reachability edges).
 let selected=null;
