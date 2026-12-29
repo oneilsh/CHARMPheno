@@ -1,7 +1,7 @@
 ---
 id: 200
 slug: voi-ranking-validation
-status: planned
+status: running
 model_class: readout
 # NOT A FIT. Re-reads the finished run 0197: a counting pass in the readout
 # (--voi-eval) and the value-of-information (VOI) tables and scores on the workspace VM
@@ -11,7 +11,7 @@ model_class: readout
 
 # 0200 — VOI ranking validation: do the topics rank the facts that separate sibling diseases?
 
-**Status:** planned. **Date:** 2026-12-29. **Run re-read:**
+**Status:** running (step 1 done; the example pick is next). **Date:** 2026-12-29. **Run re-read:**
 [0197](0197-background-corpus-init.md) (the configuration of record; Mondo 2026-06-02).
 **Spec:** [2026-12-29-voi-ranking-validation-design](../superpowers/specs/2026-12-29-voi-ranking-validation-design.md).
 **Plan:** [2026-12-29-voi-ranking-validation-plan](../superpowers/plans/2026-12-29-voi-ranking-validation-plan.md).
@@ -129,3 +129,21 @@ tail -60 "$RUNS_DIR/0200-voi-ranking-validation/job_log.md"
 ## Run log
 
 - 2026-12-29. Planned.
+- 2026-12-29. First launch stopped at the preflight: the scripts-tests Spark fixture
+  passed `-Djava.security.manager=allow`, which the Dataproc image's Java 11 reads as a
+  class name, so the JVM died at startup (no work ran). Fixed in `tests/scripts/conftest.py`
+  (the flag only on Java 12+), e9e8bfe1.
+- 2026-12-29. Step 1 done (`### DONE 0200 (tables)`). Preflight `1 passed`. Pooled counts:
+  - 855 umbrellas; 852 touched by the counting pass (train 14,423,347 count rows on the 25%
+    sample, test 5,836,945).
+  - Test prior: 4,386 sidecar Mondo nodes attested before the index, all at or under a
+    kept node.
+  - Exclusions: 795 of 855 umbrellas have at least one excluded condition code.
+  - Model tables: 578 umbrellas with at least 2 kept members (at least 20 qualifying test
+    patients each) and a profile, 54 of them rare-tagged; 578 tables in each of the four
+    domains. Eligibility (at least 10 candidate facts) is decided at `score`.
+  - Set aside, summed over umbrellas: two or more members positive, train 731,844, test
+    727,975 (incident 98,449); positive only at the umbrella, train 227,514, test 226,917
+    (incident 91,702). Both are large: a patient often carries more than one sibling
+    diagnosis, or only the umbrella's. The qualifying counts they are set aside from come
+    with `score`.
