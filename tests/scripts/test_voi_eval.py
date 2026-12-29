@@ -126,3 +126,81 @@ def test_summary_reports_h1_h2_on_nested_free_pairs():
     bad = [_res(-0.3, 0.1, 0.2, 0.3, nested_free=True) for _ in range(3)]
     assert any("H1" in l and "does not hold" in l for l in ve.summary_lines(bad))
     assert any("majority <= 0.5" in l for l in lines)
+
+
+# --------------------------------------------------------------------------------------
+# Counting pass (row function + Spark)
+# --------------------------------------------------------------------------------------
+
+# Umbrella 1 -> members 2, 3, 4; umbrella 7 -> members 8, 9. Label vectors are fit-width
+# (index 0 the root, index e the engine id e), closure already applied.
+UMBS = {1: [2, 3, 4], 7: [8, 9]}
+
+
+def _label(pos, C=10):
+    y = [0.0] * C
+    for e in pos:
+        y[e] = 1.0
+    return y
+
+
+def test_umb_index_maps_each_member_to_its_umbrella_positions():
+    idx = ve.umb_index(UMBS)
+    assert idx["members"] == {1: [2, 3, 4], 7: [8, 9]}
+    assert idx["by_member"][3] == [(1, 1)]
+    assert idx["by_member"][9] == [(7, 1)]
+
+
+def test_row_keys_single_member_row_emits_facts_and_total():
+    idx = ve.umb_index(UMBS)
+    keys = ve.row_keys(_label([0, 1, 3]), {0: [5, 6], 2: [11]}, idx, None)
+    assert sorted(keys) == sorted([
+        (1, 1, 0, 5, 1), (1, 1, 0, 6, 1), (1, 1, 2, 11, 1), (1, 1, -1, -1, 1)])
+
+
+def test_row_keys_two_member_row_is_set_aside():
+    idx = ve.umb_index(UMBS)
+    assert ve.row_keys(_label([0, 1, 2, 3]), {0: [5]}, idx, None) == []
+    # No member positive: nothing either.
+    assert ve.row_keys(_label([0, 1]), {0: [5]}, idx, None) == []
+
+
+def test_row_keys_incident_is_per_umbrella():
+    idx = ve.umb_index(UMBS)
+    keys = ve.row_keys(_label([0, 1, 4, 7, 8]), {1: [3]}, idx, {1, 4})
+    assert sorted(keys) == sorted([
+        (1, 2, 1, 3, 0), (1, 2, -1, -1, 0),
+        (7, 0, 1, 3, 1), (7, 0, -1, -1, 1)])
+
+
+def test_count_presence_matches_row_keys_on_a_tiny_frame(spark):
+    from pyspark.ml.linalg import Vectors
+    from collections import Counter
+    rows = [
+        (_label([0, 1, 3]), Vectors.sparse(20, [5, 6], [1.0, 2.0]),
+         Vectors.sparse(30, [11], [1.0]), [1]),
+        (_label([0, 1, 3]), Vectors.sparse(20, [5], [1.0]),
+         Vectors.sparse(30, [], []), None),
+        (_label([0, 1, 2, 3, 7, 9]), Vectors.sparse(20, [6], [1.0]),
+         Vectors.sparse(30, [12], [3.0]), [7]),
+        (_label([0]), Vectors.sparse(20, [1], [1.0]), Vectors.sparse(30, [], []), None),
+    ]
+    df = spark.createDataFrame(rows, ["label", "features_0", "features_1", "prior"])
+    out = ve.count_presence(df, UMBS, ["features_0", "features_1"], prior_col="prior")
+    idx = ve.umb_index(UMBS)
+    want_all, want_inc = Counter(), Counter()
+    for y, f0, f1, pr in rows:
+        feats = {0: list(f0.indices), 1: list(f1.indices)}
+        for u, p, d, v, inc in ve.row_keys(y, feats, idx,
+                                           set(pr) if pr is not None else set()):
+            want_all[(u, p, d, v)] += 1
+            want_inc[(u, p, d, v)] += inc
+    got = {(int(u), int(p), int(d), int(v)): (int(a), int(i)) for u, p, d, v, a, i in zip(
+        out["umbrella"], out["member_pos"], out["domain"], out["vocab"],
+        out["n_all"], out["n_incident"])}
+    assert got == {k: (want_all[k], want_inc[k]) for k in want_all}
+    assert got[(1, 1, -1, -1)] == (2, 1)
+    assert got[(7, 1, -1, -1)] == (1, 0)
+    # Train mode (no prior column): every count is incident.
+    tr = ve.count_presence(df, UMBS, ["features_0", "features_1"])
+    assert np.array_equal(tr["n_all"], tr["n_incident"])

@@ -387,6 +387,17 @@ def build_parser() -> argparse.ArgumentParser:
                         "scored on held-out single-positive patients. --acq-adhoc, "
                         "--acq-heads and --acq-tag apply. Writes "
                         "differential[_<tag>].md/.json.")
+    p.add_argument("--voi-eval", action="store_true",
+                   help="VOI ranking validation (spec 2026-12-29), the counting pass: "
+                        "per umbrella (kept node with >= 2 kept children), member x fact "
+                        "patient counts over a training sample and the test split "
+                        "(patients in exactly one member's subtree; test counts also "
+                        "split incident vs prior attestation from the conversion "
+                        "sidecar, --prev-sidecar-uri). Writes "
+                        "voi_eval_counts_{train,test}.npz to the run dir and stops "
+                        "before the transform.")
+    p.add_argument("--voi-eval-train-fraction", type=float, default=0.25,
+                   help="(--voi-eval) share of the train split counted (seed 0)")
     p.add_argument("--prevalence-check", action="store_true",
                    help="Insight 0100: per-node AUC of the saved heads (--acq-heads) "
                         "over all test patients vs with prior-diagnosis patients set "
@@ -1282,6 +1293,21 @@ def main(argv=None) -> int:
                     workup_new_only=not args.diff_workup_all_facts,
                     workup_length_edges=tuple(
                         int(x) for x in args.diff_workup_length_bins.split(",") if x))
+            return 0
+
+        if args.voi_eval:
+            import voi_eval as _ve
+            with _phase("VOI ranking validation: counting pass (train sample + test)"):
+                # The same label-year targets on the fitted node set as --differential;
+                # the train split is sampled first (seed 0), then labelled.
+                _ve.run_counts(
+                    attach_heads_targets(
+                        bundle.train_df.sample(False, float(args.voi_eval_train_fraction),
+                                               seed=0),
+                        model, LABELS_COL, mask_mode=mask_mode),
+                    attach_heads_targets(bundle.test_df, model, LABELS_COL,
+                                         mask_mode=mask_mode),
+                    run_dir, sidecar_uri=args.prev_sidecar_uri)
             return 0
 
         if args.bundle_only:

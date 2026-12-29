@@ -455,7 +455,7 @@ dag-gated-readout: zip cluster-overlay $(WORKSPACE_ENV)
 	    --conf spark.dataproc.listeners= \
 	    $$EXP_CONF_FLAGS \
 	    $(foreach kv,$(DGR_SPARK_CONF),--conf $(kv)) \
-	    --py-files $(SPARK_VI_ZIP),$(CHARMPHENO_ZIP),$(CLUSTER_OVERLAY),$(REPO_ROOT)/analysis/cloud/topic_npmi.py,$(REPO_ROOT)/analysis/cloud/prevalence_check.py,$(REPO_ROOT)/analysis/cloud/framings.py \
+	    --py-files $(SPARK_VI_ZIP),$(CHARMPHENO_ZIP),$(CLUSTER_OVERLAY),$(REPO_ROOT)/analysis/cloud/topic_npmi.py,$(REPO_ROOT)/analysis/cloud/prevalence_check.py,$(REPO_ROOT)/analysis/cloud/framings.py,$(REPO_ROOT)/analysis/cloud/voi_eval.py \
 	    $(REPO_ROOT)/analysis/cloud/dag_gated_readout.py \
 	    --run-dir "$(DGR_RUN_DIR)" \
 	    --cache-uri $(DGR_CACHE_URI) \
