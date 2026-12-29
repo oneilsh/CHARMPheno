@@ -1,0 +1,124 @@
+---
+id: 200
+slug: voi-ranking-validation
+status: planned
+model_class: readout
+# NOT A FIT. Re-reads the finished run 0197: a counting pass in the readout
+# (--voi-eval) and the value-of-information (VOI) tables and scores on the workspace VM
+# (analysis/cloud/voi_eval.py). Pooled counts and medians only; per-umbrella and
+# per-fact files stay in the 0197 run directory.
+---
+
+# 0200 — VOI ranking validation: do the topics rank the facts that separate sibling diseases?
+
+**Status:** planned. **Date:** 2026-12-29. **Run re-read:**
+[0197](0197-background-corpus-init.md) (the configuration of record; Mondo 2026-06-02).
+**Spec:** [2026-12-29-voi-ranking-validation-design](../superpowers/specs/2026-12-29-voi-ranking-validation-design.md).
+**Plan:** [2026-12-29-voi-ranking-validation-plan](../superpowers/plans/2026-12-29-voi-ranking-validation-plan.md).
+**Tools:** [voi_eval.py](../../analysis/cloud/voi_eval.py),
+[dag_gated_readout.py](../../analysis/cloud/dag_gated_readout.py) (`--voi-eval`),
+[exp_0200.sh](../../scripts/jobs/exp_0200.sh).
+
+## Why
+
+The paper's case for the model is interpretability: every disease has a topic that can be
+read. For VOI, that means the model can say, for a group of related diseases, which facts
+separate the members, and which member topics weight each fact. Earlier work on older fits
+(0138, 0167, insight 0105) showed this in a few groups: the tables read clinically, and per
+fact, expected gain tracked realized gain. This experiment tests the model's ranking on
+held-out patients across every qualifying group of run 0197, not only in worked examples.
+
+The claim tested is "the topics recognise what distinguishes sibling diseases", not "the
+model tells a clinician what to order next". Facts in the pre-index record include the
+work-up and treatment that led to a diagnosis, so a correct ranking partly reflects each
+disease's care pattern.
+
+## Design
+
+The spec is normative; in short:
+
+- **Umbrella:** a kept node of 0197's fitted label DAG with at least two kept children
+  (its **members**). A member's profile, per domain, is the evidence-weighted mixture of the
+  topics of the member and its kept descendants.
+- **Model VOI table** (model parameters and training counts only): facts (vocabulary tokens)
+  ranked within a domain (condition, measurement, drug, gene) by expected information gain
+  about which member a patient has. The prior over members comes from the umbrella's
+  qualifying training patients. The presence model uses L = 40, rho = 0.3. Excluded facts:
+  the condition codes in 0197's code map (`code_map.tsv`) that attest the umbrella or any
+  node below it.
+- **Qualifying patients:** label-year labels (closure on the fitted node set) in exactly
+  one member's subtree, counted on a 25% sample of the training split and on the whole test
+  split. Primary population: all of them. Secondary: incident at the umbrella, meaning no
+  attestation of the umbrella or any Mondo descendant before the index (whole-history rule
+  from the conversion sidecar).
+- **Held-out information of a fact:** the Miller–Madow-corrected mutual information (bits)
+  between fact presence and member among the umbrella's qualifying test patients.
+- **Thresholds (fixed before any result is read):** a member is kept with at least 20
+  qualifying test patients; a candidate fact is present in at least 20 and absent in at least
+  20 of them; an (umbrella, domain) pair is eligible with at least 2 kept members and at least
+  10 candidate facts.
+- **Measures per pair:** Spearman between model EIG and held-out information over the
+  candidates; mean held-out information of the model's top 5 and top 10 facts against random
+  (all candidates), frequency (top facts by training presence) and the oracle (top facts by
+  held-out information).
+- **Build order:** `voi_eval.py tables` writes the model tables first; it reads the training
+  counts and the test member totals only, never a test fact count. The maintainer picks two
+  or three worked-example umbrellas from those tables (one a gene contrast: the umbrella above
+  one of [0199](0199-gene-profile-recovery.md)'s rare nodes whose top gene is Mondo-linked).
+  Only then does `voi_eval.py score` read the test facts.
+- **Gene example rule:** if no gene fact of the picked umbrella clears the candidate floor,
+  its gene table is shown as model-only, labelled "not validated", with no held-out numbers.
+  No threshold is relaxed.
+
+## Pre-registered
+
+Read on the non-nested pairs: eligible (umbrella, domain) pairs whose umbrella has no
+eligible umbrella below it. Reported per population and per domain, by majority share
+(≤ 0.5, 0.5–0.8, > 0.8) and for rare-tagged umbrellas.
+
+- **H1:** median Spearman > 0, and model top-5 above random in most eligible umbrellas.
+- **H2:** model top-5 above frequency in most eligible umbrellas. This is the test that the
+  topics know the contrast, not just what is common.
+
+Both are reported whatever the outcome. If H1 holds and H2 does not, the claim narrows to
+"the topics know which facts are informative in a group" without "beyond frequency".
+
+## Run
+
+Readout only. Needs the 0197 run directory with `### DONE 0197` in its job log and
+`conversion_sidecar.json`. On a fresh cluster the readout rebuilds the bundle
+(`case-finding-cache MISS`). Outputs in the 0197 run directory:
+`voi_eval_counts_train.npz`, `voi_eval_counts_test.npz`, `voi_model_tables.tsv`, then (after
+the pick) `voi_scores.tsv` and `voi_examples.md`. All workspace-internal.
+
+Step 1, on the cluster: the counting pass and the model tables. The job stops there.
+
+```bash
+cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
+export RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+mkdir -p "$RUNS_DIR/0200-voi-ranking-validation"
+L="$RUNS_DIR/0200-voi-ranking-validation/job_log.md"
+nohup bash scripts/jobs/exp_0200.sh > "$L" 2>&1 &
+sleep 5; ls -la "$L"; tail -f "$L"
+```
+
+Step 2, the pick: the maintainer reads
+`$RUNS_DIR/0197-background-corpus-init/voi_model_tables.tsv` and writes the two or three
+worked-example umbrellas (Mondo ids) to a TSV with an `umbrella` column, in the 0200 run
+directory.
+
+Step 3, held-out scores (no Spark; on the VM or the cluster):
+
+```bash
+cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
+export RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+PYTHONPATH=charmpheno python3 analysis/cloud/voi_eval.py score \
+  "$RUNS_DIR/0197-background-corpus-init" \
+  --examples "$RUNS_DIR/0200-voi-ranking-validation/examples.tsv" \
+  >> "$RUNS_DIR/0200-voi-ranking-validation/job_log.md" 2>&1
+tail -60 "$RUNS_DIR/0200-voi-ranking-validation/job_log.md"
+```
+
+## Run log
+
+- 2026-12-29. Planned.

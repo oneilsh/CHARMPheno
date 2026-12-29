@@ -204,3 +204,159 @@ def test_count_presence_matches_row_keys_on_a_tiny_frame(spark):
     # Train mode (no prior column): every count is incident.
     tr = ve.count_presence(df, UMBS, ["features_0", "features_1"])
     assert np.array_equal(tr["n_all"], tr["n_incident"])
+
+
+# --------------------------------------------------------------------------------------
+# VM subcommands: `tables` (model only) and `score` (held-out)
+# --------------------------------------------------------------------------------------
+
+# Same tree as NODE_SET, with Mondo curies: A(1) -> B(2), C(3), D(4); E(5) under B.
+RUN_NODES = ["MONDO:0000001", "MONDO:0000002", "MONDO:0000003", "MONDO:0000004",
+             "MONDO:0000005"]
+RUN_NODE_SET = {
+    "nodes": RUN_NODES,
+    "parents": [[RUN_NODES[0], []], [RUN_NODES[1], [RUN_NODES[0]]],
+                [RUN_NODES[2], [RUN_NODES[0]]], [RUN_NODES[3], [RUN_NODES[0]]],
+                [RUN_NODES[4], [RUN_NODES[1]]]],
+    "support": [[n, 9] for n in RUN_NODES],
+}
+
+
+def _fake_ctx(dom_names, V=(14, 12)):
+    from types import SimpleNamespace
+    rng = np.random.default_rng(0)
+    lams = [rng.uniform(0.5, 5.0, size=(6, v)) for v in V]   # 1 background + 5 nodes
+    return SimpleNamespace(
+        lams=lams, sh={"evidence": np.ones(6)}, n_bg=1,
+        own_idx={1: [13], 2: [12]}, block={e: [e] for e in range(1, 6)},
+        code_name=lambda d, v: f"fact-d{d}-v{v}", dom_names=list(dom_names))
+
+
+def _synthetic_run(tmp_path, *, low_domain1=False, V=(14, 12)):
+    """Run dir with label_dag.json and the two count files. Umbrella 1, members
+    B (pos 0), C (pos 1), D (pos 2); D has 5 test patients so it is dropped."""
+    import json
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "label_dag.json").write_text(json.dumps({"node_set": RUN_NODE_SET}))
+    rng = np.random.default_rng(1)
+    for split, totals, inc_frac in (("train", (300, 100, 3), 1.0),
+                                    ("test", (200, 100, 5), 0.5)):
+        rows = []
+        for pos, tot in enumerate(totals):
+            rows.append((1, pos, -1, -1, tot, int(tot * inc_frac)))
+            if pos == 2:
+                continue
+            for d, v_n in enumerate(V):
+                for v in range(v_n):
+                    if d == 1 and low_domain1:
+                        n = 3
+                    else:
+                        n = int(rng.integers(int(0.2 * tot), int(0.8 * tot)))
+                    rows.append((1, pos, d, v, n, int(n * inc_frac)))
+        a = np.array(rows, dtype=np.int64)
+        np.savez_compressed(run / ve.COUNT_FILES[split],
+                            umbrella=a[:, 0].astype(np.int32),
+                            member_pos=a[:, 1].astype(np.int32),
+                            domain=a[:, 2].astype(np.int32),
+                            vocab=a[:, 3].astype(np.int32),
+                            n_all=a[:, 4], n_incident=a[:, 5])
+    return run
+
+
+def _patch_vm(monkeypatch, dom_names):
+    monkeypatch.setattr(ve, "_context", lambda run: _fake_ctx(dom_names))
+    monkeypatch.setattr(ve, "_mondo_info", lambda version, cache: (
+        {RUN_NODES[0]}, {n: f"name {n[-1]}" for n in RUN_NODES}))
+
+
+def test_tables_never_reads_test_fact_counts(tmp_path, monkeypatch, capsys):
+    run = _synthetic_run(tmp_path)
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    real = ve._load_counts
+    calls = []
+
+    def guarded(path, totals_only=False):
+        calls.append((Path(path).name, totals_only))
+        if Path(path).name == ve.COUNT_FILES["test"] and not totals_only:
+            raise AssertionError("tables read the test fact rows")
+        out = real(path, totals_only=totals_only)
+        if totals_only:
+            assert (out["domain"] == -1).all()
+        return out
+
+    monkeypatch.setattr(ve, "_load_counts", guarded)
+    assert ve.main(["tables", str(run)]) == 0
+    assert (ve.COUNT_FILES["test"], True) in calls
+    lines = (run / "voi_model_tables.tsv").read_text().splitlines()
+    head = lines[0].split("\t")
+    for col in ("umbrella", "name", "domain", "rank", "fact", "eig", "favoured"):
+        assert col in head
+    body = [dict(zip(head, l.split("\t"))) for l in lines[1:]]
+    assert {r["domain"] for r in body} == {"condition", "measurement"}
+    assert all(int(r["rank"]) <= 15 for r in body)
+    # the umbrella's and the members' attestation codes are never candidates
+    assert not any(r["domain"] == "condition" and r["vocab"] in ("12", "13")
+                   for r in body)
+    out = capsys.readouterr().out
+    assert "MONDO:" not in out and "name " not in out     # pooled print only
+
+
+def test_score_requires_examples_choice(tmp_path, monkeypatch):
+    import pytest
+    run = _synthetic_run(tmp_path)
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    with pytest.raises(SystemExit):
+        ve.main(["score", str(run)])
+
+
+def test_score_end_to_end_on_a_synthetic_run(tmp_path, monkeypatch, capsys):
+    run = _synthetic_run(tmp_path)
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    assert ve.main(["score", str(run), "--no-examples"]) == 0
+    out = capsys.readouterr().out
+    assert "H1" in out and "H2" in out
+    assert "MONDO:" not in out and "name " not in out
+    lines = (run / "voi_scores.tsv").read_text().splitlines()
+    head = lines[0].split("\t")
+    body = [dict(zip(head, l.split("\t"))) for l in lines[1:]]
+    assert {(r["population"], r["domain"]) for r in body} == {
+        ("all", "condition"), ("all", "measurement"),
+        ("incident", "condition"), ("incident", "measurement")}
+    assert all(r["eligible"] == "1" and r["n_members"] == "2" for r in body)
+    # majority among kept members B (200) and C (100); incident 100 / 150 too
+    assert all(abs(float(r["majority"]) - 2 / 3) < 1e-3 for r in body)
+    assert all(r["rare"] == "1" and r["nested_free"] == "1" for r in body)
+    assert not (run / "voi_examples.md").exists()
+
+
+def test_score_examples_gene_rule_model_only(tmp_path, monkeypatch, capsys):
+    run = _synthetic_run(tmp_path, low_domain1=True)
+    _patch_vm(monkeypatch, ["condition", "gene"])
+    ex = tmp_path / "examples.tsv"
+    ex.write_text("# picked from the model tables\numbrella\tnote\n"
+                  f"{RUN_NODES[0]}\tgene example\nMONDO:0009999\tnot an umbrella\n")
+    assert ve.main(["score", str(run), "--examples", str(ex)]) == 0
+    md = (run / "voi_examples.md").read_text()
+    assert "name 1" in md
+    cond, gene = md.split("### gene", 1)
+    assert "model-only, not validated" in gene
+    assert "model-only, not validated" not in cond
+    assert "fact-d0-v" in cond and "fact-d1-v" in gene
+    assert "MONDO:0009999" in md and "not an umbrella" in md
+    out = capsys.readouterr().out
+    assert "MONDO:" not in out
+
+
+def test_tables_refuses_engine_ids_that_disagree_with_the_manifest(tmp_path, monkeypatch):
+    import json
+    import pytest
+    run = _synthetic_run(tmp_path)
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    good = {str(i + 1): i + 1 for i in range(5)}
+    (run / "manifest.json").write_text(json.dumps({"corpus_manifest": {"int2cid": good}}))
+    assert ve.main(["tables", str(run)]) == 0
+    bad = dict(good, **{"2": 3, "3": 2})
+    (run / "manifest.json").write_text(json.dumps({"corpus_manifest": {"int2cid": bad}}))
+    with pytest.raises(SystemExit):
+        ve.main(["tables", str(run)])

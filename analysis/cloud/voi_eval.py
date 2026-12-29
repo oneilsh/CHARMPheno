@@ -1,9 +1,10 @@
 """Held-out validation of the code-level VOI ranking across umbrellas (spec
 docs/superpowers/specs/2026-12-29-voi-ranking-validation-design.md).
 
-This module holds the model side: which nodes are umbrellas, which topics describe a
-member, and the model's expected-information-gain (EIG) table. Later pieces (the Spark
-counting pass, scoring, the CLI) extend it. The profile/presence/EIG arithmetic is
+This module holds the model side (which nodes are umbrellas, which topics describe a
+member, the model's expected-information-gain (EIG) table), the held-out scoring, the
+Spark counting pass (the readout's `--voi-eval` mode) and the workspace-VM CLI
+(`tables`, then `score`; see the block above `main`). The profile/presence/EIG arithmetic is
 reused from `voi_tables` (Nelson 2005 expected information gain); nothing here changes it.
 
 Why each piece has the shape it has
@@ -37,7 +38,7 @@ import numpy as np
 
 __all__ = ["umbrella_members", "subtree", "model_table", "exclusions",
            "empirical_mi", "score_pair", "kept_members", "nested_free", "summary_lines",
-           "umb_index", "row_keys", "count_presence", "run_counts"]
+           "umb_index", "row_keys", "count_presence", "run_counts", "main"]
 
 FACT_FLOOR = 20     # a fact needs >= 20 members-patients with it and >= 20 without (egress floor)
 MEMBER_FLOOR = 20   # a member needs >= 20 held-out patients to count
@@ -450,3 +451,413 @@ def run_counts(train_df, test_df, run_dir, *, sidecar_uri=None):
                   f"{path.name}", flush=True)
     finally:
         pairs.unpersist()
+
+
+# --------------------------------------------------------------------------------------
+# VM subcommands: `tables` (model only) and `score` (held-out), on the workspace VM
+# --------------------------------------------------------------------------------------
+#
+#   PYTHONPATH=charmpheno python3 analysis/cloud/voi_eval.py tables <run>
+#   PYTHONPATH=charmpheno python3 analysis/cloud/voi_eval.py score <run> \
+#       (--examples picked.tsv | --no-examples)
+#
+# Build order (spec, "Build order and worked examples"): `tables` reads model parameters,
+# the label DAG, the TRAINING counts and the test member totals (patient counts per
+# member, needed to drop members under the floor); never a test fact row. The maintainer
+# picks the worked examples from its output; only then does `score` read the test facts.
+
+TOP_TABLE = 15      # rows per (umbrella, domain) in voi_model_tables.tsv
+TOP_EXAMPLE = 10    # rows per domain in a worked example
+POPULATIONS = ("all", "incident")
+
+
+def _load_counts(path, totals_only=False):
+    """One count file (`count_presence` arrays) as a dict of numpy arrays.
+
+    `totals_only` keeps the member-total rows (`domain == -1`) and drops every fact row
+    before anything else sees them: `tables` reads the test file this way, so the model
+    tables cannot depend on held-out facts. The only `np.load` of a count file.
+    """
+    with np.load(path) as z:
+        arr = {k: np.asarray(z[k]) for k in z.files}
+    if totals_only:
+        keep = arr["domain"] == -1
+        arr = {k: v[keep] for k, v in arr.items()}
+    return arr
+
+
+def _context(run):
+    """The `voi_tables` context of a finished run (lambda per domain, evidence, blocks,
+    attestation-code vocab indices, fact names). A seam the tests replace."""
+    import voi_tables as vt
+    run = Path(run)
+    bm, cm, nm = run / "bundle_meta.json", run / "code_map.tsv", run / "concept_names.csv"
+    if not cm.exists():
+        raise SystemExit("[voi-eval] needs <run>/code_map.tsv (the attestation codes "
+                         "excluded from the candidate facts)")
+    return vt.load_voi_context(run, bundle_meta_path=str(bm) if bm.exists() else None,
+                               own_codes_path=str(cm),
+                               names_path=str(nm) if nm.exists() else None)
+
+
+def _mondo_info(version, cache):
+    """(rare-tagged Mondo curies, {curie: name}) of a release. A seam the tests replace."""
+    from aou_mondo.ontology import load_mondo
+    from eval_sets import mondo_tags
+    m = load_mondo(version, cache)
+    return mondo_tags(m.nodes_df, m.edges_df)[0], m.label_of
+
+
+def _totals(arr, col):
+    """{(umbrella, member_pos): count} from the member-total rows."""
+    t = arr["domain"] == -1
+    return {(int(u), int(p)): int(n) for u, p, n in
+            zip(arr["umbrella"][t], arr["member_pos"][t], arr[col][t])}
+
+
+class _FactIndex:
+    """Row lookup by (umbrella, domain) into a count file's fact rows, built once."""
+
+    def __init__(self, arr):
+        self.arr = arr
+        key = arr["umbrella"].astype(np.int64) * 64 + (arr["domain"].astype(np.int64) + 1)
+        self.order = np.argsort(key, kind="stable")
+        ks = key[self.order]
+        self.keys, self.starts = np.unique(ks, return_index=True)
+        self.ends = np.append(self.starts[1:], len(ks))
+
+    def matrix(self, u, d, positions, V, col):
+        """(len(positions), V) patient counts; row i = member at `positions[i]`."""
+        out = np.zeros((len(positions), V), dtype=np.float64)
+        i = np.searchsorted(self.keys, int(u) * 64 + int(d) + 1)
+        if i >= len(self.keys) or self.keys[i] != int(u) * 64 + int(d) + 1:
+            return out
+        rows = self.order[self.starts[i]:self.ends[i]]
+        mp = self.arr["member_pos"][rows].astype(np.int64)
+        vv = self.arr["vocab"][rows].astype(np.int64)
+        nn = self.arr[col][rows]
+        # Vectorised (the files hold millions of rows): member position -> output row
+        # through a lookup table; keys are unique, so plain assignment is exact.
+        lut = np.full(max(int(mp.max()), max(positions)) + 1, -1, dtype=np.int64)
+        lut[np.asarray(positions, dtype=np.int64)] = np.arange(len(positions))
+        r = lut[mp]
+        ok = (r >= 0) & (vv >= 0) & (vv < V)
+        out[r[ok], vv[ok]] = nn[ok]
+        return out
+
+
+def _model_tables(ctx, node_set, train_tot, test_tot):
+    """{(umbrella, domain): model_table output} for every umbrella with >= 2 kept members
+    (>= 20 test patients, `kept_members`) that have a profile. The prior is the kept
+    members' qualifying TRAINING patients; excluded facts are the domain-0 attestation
+    codes of every node in the umbrella's subtree."""
+    umbs, sub = umbrella_members(node_set), subtree(node_set)
+    out = {}
+    for u, members in sorted(umbs.items()):
+        tt = {m: test_tot.get((u, pos), 0) for pos, m in enumerate(members)}
+        kept = kept_members(tt)
+        if len(kept) < 2:
+            continue
+        pos_of = {m: pos for pos, m in enumerate(members)}
+        prior = {m: train_tot.get((u, pos_of[m]), 0) for m in kept}
+        excl0 = exclusions(ctx.own_idx, sub[u])
+        for d, lam in enumerate(ctx.lams):
+            try:
+                tab = model_table(lam, ctx.sh["evidence"], ctx.n_bg, ctx.block, kept,
+                                  prior, excl0 if d == 0 else set(), subtrees=sub)
+            except ValueError:
+                continue
+            tab["positions"] = [pos_of[m] for m in tab["members"]]
+            out[(u, d)] = tab
+    return out
+
+
+def _topic_behind(ctx, sub, d, member, v):
+    """The topic of `member`'s subtree that puts the most of its domain-d mass on fact v."""
+    topics = sorted({int(t) for n in sub[member] for t in ctx.block.get(n, ())})
+    if not topics:
+        return None
+    lam = np.asarray(ctx.lams[d])[topics]
+    beta = lam[:, v] / lam.sum(axis=1)
+    return topics[int(np.argmax(beta))]
+
+
+def _ranked(eig, k):
+    """Top-k fact indices by EIG, excluded (-inf) facts skipped."""
+    order = np.argsort(-eig, kind="mergesort")
+    return [int(v) for v in order[:k] if np.isfinite(eig[v])]
+
+
+def _check_engine_ids(run, node_set):
+    """Engine id = 1 + index in `label_dag.json`'s node list here; the topic blocks of
+    `voi_tables` come from the manifest's `int2cid`. Refuse a run where they disagree
+    (a mismatch would silently attach every member to another node's topics)."""
+    mp = Path(run) / "manifest.json"
+    if not mp.exists():
+        return
+    i2c = (json.loads(mp.read_text()).get("corpus_manifest") or {}).get("int2cid") or {}
+    i2c = {int(k): int(v) for k, v in i2c.items()}
+    bad = 0
+    for i, c in enumerate(node_set["nodes"]):
+        c = str(c)
+        if c.startswith("MONDO:") and (i + 1) in i2c and i2c[i + 1] != int(c[6:]):
+            bad += 1
+    if bad:
+        raise SystemExit(f"[voi-eval] {bad} kept nodes have a different engine id in "
+                         "label_dag.json and manifest.json")
+
+
+def _clean(x):
+    """A name safe in a TSV cell and a markdown table cell."""
+    return str(x).replace("\t", " ").replace("|", "/")
+
+
+def _setup(run, mondo_version, mondo_cache):
+    run = Path(run)
+    node_set = json.loads((run / "label_dag.json").read_text())["node_set"]
+    _check_engine_ids(run, node_set)
+    ctx = _context(run)
+    rare, label_of = _mondo_info(mondo_version, mondo_cache)
+    label_of = {k: _clean(v) for k, v in label_of.items()}
+    curie = {i + 1: str(c) for i, c in enumerate(node_set["nodes"])}
+    train = _load_counts(run / COUNT_FILES["train"])
+    test_tot = _totals(_load_counts(run / COUNT_FILES["test"], totals_only=True), "n_all")
+    tables = _model_tables(ctx, node_set, _totals(train, "n_all"), test_tot)
+    return run, node_set, ctx, rare, label_of, curie, train, tables
+
+
+def _dom_name(ctx, d):
+    return str(ctx.dom_names[d]) if d < len(ctx.dom_names) else f"dom{d}"
+
+
+def cmd_tables(run, mondo_version, mondo_cache):
+    """Write voi_model_tables.tsv (top 15 per (umbrella, domain)); print pooled counts."""
+    run, node_set, ctx, rare, label_of, curie, _, tables = _setup(
+        run, mondo_version, mondo_cache)
+    sub = subtree(node_set)
+    umbs = umbrella_members(node_set)
+    path = run / "voi_model_tables.tsv"
+    with open(path, "w") as fh:
+        fh.write("umbrella\tname\trare\tn_members\tdomain\trank\tvocab\tfact\teig\t"
+                 "favoured\tfavoured_name\tprior_favoured\ttopic\n")
+        for (u, d), tab in sorted(tables.items()):
+            for r, v in enumerate(_ranked(tab["eig"], TOP_TABLE), 1):
+                f = int(tab["favoured"][v])
+                m = tab["members"][f]
+                fh.write(f"{curie[u]}\t{label_of.get(curie[u], '')}\t"
+                         f"{int(curie[u] in rare)}\t{len(tab['members'])}\t"
+                         f"{_dom_name(ctx, d)}\t{r}\t{v}\t{_clean(ctx.code_name(d, v))}\t"
+                         f"{tab['eig'][v]:.5f}\t{curie[m]}\t{label_of.get(curie[m], '')}\t"
+                         f"{tab['prior'][f]:.3f}\t{_topic_behind(ctx, sub, d, m, v)}\n")
+    us = {u for u, _ in tables}
+    print(f"# VOI model tables: {run.name}. Counts only.")
+    print(f"umbrellas (kept nodes with >= 2 kept children): {len(umbs)}")
+    print(f"  with >= 2 kept members (>= {MEMBER_FLOOR} test patients each) and a "
+          f"profile: {len(us)} (rare-tagged {sum(curie[u] in rare for u in us)})")
+    for d in range(len(ctx.lams)):
+        print(f"  (umbrella, {_dom_name(ctx, d)}) pairs with a table: "
+              f"{sum(1 for _, dd in tables if dd == d)}")
+    print(f"per-pair top {TOP_TABLE} -> {path} (workspace-internal)")
+    return 0
+
+
+def _score_all(ctx, node_set, rare, curie, train, test, tables):
+    """Per (umbrella, domain, population): the record `summary_lines` reads, plus counts.
+
+    Both populations use the SAME model table (EIG from model parameters and the training
+    prior) and the same training arrays; for the incident population the members kept
+    and the eligibility are recomputed on the incident test totals (members of the
+    table with >= 20 incident patients; fewer than 2 -> not scored). `majority` is the
+    largest scored member's share of the scored members' patients in that population.
+    """
+    tr_idx, te_idx = _FactIndex(train), _FactIndex(test)
+    recs, n_reduced = [], 0
+    for pop in POPULATIONS:
+        col = "n_all" if pop == "all" else "n_incident"
+        te_tot = _totals(test, col)
+        for (u, d), tab in sorted(tables.items()):
+            V = len(tab["eig"])
+            keep = [i for i, p in enumerate(tab["positions"])
+                    if te_tot.get((u, p), 0) >= MEMBER_FLOOR]
+            if len(keep) < 2:
+                continue
+            n_reduced += len(keep) < len(tab["positions"])
+            pos = [tab["positions"][i] for i in keep]
+            totals = np.array([te_tot.get((u, p), 0) for p in pos], dtype=np.float64)
+            s = score_pair(tab["eig"], te_idx.matrix(u, d, pos, V, col), totals,
+                           tr_idx.matrix(u, d, pos, V, "n_all"))
+            s.update(umbrella=u, d=d, domain=_dom_name(ctx, d), population=pop,
+                     n_members=len(pos), majority=float(totals.max() / totals.sum()),
+                     rare=curie[u] in rare, nested_free=False)
+            recs.append(s)
+    sub = subtree(node_set)
+    for pop in POPULATIONS:
+        for d in range(len(ctx.lams)):
+            el = {r["umbrella"] for r in recs
+                  if r["population"] == pop and r["d"] == d and r["eligible"]}
+            free = nested_free(el, sub)
+            for r in recs:
+                if r["population"] == pop and r["d"] == d and r["umbrella"] in free:
+                    r["nested_free"] = True
+    return recs, n_reduced
+
+
+SCORE_COLS = ("n_cand", "spearman", "model_5", "random_5", "freq_5", "oracle_5",
+              "model_10", "random_10", "freq_10", "oracle_10")
+
+
+def _write_scores(path, recs, curie, label_of):
+    with open(path, "w") as fh:
+        fh.write("umbrella\tname\tpopulation\tdomain\tn_members\tmajority\trare\t"
+                 "eligible\tnested_free\t" + "\t".join(SCORE_COLS) + "\n")
+        for r in recs:
+            c = curie[r["umbrella"]]
+            vals = [str(r["n_cand"])] + [f"{r[k]:.5f}" for k in SCORE_COLS[1:]]
+            fh.write(f"{c}\t{label_of.get(c, '')}\t{r['population']}\t{r['domain']}\t"
+                     f"{r['n_members']}\t{r['majority']:.3f}\t{int(r['rare'])}\t"
+                     f"{int(r['eligible'])}\t{int(r['nested_free'])}\t"
+                     + "\t".join(vals) + "\n")
+
+
+def _read_examples(path):
+    """Umbrella curies from a TSV with an `umbrella` column (header line; '#' comments)."""
+    lines = [l.rstrip("\n") for l in Path(path).read_text().splitlines()
+             if l.strip() and not l.lstrip().startswith("#")]
+    if not lines:
+        return []
+    head = lines[0].split("\t")
+    if "umbrella" not in head:
+        raise SystemExit(f"[voi-eval] {path}: no 'umbrella' column in the header")
+    i = head.index("umbrella")
+    return [l.split("\t")[i].strip() for l in lines[1:] if len(l.split("\t")) > i]
+
+
+def _example_md(ctx, node_set, curie, label_of, test, tables, picks):
+    """Markdown for the worked examples (workspace-internal).
+
+    Per picked umbrella and domain: the model's top 10 facts with EIG, the favoured
+    member, the topic behind it, and the fact's empirical information in the umbrella's
+    qualifying test patients (all population). A fact that does not clear the candidate
+    floor (>= 20 test patients with it and >= 20 without) gets no held-out number; a
+    domain where NO fact clears the floor is shown as model-only, not validated (the
+    spec's gene rule; no threshold is relaxed). `cells >= 20` says whether every
+    member x present/absent cell holds >= 20 patients: only those rows may be published.
+    """
+    sub = subtree(node_set)
+    by_curie = {c: e for e, c in curie.items()}
+    te_idx, te_tot = _FactIndex(test), _totals(test, "n_all")
+    out = ["# VOI worked examples (workspace-internal; publish only rows with "
+           "cells >= 20 = yes)", ""]
+    for c in picks:
+        u = by_curie.get(c)
+        doms = sorted(d for uu, d in tables if uu == u) if u is not None else []
+        out.append(f"## {c} {label_of.get(c, '')}".rstrip())
+        out.append("")
+        if not doms:
+            out += ["No model table: not an umbrella with >= 2 kept members.", ""]
+            continue
+        for d in doms:
+            tab = tables[(u, d)]
+            pos = tab["positions"]
+            V = len(tab["eig"])
+            totals = np.array([te_tot.get((u, p), 0) for p in pos], dtype=np.float64)
+            present = te_idx.matrix(u, d, pos, V, "n_all")
+            n_with = present.sum(axis=0)
+            clears = (n_with >= FACT_FLOOR) & (totals.sum() - n_with >= FACT_FLOOR)
+            n_cand = int((clears & np.isfinite(tab["eig"])).sum())
+            mem = ", ".join(f"{label_of.get(curie[m], curie[m])} (prior {p:.2f}, "
+                            f"{int(t)} test patients)"
+                            for m, p, t in zip(tab["members"], tab["prior"], totals))
+            out.append(f"### {_dom_name(ctx, d)}")
+            out.append("")
+            out.append(f"Members: {mem}.")
+            validated = n_cand > 0
+            if not validated:
+                out += ["", "**model-only, not validated**: no fact of this domain clears "
+                        f"the candidate floor ({FACT_FLOOR} with, {FACT_FLOOR} without).", "",
+                        "| rank | fact | EIG | favoured member | topic |",
+                        "|--:|---|--:|---|---|"]
+            else:
+                note = ("" if n_cand >= MIN_CANDIDATES else
+                        f" Pair not eligible ({n_cand} candidates < {MIN_CANDIDATES}).")
+                out += ["", f"{n_cand} facts clear the candidate floor.{note}", "",
+                        "| rank | fact | EIG | favoured member | topic | empirical MI (bits) "
+                        "| cells >= 20 |", "|--:|---|--:|---|---|--:|---|"]
+            for r, v in enumerate(_ranked(tab["eig"], TOP_EXAMPLE), 1):
+                m = tab["members"][int(tab["favoured"][v])]
+                t = _topic_behind(ctx, sub, d, m, v)
+                owner = next((e for e, ts in ctx.block.items() if t in ts), None)
+                tname = (f"T{t} ({label_of.get(curie.get(owner, ''), '')})"
+                         if t is not None else "")
+                row = (f"| {r} | {_clean(ctx.code_name(d, v))} | {tab['eig'][v]:.4f} | "
+                       f"{label_of.get(curie[m], curie[m])} | {tname} |")
+                if validated:
+                    if clears[v]:
+                        mi = empirical_mi(present[:, v], totals)
+                        cells = bool((present[:, v] >= FACT_FLOOR).all()
+                                     and (totals - present[:, v] >= FACT_FLOOR).all())
+                        row += f" {mi:.4f} | {'yes' if cells else 'no'} |"
+                    else:
+                        row += " below floor | no |"
+                out.append(row)
+            out.append("")
+    return "\n".join(out) + "\n"
+
+
+def cmd_score(run, examples, mondo_version, mondo_cache):
+    """Score every (umbrella, domain) on both populations; write voi_scores.tsv and,
+    with picks, voi_examples.md; print pooled counts and `summary_lines`."""
+    run, node_set, ctx, rare, label_of, curie, train, tables = _setup(
+        run, mondo_version, mondo_cache)
+    test = _load_counts(run / COUNT_FILES["test"])
+    recs, n_reduced = _score_all(ctx, node_set, rare, curie, train, test, tables)
+    path = run / "voi_scores.tsv"
+    _write_scores(path, recs, curie, label_of)
+    print(f"# VOI ranking validation: {run.name}. Counts and medians only.")
+    for pop in POPULATIONS:
+        rs = [r for r in recs if r["population"] == pop]
+        el = [r for r in rs if r["eligible"]]
+        us = {r["umbrella"] for r in el}
+        print(f"[{pop}] (umbrella, domain) pairs scored (>= 2 kept members): {len(rs)}; "
+              f"eligible (>= {MIN_CANDIDATES} candidate facts): {len(el)} over {len(us)} "
+              f"umbrellas (rare-tagged {sum(curie[u] in rare for u in us)}); nested-free "
+              f"{sum(r['nested_free'] for r in el)}")
+    print(f"[incident] pairs scored on fewer members than the model table: {n_reduced}")
+    print("\n".join(summary_lines([r for r in recs if r["eligible"]])))
+    print(f"per-pair scores -> {path} (workspace-internal)")
+    if examples is not None:
+        picks = _read_examples(examples)
+        ex = run / "voi_examples.md"
+        ex.write_text(_example_md(ctx, node_set, curie, label_of, test, tables, picks))
+        print(f"worked examples: {len(picks)} umbrellas -> {ex} (workspace-internal)")
+    else:
+        print("worked examples: none requested (--no-examples)")
+    return 0
+
+
+def main(argv=None):
+    import argparse
+    p = argparse.ArgumentParser(
+        description="VOI ranking validation on the workspace VM (spec 2026-12-29): "
+                    "`tables` (model only), then `score` (held-out).")
+    sp = p.add_subparsers(dest="cmd", required=True)
+    for name in ("tables", "score"):
+        s = sp.add_parser(name)
+        s.add_argument("run", type=Path, help="the fitted run dir with the count files")
+        s.add_argument("--mondo-version", default="2026-06-02")
+        s.add_argument("--mondo-cache", default="data/mondo")
+        if name == "score":
+            g = s.add_mutually_exclusive_group(required=True)
+            g.add_argument("--examples", type=Path,
+                           help="TSV with an 'umbrella' column (Mondo curies), picked "
+                                "from voi_model_tables.tsv before scoring")
+            g.add_argument("--no-examples", action="store_true")
+    a = p.parse_args(argv)
+    if a.cmd == "tables":
+        return cmd_tables(a.run, a.mondo_version, a.mondo_cache)
+    return cmd_score(a.run, a.examples, a.mondo_version, a.mondo_cache)
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())
