@@ -112,7 +112,7 @@ Step 3, held-out scores (no Spark; on the VM or the cluster):
 ```bash
 cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
 export RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
-PYTHONPATH=charmpheno python3 analysis/cloud/voi_eval.py score \
+PYTHONPATH=.:spark-vi:charmpheno:analysis/cloud python3 analysis/cloud/voi_eval.py score \
   "$RUNS_DIR/0197-background-corpus-init" \
   --examples "$RUNS_DIR/0200-voi-ranking-validation/examples.tsv" \
   >> "$RUNS_DIR/0200-voi-ranking-validation/job_log.md" 2>&1

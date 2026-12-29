@@ -37,10 +37,10 @@ done
 grep -F '[voi-eval]' "$log" | cut -c1-200 || echo "WARN: no [voi-eval] lines in $log"
 
 echo "### Model-only VOI tables (train counts + test member totals; no test facts)"
-PYTHONPATH=charmpheno python3 analysis/cloud/voi_eval.py tables "$B" ||
+python3 analysis/cloud/voi_eval.py tables "$B" ||
   { echo "FAILED: voi_eval.py tables" >&2; exit 1; }
 
 echo "### Next (after the maintainer picks 2-3 worked examples from $B/voi_model_tables.tsv"
 echo "### into a TSV with an 'umbrella' column, one of them the gene example):"
-echo "PYTHONPATH=charmpheno python3 analysis/cloud/voi_eval.py score \"$B\" --examples <picked.tsv> >> \"$run/job_log.md\" 2>&1"
+echo "PYTHONPATH=.:spark-vi:charmpheno:analysis/cloud python3 analysis/cloud/voi_eval.py score \"$B\" --examples <picked.tsv> >> \"$run/job_log.md\" 2>&1"
 echo "### DONE 0200 (tables)"

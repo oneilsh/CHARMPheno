@@ -335,7 +335,7 @@ def test_score_examples_gene_rule_model_only(tmp_path, monkeypatch, capsys):
     _patch_vm(monkeypatch, ["condition", "gene"])
     ex = tmp_path / "examples.tsv"
     ex.write_text("# picked from the model tables\numbrella\tnote\n"
-                  f"{RUN_NODES[0]}\tgene example\nMONDO:0009999\tnot an umbrella\n")
+                  f"{RUN_NODES[0]}\tgene example\n{RUN_NODES[2]}\tnot an umbrella\n")
     assert ve.main(["score", str(run), "--examples", str(ex)]) == 0
     md = (run / "voi_examples.md").read_text()
     assert "name 1" in md
@@ -343,7 +343,7 @@ def test_score_examples_gene_rule_model_only(tmp_path, monkeypatch, capsys):
     assert "model-only, not validated" in gene
     assert "model-only, not validated" not in cond
     assert "fact-d0-v" in cond and "fact-d1-v" in gene
-    assert "MONDO:0009999" in md and "not an umbrella" in md
+    assert f"## {RUN_NODES[2]}" in md and "not an umbrella" in md
     out = capsys.readouterr().out
     assert "MONDO:" not in out
 
@@ -376,3 +376,31 @@ def test_incident_model_table_drops_a_member_below_the_incident_floor(tmp_path, 
     assert all(r["members"] == [2, 3, 4] and r["n_members"] == 3 for r in by_pop["all"])
     assert by_pop["incident"]
     assert all(r["members"] == [2, 3] and r["n_members"] == 2 for r in by_pop["incident"])
+
+
+def _guard_test_facts(monkeypatch):
+    real = ve._load_counts
+
+    def guarded(path, totals_only=False):
+        if Path(path).name == ve.COUNT_FILES["test"] and not totals_only:
+            raise AssertionError("test fact rows loaded before the examples were checked")
+        return real(path, totals_only=totals_only)
+
+    monkeypatch.setattr(ve, "_load_counts", guarded)
+
+
+def test_score_refuses_bad_examples_before_reading_test_facts(tmp_path, monkeypatch):
+    import pytest
+    run = _synthetic_run(tmp_path)
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    _guard_test_facts(monkeypatch)
+    no_col = tmp_path / "no_col.tsv"
+    no_col.write_text("node\nMONDO:0000001\n")
+    typo = tmp_path / "typo.tsv"
+    typo.write_text("umbrella\nMONDO:0009999\n")
+    empty = tmp_path / "empty.tsv"
+    empty.write_text("# nothing picked\numbrella\n")
+    for bad in (no_col, typo, empty, tmp_path / "missing.tsv"):
+        with pytest.raises(SystemExit):
+            ve.main(["score", str(run), "--examples", str(bad)])
+    assert not (run / "voi_scores.tsv").exists()

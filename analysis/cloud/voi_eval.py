@@ -457,8 +457,8 @@ def run_counts(train_df, test_df, run_dir, *, sidecar_uri=None):
 # VM subcommands: `tables` (model only) and `score` (held-out), on the workspace VM
 # --------------------------------------------------------------------------------------
 #
-#   PYTHONPATH=charmpheno python3 analysis/cloud/voi_eval.py tables <run>
-#   PYTHONPATH=charmpheno python3 analysis/cloud/voi_eval.py score <run> \
+#   PYTHONPATH=.:spark-vi:charmpheno:analysis/cloud python3 analysis/cloud/voi_eval.py tables <run>
+#   PYTHONPATH=.:spark-vi:charmpheno:analysis/cloud python3 analysis/cloud/voi_eval.py score <run> \
 #       (--examples picked.tsv | --no-examples)
 #
 # Build order (spec, "Build order and worked examples"): `tables` reads model parameters,
@@ -721,16 +721,39 @@ def _write_scores(path, recs, curie, label_of):
 
 
 def _read_examples(path):
-    """Umbrella curies from a TSV with an `umbrella` column (header line; '#' comments)."""
-    lines = [l.rstrip("\n") for l in Path(path).read_text().splitlines()
+    """Umbrella curies from a TSV with an `umbrella` column (header line; '#' comments).
+
+    Refuses (SystemExit) a missing file, a missing `umbrella` column or no picks: `score`
+    reads this BEFORE any test fact, so a bad file cannot surface only after the held-out
+    results are on screen (the pick must stay blind)."""
+    path = Path(path)
+    if not path.is_file():
+        raise SystemExit(f"[voi-eval] examples file not found: {path}")
+    lines = [l.rstrip("\n") for l in path.read_text().splitlines()
              if l.strip() and not l.lstrip().startswith("#")]
-    if not lines:
-        return []
-    head = lines[0].split("\t")
-    if "umbrella" not in head:
+    if not lines or "umbrella" not in lines[0].split("\t"):
         raise SystemExit(f"[voi-eval] {path}: no 'umbrella' column in the header")
-    i = head.index("umbrella")
-    return [l.split("\t")[i].strip() for l in lines[1:] if len(l.split("\t")) > i]
+    i = lines[0].split("\t").index("umbrella")
+    picks = [l.split("\t")[i].strip() for l in lines[1:] if len(l.split("\t")) > i]
+    picks = [c for c in picks if c]
+    if not picks:
+        raise SystemExit(f"[voi-eval] {path}: no umbrellas listed")
+    return picks
+
+
+def _check_picks(picks, curie, tables):
+    """Blind check of the picks against the node set and the model tables (no test
+    facts). A curie that is not a kept node is a typo: refuse. A kept node with no model
+    table is reported by count (it gets a note in voi_examples.md)."""
+    kept = set(curie.values())
+    unknown = [c for c in picks if c not in kept]
+    if unknown:
+        raise SystemExit(f"[voi-eval] examples: not kept nodes of this run: "
+                         f"{', '.join(unknown)}")
+    with_table = {curie[u] for u, _ in tables}
+    n_none = sum(c not in with_table for c in picks)
+    print(f"worked examples: {len(picks)} picks, {n_none} without a model table "
+          "(not an umbrella with >= 2 kept members)")
 
 
 def _example_md(ctx, node_set, curie, label_of, test, tables, picks):
@@ -807,9 +830,15 @@ def _example_md(ctx, node_set, curie, label_of, test, tables, picks):
 
 def cmd_score(run, examples, mondo_version, mondo_cache):
     """Score every (umbrella, domain) on both populations; write voi_scores.tsv and,
-    with picks, voi_examples.md; print pooled counts and `summary_lines`."""
+    with picks, voi_examples.md; print pooled counts and `summary_lines`.
+
+    The examples file is read and checked first, against the blind model tables only,
+    before the test fact counts are loaded."""
+    picks = _read_examples(examples) if examples is not None else None
     run, node_set, ctx, rare, label_of, curie, train, tables = _setup(
         run, mondo_version, mondo_cache)
+    if picks is not None:
+        _check_picks(picks, curie, tables)
     test = _load_counts(run / COUNT_FILES["test"])
     recs = _score_all(ctx, node_set, rare, curie, train, test, tables)
     path = run / "voi_scores.tsv"
@@ -825,8 +854,7 @@ def cmd_score(run, examples, mondo_version, mondo_cache):
               f"{sum(r['nested_free'] for r in el)}")
     print("\n".join(summary_lines([r for r in recs if r["eligible"]])))
     print(f"per-pair scores -> {path} (workspace-internal)")
-    if examples is not None:
-        picks = _read_examples(examples)
+    if picks is not None:
         ex = run / "voi_examples.md"
         ex.write_text(_example_md(ctx, node_set, curie, label_of, test, tables, picks))
         print(f"worked examples: {len(picks)} umbrellas -> {ex} (workspace-internal)")
