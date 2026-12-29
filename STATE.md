@@ -17,6 +17,7 @@ Last update: 2026-12-26. Branch: `claude/dismech-ribbon`.
 | [0196](docs/experiments/0196-background-corpus-seed.md) | background seeded with corpus counts at iteration 0 (maintainer's hypothesis) | done: leak −0.005 to −0.012 (10 of 11 pairs), capture −0.002 to −0.004; no win under the rule; adopt-or-not is the maintainer's call |
 | [0197](docs/experiments/0197-background-corpus-init.md) | 0190 refit with `gate_background_init: corpus` (Perks prior kept); adopt as default if no worse (pre-registered) | done: misses criterion 4 by 0.0004 (stacked new-diagnosis median −0.0014); flat blocks −12, detection +0.004. **Adopted by maintainer override** (mirrors node seeding); 0197 = new config of record |
 | [0198](docs/experiments/0198-mondo-rare-eval-set.md) | readout-only: 0190 and 0197 on the Mondo rare evaluation set (rare-tagged kept nodes, any depth; replaces the DisMech ribbon) | done: 306 nodes evaluable; stacked −0.0044, flat −0.0001; hierarchy read → insight 0112; **corpus kept** (R17 ties, cost on R19 only) |
+| [0199](docs/experiments/0199-gene-profile-recovery.md) | gene-profile recovery on 0197 (no fit): do topics weight their Mondo genes? | done: heaviest gene linked in 17/45 rare topics (chance 0.3–1.5), 44/313 overall (8.5–9.9); gene-test VOI not feasible (10 broad umbrellas) |
 
 Other candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch; a modelling look at parents' shared-layer gap (insight 0111).
 
@@ -60,7 +61,4 @@ None running. Run dirs 0188-0193 and 0197 under `$RUNS_DIR`.
 
 ## Exact next step
 
-Genetic-test value of information (paper spec R18), brainstorming with the maintainer (2026-12-29):
-- Scope: the gene-test step only. Approach chosen: option 3: every gene-linked umbrella (kept node, >= 2 kept children), evaluated on patients diagnosed inside it; belief over members from the conditional heads P(child | umbrella); genes ranked by expected information gain; true carrier status revealed from whole-genome data; baselines: Mondo gene-list order, one population ranking per umbrella, random, hindsight best. Option 2 (auto-chosen umbrella) dropped for space.
-- Every result must be read against the majority member (one child often dominates).
-- Now: the qualifying-umbrella count on 0197, `PYTHONPATH=charmpheno python3 analysis/cloud/gene_umbrellas.py "$RUNS_DIR/0197-background-corpus-init"` (VM, no Spark). Then the design doc.
+VOI stays at R18's scope (worked examples). Candidates: collapse nested nodes in 0199 to distinct (gene, lineage) pairs for a stricter count; pick 2–3 worked examples from the rare-tagged nodes whose top gene is linked (gene_recovery.tsv in the 0197 run dir, workspace-internal); an ancestry check of common-disease gene rows (untested idea). Maintainer to choose.
