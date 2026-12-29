@@ -73,11 +73,12 @@ def exclusions(own_idx, sub):
 
 
 def model_table(lam_dom, evidence, n_bg, blocks, members, prior_counts, exclude, *,
-                L=40.0, rho=0.3, subtrees=None):
+                L=40.0, rho=0.3, subtrees):
     """Model VOI table for one umbrella in one domain.
 
     `blocks` {engine id: topic indices}; a member's profile mixes the topics of every node
-    in `subtrees[member]` (from `subtree`; when None, the member's own block only).
+    in `subtrees[member]` (from `subtree`). `subtrees` is required: a member's profile must
+    cover its whole subtree, so there is no silent own-block fallback.
     Members with no topics are dropped. Returns `members` (used, in order), `prior`,
     `presence` ((S, V) presence probabilities), `eig` ((V,), excluded facts = -inf) and
     `favoured` ((V,) positions into `members` whose posterior rises most if the fact is
@@ -86,7 +87,7 @@ def model_table(lam_dom, evidence, n_bg, blocks, members, prior_counts, exclude,
     bg = background_profile(lam_dom, n_bg, evidence)
     used, profiles = [], []
     for m in members:
-        nodes = (subtrees or {}).get(m, [m])
+        nodes = subtrees[m]
         topics = sorted({int(t) for n in nodes for t in blocks.get(n, ())})
         prof = disease_profile(lam_dom, topics, evidence)
         if prof is not None:
