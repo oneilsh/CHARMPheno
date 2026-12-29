@@ -40,6 +40,8 @@ The spec is normative; in short:
 - **Umbrella:** a kept node of 0197's fitted label DAG with at least two kept children
   (its **members**). A member's profile, per domain, is the evidence-weighted mixture of the
   topics of the member and its kept descendants.
+- **Profile topics:** every topic of the member's subtree, not only the signature topics
+  that [0138](0138-wpd-conditional-diagnosis-voi-on-0137.md)'s tables used.
 - **Model VOI table** (model parameters and training counts only): facts (vocabulary tokens)
   ranked within a domain (condition, measurement, drug, gene) by expected information gain
   about which member a patient has. The prior over members comes from the umbrella's
@@ -51,6 +53,11 @@ The spec is normative; in short:
   split. Primary population: all of them. Secondary: incident at the umbrella, meaning no
   attestation of the umbrella or any Mondo descendant before the index (whole-history rule
   from the conversion sidecar).
+- **Incident prior:** the incident population's prior over members comes from all
+  qualifying training patients, not incident ones: the training split has no conversion
+  sidecar, so incidence is defined on the test split only.
+- **Majority share:** the largest member's share of the scored members' patients (members
+  under the floor are not counted).
 - **Held-out information of a fact:** the Miller–Madow-corrected mutual information (bits)
   between fact presence and member among the umbrella's qualifying test patients.
 - **Thresholds (fixed before any result is read):** a member is kept with at least 20

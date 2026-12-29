@@ -10,7 +10,8 @@ set -euo pipefail
 : "${RUNS_DIR:?export RUNS_DIR=<the workspace mount>/runs first}"
 export RUNS_DIR
 export PYTHONPATH="$PWD:$PWD/spark-vi:$PWD/charmpheno:$PWD/analysis/cloud"
-SPARK="DGR_SPARK_CONF=spark.eventLog.enabled=false"
+# maxResultSize: the counting pass streams its counts to the driver (toLocalIterator).
+SPARK="DGR_SPARK_CONF=spark.eventLog.enabled=false spark.driver.maxResultSize=4g"
 B="$RUNS_DIR/0197-background-corpus-init"
 run="$RUNS_DIR/0200-voi-ranking-validation"
 
@@ -19,6 +20,18 @@ run="$RUNS_DIR/0200-voi-ranking-validation"
 [ -f "$B/conversion_sidecar.json" ] ||
   { echo "FAILED: $B/conversion_sidecar.json missing (the incident split needs it)" >&2; exit 1; }
 mkdir -p "$run"
+
+# Preflight: the counting pass's Spark test on local Spark (minutes), so a Spark-side
+# failure surfaces before the hours-long readout. Skipped with a WARN if pytest is absent.
+echo "### Preflight: count_presence on local Spark"
+if python3 -c "import pytest" 2>/dev/null; then
+  python3 -m pytest tests/scripts/test_voi_eval.py -m "" -k count_presence -p no:randomly -q \
+    > "$run/preflight_job_log.md" 2>&1 ||
+    { echo "FAILED: count_presence preflight. See $run/preflight_job_log.md" >&2; exit 1; }
+  tail -1 "$run/preflight_job_log.md"
+else
+  echo "WARN: pytest not importable; skipping the count_presence preflight"
+fi
 
 # The incident split reads the conversion sidecar, which lives on HDFS and dies with
 # the cluster: build it first (a HIT when this cluster already has it).
