@@ -189,7 +189,7 @@ def score_pair(eig, test_present, test_totals, train_present, *, kmax=(5, 10)):
     for k in kmax:
         for name in ("model", "random", "freq", "oracle"):
             out[f"{name}_{k}"] = float("nan")
-    if len(cand) == 0:
+    if len(cand) < MIN_CANDIDATES:
         return out
     mi = np.array([empirical_mi(test_present[:, v], totals) for v in cand])
     out["spearman"] = float(spearman(eig[cand], mi))

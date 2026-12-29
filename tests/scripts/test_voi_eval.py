@@ -71,11 +71,27 @@ def test_empirical_mi_is_zero_for_independence_and_positive_for_a_perfect_split(
 
 
 def test_score_pair_beats_random_when_the_model_ranks_the_informative_fact_first():
+    # 12 candidate facts; facts 0, 1 informative (member 0 only), 2..11 null (50/50).
+    # Train prevalence ranks null fact 11 first.
+    totals = np.array([100, 100])
+    present = np.array([[60, 55] + [50] * 10, [20, 25] + [50] * 10])
+    eig = np.array([2.0, 1.9] + [0.1 - 0.001 * i for i in range(10)])
+    train = present.copy()
+    train[:, 11] = [90, 90]
+    r = ve.score_pair(eig, present, totals, train)
+    assert r["n_cand"] == 12 and r["eligible"] is True
+    assert r["model_5"] > r["random_5"]
+    assert r["model_5"] > r["freq_5"]
+    assert r["oracle_5"] >= r["model_5"]
+    assert r["spearman"] > 0
+
+
+def test_score_pair_with_three_candidates_is_ineligible_with_nan_metrics():
     totals = np.array([100, 100])
     present = np.array([[100, 50, 50], [0, 50, 50]])
     r = ve.score_pair(np.array([3.0, 2.0, 1.0]), present, totals, present, kmax=(1,))
     assert r["n_cand"] == 3 and r["eligible"] is False
-    assert r["model_1"] >= r["random_1"] and r["spearman"] > 0
+    assert np.isnan(r["spearman"]) and np.isnan(r["model_1"]) and np.isnan(r["oracle_1"])
 
 
 def test_score_pair_with_too_few_candidates_is_ineligible():
