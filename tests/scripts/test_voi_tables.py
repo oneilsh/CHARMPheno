@@ -107,3 +107,25 @@ def test_code_names_keep_the_measurement_result_suffix_when_truncated(tmp_path):
                               names_path=str(names), thin_frac=0)
     nm = ctx.code_name(0, 0)
     assert nm.endswith(" [low]") and len(nm) <= 48
+
+
+def test_gene_facts_never_take_a_condition_name_from_the_id_fallback(tmp_path):
+    """A gene word's id is an HGNC number, not an OMOP concept id: the domain-blind
+    name_by_id fallback (label-node names) must not name it. Unnamed -> HGNC:<n>."""
+    from test_inspect_topics import _make_census_run
+    _make_census_run(tmp_path)
+    man = json.loads((tmp_path / "manifest.json").read_text())
+    man["domain_names"] = ["gene"]
+    man["corpus_manifest"]["name_by_id"] = {"500": "retinal lattice degeneration"}
+    (tmp_path / "manifest.json").write_text(json.dumps(man))
+    (tmp_path / "vocab.json").write_text(json.dumps([{str(500 + i): i for i in range(12)}]))
+    (tmp_path / "readout_dag.json").write_text(json.dumps({
+        "C_fit": 4, "C": 5, "int2cid": {"4": 4994},
+        "name_by_id": {"4994": "cardiomyopathy"},
+        "pos_sources": [[0], [1], [2], [3], [1, 2]]}))
+    names = tmp_path / "names.csv"
+    names.write_text("domain,concept_id,concept_name\ngene,501,FBN1\n")
+    ctx = vt.load_voi_context(tmp_path, vocab_path=str(tmp_path / "vocab.json"),
+                              names_path=str(names), thin_frac=0)
+    assert ctx.code_name(0, 0) == "HGNC:500"      # not "retinal lattice degeneration"
+    assert ctx.code_name(0, 1) == "FBN1"          # the domain-keyed symbol is used

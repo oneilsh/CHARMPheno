@@ -222,8 +222,17 @@ def load_voi_context(run_dir, *, bundle_meta_path=None, vocab_path=None,
         prior_counts = {int(k): v.get("n_pos") for k, v in
                         (node.get("per_node") or {}).items()}
 
+    gene_names = {k[1]: n for k, n in names.items()
+                  if isinstance(k, tuple) and k[0] == "gene"}
+
     def code_name(d, v):
         cid = inv_maps[d].get(int(v)) if inv_maps and d < len(inv_maps) else None
+        if d < len(dom_names) and dom_names[d] == "gene":
+            # A gene word's id is an HGNC number, not an OMOP concept id: only the
+            # gene-keyed names (resolve_vocab_names' symbols) apply. The flat and
+            # name_by_id lookups are keyed on concept ids and would collide.
+            sym = gene_names.get(cid) if cid is not None else None
+            return sym or (f"HGNC:{cid}" if cid is not None else f"idx:{v}")
         nm = (it.names_for_domain(names, dom_names[d]).get(cid)
               if cid is not None else None) or (
             name_by_id.get(cid) if cid is not None else None)
