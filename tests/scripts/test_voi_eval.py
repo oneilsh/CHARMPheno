@@ -63,3 +63,50 @@ def test_member_profile_uses_the_subtree():
 def test_exclusions_union_of_subtree_own_codes():
     own = {2: [0, 1], 5: [3], 9: [7]}
     assert ve.exclusions(own, [2, 5]) == {0, 1, 3}
+
+
+def test_empirical_mi_is_zero_for_independence_and_positive_for_a_perfect_split():
+    assert abs(ve.empirical_mi(np.array([50, 50]), np.array([100, 100]))) < 0.02
+    assert abs(ve.empirical_mi(np.array([100, 0]), np.array([100, 100])) - 1.0) < 0.02
+
+
+def test_score_pair_beats_random_when_the_model_ranks_the_informative_fact_first():
+    totals = np.array([100, 100])
+    present = np.array([[100, 50, 50], [0, 50, 50]])
+    r = ve.score_pair(np.array([3.0, 2.0, 1.0]), present, totals, present, kmax=(1,))
+    assert r["n_cand"] == 3 and r["eligible"] is False
+    assert r["model_1"] >= r["random_1"] and r["spearman"] > 0
+
+
+def test_score_pair_with_too_few_candidates_is_ineligible():
+    r = ve.score_pair(np.array([1.0, 2.0]), np.array([[5, 3], [4, 2]]),
+                      np.array([100, 100]), np.zeros((2, 2)))
+    assert r["eligible"] is False and r["n_cand"] == 0 and np.isnan(r["spearman"])
+
+
+def test_member_floor_can_make_an_umbrella_ineligible():
+    assert ve.kept_members({2: 30, 3: 10}) == [2]
+
+
+def test_nested_free_drops_an_umbrella_with_an_eligible_one_below():
+    sub = ve.subtree(NODE_SET)
+    assert ve.nested_free({1, 2}, sub) == {2}
+    assert ve.nested_free({1, 3}, sub) == {3}
+    assert ve.nested_free({2, 3}, sub) == {2, 3}
+
+
+def _res(rho, m5, r5, f5, **kw):
+    d = dict(umbrella=1, domain="gene", majority=0.4, rare=False, nested_free=True,
+             population="all", spearman=rho, model_5=m5, random_5=r5, freq_5=f5, oracle_5=1.0)
+    d.update(kw)
+    return d
+
+
+def test_summary_reports_h1_h2_on_nested_free_pairs():
+    good = [_res(0.3, 0.5, 0.2, 0.3) for _ in range(3)]
+    lines = ve.summary_lines(good)
+    assert any("H1" in l and "holds" in l and "does not" not in l for l in lines)
+    assert any("H2" in l and "holds" in l and "does not" not in l for l in lines)
+    bad = [_res(-0.3, 0.1, 0.2, 0.3, nested_free=True) for _ in range(3)]
+    assert any("H1" in l and "does not hold" in l for l in ve.summary_lines(bad))
+    assert any("majority <= 0.5" in l for l in lines)
