@@ -18,6 +18,7 @@ Last update: 2026-12-26. Branch: `claude/dismech-ribbon`.
 | [0197](docs/experiments/0197-background-corpus-init.md) | 0190 refit with `gate_background_init: corpus` (Perks prior kept); adopt as default if no worse (pre-registered) | done: misses criterion 4 by 0.0004 (stacked new-diagnosis median −0.0014); flat blocks −12, detection +0.004. **Adopted by maintainer override** (mirrors node seeding); 0197 = new config of record |
 | [0198](docs/experiments/0198-mondo-rare-eval-set.md) | readout-only: 0190 and 0197 on the Mondo rare evaluation set (rare-tagged kept nodes, any depth; replaces the DisMech ribbon) | done: 306 nodes evaluable; stacked −0.0044, flat −0.0001; hierarchy read → insight 0112; **corpus kept** (R17 ties, cost on R19 only) |
 | [0199](docs/experiments/0199-gene-profile-recovery.md) | gene-profile recovery on 0197 (no fit): do topics weight their Mondo genes? | done: heaviest gene linked in 17/45 rare topics (chance 0.3–1.5), 44/313 overall (8.5–9.9); gene-test VOI not feasible (10 broad umbrellas) |
+| [0200](docs/experiments/0200-voi-ranking-validation.md) | VOI ranking validation across every umbrella of 0197 (topic-model EIG vs held-out information; pre-registered H1/H2) | **planned: ready to run** (step 1 on the cluster: counting pass + model tables) |
 
 Other candidates (none approved): readout head test (`--readout-l2` on 0190, no refit); n_bg 100; held-out replication of the row checks; WP8 confounding checks; merge planning for this branch; a modelling look at parents' shared-layer gap (insight 0111).
 
@@ -61,4 +62,13 @@ None running. Run dirs 0188-0193 and 0197 under `$RUNS_DIR`.
 
 ## Exact next step
 
-VOI stays at R18's scope (worked examples). Candidates: collapse nested nodes in 0199 to distinct (gene, lineage) pairs for a stricter count; pick 2–3 worked examples from the rare-tagged nodes whose top gene is linked (gene_recovery.tsv in the 0197 run dir, workspace-internal); an ancestry check of common-disease gene rows (untested idea). Maintainer to choose.
+Exp 0200 step 1 on the cluster (spec `docs/superpowers/specs/2026-12-29-voi-ranking-validation-design.md`, plan `docs/superpowers/plans/2026-12-29-voi-ranking-validation-plan.md`, built subagent-driven, all tasks and the final review clean):
+
+```bash
+cd ~/repos/CHARMPheno && git fetch origin claude/dismech-ribbon && git checkout claude/dismech-ribbon && git pull --ff-only
+export RUNS_DIR=$HOME/workspace/dataproc-staging-bayesian-phenotyping-for-rare-disease-v9/runs
+mkdir -p "$RUNS_DIR/0200-voi-ranking-validation"
+nohup bash scripts/jobs/exp_0200.sh > "$RUNS_DIR/0200-voi-ranking-validation/job_log.md" 2>&1 &
+```
+
+Check the Spark preflight's tail line reads "1 passed" (not "1 skipped"). After `### DONE 0200 (tables)`: the maintainer picks 2–3 worked-example umbrellas from `voi_model_tables.tsv` (0197 run dir, workspace-internal) before running `score`.
