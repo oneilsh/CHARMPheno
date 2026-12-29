@@ -550,7 +550,8 @@ def _model_tables(ctx, node_set, train_tot, test_tot):
     """{(umbrella, domain): model_table output} for every umbrella with >= 2 kept members
     (>= 20 test patients, `kept_members`) that have a profile. The prior is the kept
     members' qualifying TRAINING patients; excluded facts are the domain-0 attestation
-    codes of every node in the umbrella's subtree."""
+    codes of every node in the umbrella's subtree. `test_tot` is the population's member
+    totals: n_all for the all-patients population, n_incident for the incident one."""
     umbs, sub = umbrella_members(node_set), subtree(node_set)
     out = {}
     for u, members in sorted(umbs.items()):
@@ -662,32 +663,32 @@ def cmd_tables(run, mondo_version, mondo_cache):
 
 
 def _score_all(ctx, node_set, rare, curie, train, test, tables):
-    """Per (umbrella, domain, population): the record `summary_lines` reads, plus counts.
+    """Per (umbrella, domain, population): the record `summary_lines` reads.
 
-    Both populations use the SAME model table (EIG from model parameters and the training
-    prior) and the same training arrays; for the incident population the members kept
-    and the eligibility are recomputed on the incident test totals (members of the
-    table with >= 20 incident patients; fewer than 2 -> not scored). `majority` is the
+    `tables` are the model tables on the members kept in the all-patients population.
+    For the incident population the model table is REBUILT on that population's kept
+    members (>= 20 incident test patients; prior from the training totals of those
+    members): the spec drops a member below the floor from both the model's member set
+    and the held-out measure, so both answer the same question. `majority` is the
     largest scored member's share of the scored members' patients in that population.
     """
     tr_idx, te_idx = _FactIndex(train), _FactIndex(test)
-    recs, n_reduced = [], 0
+    train_tot = _totals(train, "n_all")
+    recs = []
     for pop in POPULATIONS:
         col = "n_all" if pop == "all" else "n_incident"
         te_tot = _totals(test, col)
-        for (u, d), tab in sorted(tables.items()):
+        pop_tables = (tables if pop == "all"
+                      else _model_tables(ctx, node_set, train_tot, te_tot))
+        for (u, d), tab in sorted(pop_tables.items()):
             V = len(tab["eig"])
-            keep = [i for i, p in enumerate(tab["positions"])
-                    if te_tot.get((u, p), 0) >= MEMBER_FLOOR]
-            if len(keep) < 2:
-                continue
-            n_reduced += len(keep) < len(tab["positions"])
-            pos = [tab["positions"][i] for i in keep]
+            pos = tab["positions"]
             totals = np.array([te_tot.get((u, p), 0) for p in pos], dtype=np.float64)
             s = score_pair(tab["eig"], te_idx.matrix(u, d, pos, V, col), totals,
                            tr_idx.matrix(u, d, pos, V, "n_all"))
             s.update(umbrella=u, d=d, domain=_dom_name(ctx, d), population=pop,
-                     n_members=len(pos), majority=float(totals.max() / totals.sum()),
+                     n_members=len(pos), members=list(tab["members"]),
+                     majority=float(totals.max() / totals.sum()),
                      rare=curie[u] in rare, nested_free=False)
             recs.append(s)
     sub = subtree(node_set)
@@ -699,7 +700,7 @@ def _score_all(ctx, node_set, rare, curie, train, test, tables):
             for r in recs:
                 if r["population"] == pop and r["d"] == d and r["umbrella"] in free:
                     r["nested_free"] = True
-    return recs, n_reduced
+    return recs
 
 
 SCORE_COLS = ("n_cand", "spearman", "model_5", "random_5", "freq_5", "oracle_5",
@@ -810,7 +811,7 @@ def cmd_score(run, examples, mondo_version, mondo_cache):
     run, node_set, ctx, rare, label_of, curie, train, tables = _setup(
         run, mondo_version, mondo_cache)
     test = _load_counts(run / COUNT_FILES["test"])
-    recs, n_reduced = _score_all(ctx, node_set, rare, curie, train, test, tables)
+    recs = _score_all(ctx, node_set, rare, curie, train, test, tables)
     path = run / "voi_scores.tsv"
     _write_scores(path, recs, curie, label_of)
     print(f"# VOI ranking validation: {run.name}. Counts and medians only.")
@@ -822,7 +823,6 @@ def cmd_score(run, examples, mondo_version, mondo_cache):
               f"eligible (>= {MIN_CANDIDATES} candidate facts): {len(el)} over {len(us)} "
               f"umbrellas (rare-tagged {sum(curie[u] in rare for u in us)}); nested-free "
               f"{sum(r['nested_free'] for r in el)}")
-    print(f"[incident] pairs scored on fewer members than the model table: {n_reduced}")
     print("\n".join(summary_lines([r for r in recs if r["eligible"]])))
     print(f"per-pair scores -> {path} (workspace-internal)")
     if examples is not None:

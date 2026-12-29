@@ -232,7 +232,7 @@ def _fake_ctx(dom_names, V=(14, 12)):
         code_name=lambda d, v: f"fact-d{d}-v{v}", dom_names=list(dom_names))
 
 
-def _synthetic_run(tmp_path, *, low_domain1=False, V=(14, 12)):
+def _synthetic_run(tmp_path, *, low_domain1=False, V=(14, 12), test_totals=(200, 100, 5)):
     """Run dir with label_dag.json and the two count files. Umbrella 1, members
     B (pos 0), C (pos 1), D (pos 2); D has 5 test patients so it is dropped."""
     import json
@@ -241,11 +241,11 @@ def _synthetic_run(tmp_path, *, low_domain1=False, V=(14, 12)):
     (run / "label_dag.json").write_text(json.dumps({"node_set": RUN_NODE_SET}))
     rng = np.random.default_rng(1)
     for split, totals, inc_frac in (("train", (300, 100, 3), 1.0),
-                                    ("test", (200, 100, 5), 0.5)):
+                                    ("test", test_totals, 0.5)):
         rows = []
         for pos, tot in enumerate(totals):
             rows.append((1, pos, -1, -1, tot, int(tot * inc_frac)))
-            if pos == 2:
+            if tot < 20:
                 continue
             for d, v_n in enumerate(V):
                 for v in range(v_n):
@@ -360,3 +360,19 @@ def test_tables_refuses_engine_ids_that_disagree_with_the_manifest(tmp_path, mon
     (run / "manifest.json").write_text(json.dumps({"corpus_manifest": {"int2cid": bad}}))
     with pytest.raises(SystemExit):
         ve.main(["tables", str(run)])
+
+
+def test_incident_model_table_drops_a_member_below_the_incident_floor(tmp_path, monkeypatch):
+    # D (engine 4) has 30 test patients (kept in 'all') but 15 incident (dropped there):
+    # the incident pair's MODEL members exclude it, not just the held-out measure.
+    run = _synthetic_run(tmp_path, test_totals=(200, 100, 30))
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    run, node_set, ctx, rare, _, curie, train, tables = ve._setup(run, "v", "c")
+    test = ve._load_counts(run / ve.COUNT_FILES["test"])
+    recs = ve._score_all(ctx, node_set, rare, curie, train, test, tables)
+    by_pop = {}
+    for r in recs:
+        by_pop.setdefault(r["population"], []).append(r)
+    assert all(r["members"] == [2, 3, 4] and r["n_members"] == 3 for r in by_pop["all"])
+    assert by_pop["incident"]
+    assert all(r["members"] == [2, 3] and r["n_members"] == 2 for r in by_pop["incident"])
