@@ -60,4 +60,7 @@ None running. Run dirs 0188-0193 and 0197 under `$RUNS_DIR`.
 
 ## Exact next step
 
-Design value of information (paper spec R18) beyond two or three worked examples, on 0197 (brainstorm with the maintainer; several definitions of VOI are possible). Prior work to start from: workup VOI spec `docs/superpowers/specs/2026-10-28-workup-voi-design.md`, exps 0138–0141, 0148–0151, 0166–0167, insights 0098, 0102, 0103, 0105. Decided 2026-12-29: `corpus` stays (0197 = config of record); R19 weighted least; no seed replicate.
+Genetic-test value of information (paper spec R18), brainstorming with the maintainer (2026-12-29):
+- Scope: the gene-test step only. Approach chosen: option 3: every gene-linked umbrella (kept node, >= 2 kept children), evaluated on patients diagnosed inside it; belief over members from the conditional heads P(child | umbrella); genes ranked by expected information gain; true carrier status revealed from whole-genome data; baselines: Mondo gene-list order, one population ranking per umbrella, random, hindsight best. Option 2 (auto-chosen umbrella) dropped for space.
+- Every result must be read against the majority member (one child often dominates).
+- Now: the qualifying-umbrella count on 0197, `PYTHONPATH=charmpheno python3 analysis/cloud/gene_umbrellas.py "$RUNS_DIR/0197-background-corpus-init"` (VM, no Spark). Then the design doc.

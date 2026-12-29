@@ -1,0 +1,181 @@
+"""Count the umbrellas a genetic-test value-of-information evaluation could use, on a
+fitted run. Pooled: counts of umbrellas and nodes only; the per-umbrella list goes to
+a workspace-internal TSV in the run directory.
+
+The evaluation (design in progress, 2026-12-29): an umbrella is a kept node with at
+least two kept children (its members). Given that a patient is diagnosed somewhere in
+the umbrella, the conditional heads give a belief over the members; genes are ranked
+by expected information gain under that belief, and the patient's true carrier status
+(whole-genome data) is revealed and scored. An umbrella qualifies when enough of its
+members have genes to test:
+
+- **gene-linked member**: Mondo links the member, or one of its Mondo descendants, to
+  a gene by "has material basis in germline mutation in" (RO:0004003), and that gene
+  is in the run's gene vocabulary (HGNC numbers; Mondo links given only as NCBI Gene
+  ids cannot be joined and are counted);
+- **carrier evidence**: the member's topic holds at least `--min-tokens` expected gene
+  tokens on its linked genes (`lambda - eta` in `gated_pc_result.npz`). A model
+  quantity, not a patient count: carrier tokens of the member's patients can also land
+  in the background or in other topics, so it is a screen, not the power calculation.
+
+Members of an umbrella are rarely balanced: one child often holds most of the
+umbrella's patients. Each umbrella's majority share (the largest member's support
+over the members' summed support; support counts training documents at the node or
+below it) is reported, because a belief that always names the majority member is the
+baseline every gain must beat.
+
+    PYTHONPATH=charmpheno python3 analysis/cloud/gene_umbrellas.py <run>
+        [--min-tokens 20] [--mondo-version V] [--mondo-cache DIR] [--out NAME]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+GERMLINE_GENE = "RO:0004003"
+HGNC_PREFIX = "http://identifiers.org/hgnc/"
+
+
+def mondo_gene_links(nodes_df, edges_df) -> tuple[dict, dict, int]:
+    """({Mondo curie: set of HGNC numbers} over the node and its Mondo descendants,
+    {curie: name}, number of germline links given only as NCBI Gene ids)."""
+    g = edges_df.loc[edges_df["relation"] == GERMLINE_GENE, ["subject", "object"]]
+    direct: dict = {}
+    n_ncbi = 0
+    for s, o in zip(g["subject"].astype(str), g["object"].astype(str)):
+        if o.startswith(HGNC_PREFIX):
+            direct.setdefault(s, set()).add(int(o[len(HGNC_PREFIX):]))
+        else:
+            n_ncbi += 1
+    sub = edges_df.loc[edges_df["predicate"] == "biolink:subclass_of", ["subject", "object"]]
+    kids: dict = {}
+    for s, o in zip(sub["subject"].astype(str), sub["object"].astype(str)):
+        kids.setdefault(o, set()).add(s)
+    memo: dict = {}
+
+    def genes(n, stack=()):
+        if n in memo:
+            return memo[n]
+        out = set(direct.get(n, ()))
+        for k in kids.get(n, ()):
+            if k not in stack:
+                out |= genes(k, stack + (n,))
+        memo[n] = out
+        return out
+    names = dict(zip(nodes_df["id"].astype(str), nodes_df["name"].astype(str)))
+    return {n: genes(n) for n in set(direct) | set(kids)}, names, n_ncbi
+
+
+def umbrellas(node_set: dict) -> dict:
+    """{kept node: [kept children]} for kept nodes with at least two kept children."""
+    ch: dict = {}
+    for n, ps in node_set["parents"]:
+        for p in ps:
+            ch.setdefault(str(p), []).append(str(n))
+    return {p: sorted(c) for p, c in ch.items() if len(c) >= 2}
+
+
+def topic_gene_tokens(run: Path, node_set: dict) -> tuple[dict, dict]:
+    """({kept node: (V_gene,) expected gene tokens of its topic}, {HGNC number: gene
+    vocab index}). Topic layout: n_bg background topics, then one per kept node in
+    engine order (tpn 1)."""
+    man = json.loads((run / "manifest.json").read_text())
+    names = [str(x) for x in man["domain_names"]]
+    m = next(i for i, x in enumerate(names) if "gene" in x.lower())
+    n_bg, tpn = int(man["n_bg"]), int(man["tpn"])
+    if tpn != 1:
+        raise SystemExit(f"gene_umbrellas: needs tpn 1 (one topic per node); got {tpn}")
+    lam = np.load(run / "gated_pc_result.npz", mmap_mode="r")[f"lambda_{m}"]
+    nodes = [str(x) for x in node_set["nodes"]]
+    if lam.shape[0] != n_bg + len(nodes):
+        raise SystemExit(f"gene_umbrellas: lambda has {lam.shape[0]} topics, layout "
+                         f"{n_bg} + {len(nodes)}")
+    eta = float(lam.min())          # the prior floor: a word no token reached
+    meta = json.loads((run / "bundle_meta.json").read_text())
+    vmap = {int(c): int(i) for c, i in meta["vocab_maps"][m].items()}
+    return {n: np.asarray(lam[n_bg + i]) - eta for i, n in enumerate(nodes)}, vmap
+
+
+def qualify(umbs: dict, links: dict, support: dict, tok: dict, vmap: dict,
+            min_tokens: float) -> list[dict]:
+    """One record per umbrella: members, gene-linked members, members with carrier
+    evidence, majority share, linked genes."""
+    out = []
+    for u, members in sorted(umbs.items()):
+        linked, evidenced, genes = [], [], set()
+        for c in members:
+            gs = {g for g in links.get(c, ()) if g in vmap}
+            if not gs:
+                continue
+            linked.append(c)
+            genes |= gs
+            if c in tok and sum(float(tok[c][vmap[g]]) for g in gs) >= min_tokens:
+                evidenced.append(c)
+        sup = [support.get(c, 0) for c in members]
+        out.append({"umbrella": u, "n_members": len(members), "n_linked": len(linked),
+                    "n_evidenced": len(evidenced), "n_genes": len(genes),
+                    "majority_share": (max(sup) / sum(sup)) if sum(sup) else float("nan")})
+    return out
+
+
+def summary_lines(recs: list[dict], rare: set, n_ncbi: int, min_tokens: float) -> list[str]:
+    def count(f):
+        return sum(1 for r in recs if f(r))
+    q2 = [r for r in recs if r["n_evidenced"] >= 2]
+    lines = [
+        f"umbrellas (kept nodes with >= 2 kept children): {len(recs)}",
+        f"  with >= 2 gene-linked members: {count(lambda r: r['n_linked'] >= 2)}",
+        f"  with >= 2 members whose topic holds >= {min_tokens:g} expected tokens on "
+        f"their linked genes: {len(q2)}",
+        f"    of those, the umbrella is rare-tagged: "
+        f"{sum(1 for r in q2 if r['umbrella'] in rare)}",
+        f"    members in them: {sum(r['n_members'] for r in q2)} "
+        f"(evidenced {sum(r['n_evidenced'] for r in q2)}); distinct linked genes summed "
+        f"over umbrellas: {sum(r['n_genes'] for r in q2)}",
+    ]
+    if q2:
+        ms = np.array([r["majority_share"] for r in q2])
+        lines.append(f"    majority share: median {np.median(ms):.2f} · > 0.5 in "
+                     f"{int((ms > 0.5).sum())} · > 0.8 in {int((ms > 0.8).sum())} of {len(q2)}")
+    lines.append(f"Mondo germline links given only as NCBI Gene ids (not joinable): {n_ncbi}")
+    return lines
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("run", type=Path)
+    p.add_argument("--min-tokens", type=float, default=20.0)
+    p.add_argument("--mondo-version", default="2026-06-02")
+    p.add_argument("--mondo-cache", default="data/mondo")
+    p.add_argument("--out", default="gene_umbrellas.tsv",
+                   help="per-umbrella TSV written inside the run dir (workspace-internal)")
+    a = p.parse_args(argv)
+    from aou_mondo.ontology import load_mondo
+    from aou_mondo.usage import rare_from_nodes
+    m = load_mondo(a.mondo_version, a.mondo_cache)
+    links, names, n_ncbi = mondo_gene_links(m.nodes_df, m.edges_df)
+    rare = set(rare_from_nodes(m.nodes_df)[0])
+    ns = json.loads((a.run / "label_dag.json").read_text())["node_set"]
+    support = {str(n): int(s) for n, s in ns["support"]}
+    tok, vmap = topic_gene_tokens(a.run, ns)
+    recs = qualify(umbrellas(ns), links, support, tok, vmap, a.min_tokens)
+    print(f"# Gene-test umbrellas: {a.run.name} (Mondo {a.mondo_version}; "
+          f"gene vocabulary {len(vmap)}). Counts only.")
+    print("\n".join(summary_lines(recs, rare, n_ncbi, a.min_tokens)))
+    out = a.run / a.out
+    with open(out, "w") as fh:
+        fh.write("umbrella\tname\tn_members\tn_linked\tn_evidenced\tn_genes\tmajority_share\n")
+        for r in recs:
+            fh.write(f"{r['umbrella']}\t{names.get(r['umbrella'], '')}\t{r['n_members']}\t"
+                     f"{r['n_linked']}\t{r['n_evidenced']}\t{r['n_genes']}\t"
+                     f"{r['majority_share']:.3f}\n")
+    print(f"per-umbrella list -> {out} (workspace-internal)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
