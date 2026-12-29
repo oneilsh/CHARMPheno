@@ -7,8 +7,8 @@ with each node's topic in a detail drawer. The format is specified in
 branch `claude/dismech-ribbon` until it merges, as are the exporter and the make targets
 named below).
 
-The DAG engine and drawer are copied from `mondo-usage-dashboard/index.html` on `main`
-(developed separately there, not shared); the relevance ranking is a port of the main
+The DAG engine and drawer were copied from the Mondo-usage dashboard (since retired
+here and moved to [oneilsh/aou-on-mondo](https://github.com/oneilsh/aou-on-mondo); not shared); the relevance ranking is a port of the main
 dashboard's CodePanel (`dashboard/src/lib/inference.ts`, `relevance`).
 
 ## Making an export (on the cluster, from a finished fit)

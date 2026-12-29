@@ -10,11 +10,10 @@ repos:
       - id: check-merge-conflict
       - id: check-added-large-files
         args: ['--maxkb=1024']
-        # the Mondo-usage dashboard ships its (aggregated, small-cell-suppressed)
-        # payloads (Mondo + HPO axes) as static JSON for GitHub Pages; they exceed 1 MB by design.
         # The DAG topic browser's reviewed exports (dag-dashboard/published/<run>/,
-        # aggregate model parameters, see each PROVENANCE.md) likewise.
-        exclude: '^(mondo-usage-dashboard/(mondo|hpo)_usage\.json|dag-dashboard/published/[^/]+/(manifest|nodes|vocab|topics)\.json)$'
+        # aggregate model parameters, see each PROVENANCE.md) ship as static JSON for
+        # GitHub Pages; they exceed 1 MB by design.
+        exclude: '^dag-dashboard/published/[^/]+/(manifest|nodes|vocab|topics)\.json$'
 
   - repo: local
     hooks:
