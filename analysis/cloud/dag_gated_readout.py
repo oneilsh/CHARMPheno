@@ -1297,6 +1297,22 @@ def main(argv=None) -> int:
 
         if args.voi_eval:
             import voi_eval as _ve
+            # The same DRIFT GATE as the transform path: the count files index facts by
+            # the corpus vocabulary and members by the model's node set, so a corpus
+            # that drifted since the fit would count against the wrong λ columns.
+            drift = bundle_drift_report(
+                bundle, manifest, lambda_vocab_sizes(model.result.global_params),
+                model)
+            if drift:
+                _cprint("[readout] ERROR: the corpus does not match the saved fit — "
+                      "it has DRIFTED since the fit (a data refresh, or an "
+                      "assembly-source change). Refusing to count (--voi-eval):",
+                      flush=True)
+                for line in drift:
+                    _cprint(f"[readout]     - {line}", flush=True)
+                _cprint("[readout]   Pass --bundle-path at the bundle this run was "
+                      "actually fit against, or re-fit.", flush=True)
+                return 2
             with _phase("VOI ranking validation: counting pass (train sample + test)"):
                 # The same label-year targets on the fitted node set as --differential;
                 # the train split is sampled first (seed 0), then labelled.
@@ -1307,7 +1323,8 @@ def main(argv=None) -> int:
                         model, LABELS_COL, mask_mode=mask_mode),
                     attach_heads_targets(bundle.test_df, model, LABELS_COL,
                                          mask_mode=mask_mode),
-                    run_dir, sidecar_uri=args.prev_sidecar_uri)
+                    run_dir, sidecar_uri=args.prev_sidecar_uri,
+                    model_node_set=model._ns().to_dict())
             return 0
 
         if args.bundle_only:

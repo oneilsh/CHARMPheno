@@ -124,8 +124,20 @@ def test_summary_reports_h1_h2_on_nested_free_pairs():
     assert any("H1" in l and "holds" in l and "does not" not in l for l in lines)
     assert any("H2" in l and "holds" in l and "does not" not in l for l in lines)
     bad = [_res(-0.3, 0.1, 0.2, 0.3, nested_free=True) for _ in range(3)]
-    assert any("H1" in l and "does not hold" in l for l in ve.summary_lines(bad))
+    bad_lines = ve.summary_lines(bad)
+    assert any("H1" in l and "does not hold" in l for l in bad_lines)
+    # freq_5 (0.3) > model_5 (0.1) in every pair: H2 does not hold either
+    assert any("H2" in l and "does not hold" in l for l in bad_lines)
     assert any("majority <= 0.5" in l for l in lines)
+
+
+def test_summary_with_a_nan_median_spearman_does_not_claim_h1():
+    # Every Spearman nan (e.g. constant EIG over the candidates): the median is nan and
+    # H1 must not hold, even though model_5 beats random_5 everywhere.
+    nan = [_res(float("nan"), 0.5, 0.2, 0.3) for _ in range(3)]
+    lines = ve.summary_lines(nan)
+    assert any("H1" in l and "does not hold" in l for l in lines)
+    assert any("nested-free 3 pairs: median Spearman nan" in l for l in lines)
 
 
 # --------------------------------------------------------------------------------------
@@ -158,11 +170,22 @@ def test_row_keys_single_member_row_emits_facts_and_total():
         (1, 1, 0, 5, 1), (1, 1, 0, 6, 1), (1, 1, 2, 11, 1), (1, 1, -1, -1, 1)])
 
 
-def test_row_keys_two_member_row_is_set_aside():
+def test_row_keys_two_member_row_is_set_aside_and_counted_once():
     idx = ve.umb_index(UMBS)
-    assert ve.row_keys(_label([0, 1, 2, 3]), {0: [5]}, idx, None) == []
-    # No member positive: nothing either.
-    assert ve.row_keys(_label([0, 1]), {0: [5]}, idx, None) == []
+    # Positive on members 2, 3 and 4 of umbrella 1: no fact keys, one set-aside total.
+    assert ve.row_keys(_label([0, 1, 2, 3, 4]), {0: [5]}, idx, None) == [
+        (1, ve.SET_ASIDE_MULTI, -1, -1, 1)]
+    assert ve.row_keys(_label([0, 1, 2, 3]), {0: [5]}, idx, {1}) == [
+        (1, ve.SET_ASIDE_MULTI, -1, -1, 0)]
+
+
+def test_row_keys_umbrella_only_row_is_set_aside():
+    idx = ve.umb_index(UMBS)
+    # Positive at umbrella 1 but on none of its members.
+    assert ve.row_keys(_label([0, 1]), {0: [5]}, idx, None) == [
+        (1, ve.SET_ASIDE_UMBRELLA_ONLY, -1, -1, 1)]
+    # Neither the umbrella nor a member positive: nothing.
+    assert ve.row_keys(_label([0]), {0: [5]}, idx, None) == []
 
 
 def test_row_keys_incident_is_per_umbrella():
@@ -201,9 +224,30 @@ def test_count_presence_matches_row_keys_on_a_tiny_frame(spark):
     assert got == {k: (want_all[k], want_inc[k]) for k in want_all}
     assert got[(1, 1, -1, -1)] == (2, 1)
     assert got[(7, 1, -1, -1)] == (1, 0)
+    assert got[(1, ve.SET_ASIDE_MULTI, -1, -1)] == (1, 1)
+    # Sorted by key, the layout the VM reads.
+    keys = list(zip(out["umbrella"], out["member_pos"], out["domain"], out["vocab"]))
+    assert keys == sorted(keys)
+    assert out["umbrella"].dtype == np.int32 and out["n_all"].dtype == np.int64
     # Train mode (no prior column): every count is incident.
     tr = ve.count_presence(df, UMBS, ["features_0", "features_1"])
     assert np.array_equal(tr["n_all"], tr["n_incident"])
+    # Fact floor: fact keys whose n_all summed over the umbrella's members is < 2 are
+    # dropped; every total and set-aside row (domain < 0) stays.
+    fl = ve.count_presence(df, UMBS, ["features_0", "features_1"], prior_col="prior",
+                           min_fact_total=2)
+    fact_tot = Counter()
+    for (u, p, d, v), n in want_all.items():
+        if d >= 0:
+            fact_tot[(u, d, v)] += n
+    want_fl = {k: (want_all[k], want_inc[k]) for k in want_all
+               if k[2] < 0 or fact_tot[(k[0], k[2], k[3])] >= 2}
+    got_fl = {(int(u), int(p), int(d), int(v)): (int(a), int(i)) for u, p, d, v, a, i in zip(
+        fl["umbrella"], fl["member_pos"], fl["domain"], fl["vocab"],
+        fl["n_all"], fl["n_incident"])}
+    assert got_fl == want_fl
+    assert (1, 1, 0, 5) in got_fl and (1, 1, 0, 6) not in got_fl
+    assert got_fl[(1, ve.SET_ASIDE_MULTI, -1, -1)] == (1, 1)
 
 
 # --------------------------------------------------------------------------------------
@@ -318,6 +362,8 @@ def test_score_end_to_end_on_a_synthetic_run(tmp_path, monkeypatch, capsys):
     assert "H1" in out and "H2" in out
     assert "MONDO:" not in out and "name " not in out
     lines = (run / "voi_scores.tsv").read_text().splitlines()
+    assert lines[0] == "# picks_sha256=none"
+    lines = lines[1:]
     head = lines[0].split("\t")
     body = [dict(zip(head, l.split("\t"))) for l in lines[1:]]
     assert {(r["population"], r["domain"]) for r in body} == {
@@ -367,7 +413,7 @@ def test_incident_model_table_drops_a_member_below_the_incident_floor(tmp_path, 
     # the incident pair's MODEL members exclude it, not just the held-out measure.
     run = _synthetic_run(tmp_path, test_totals=(200, 100, 30))
     _patch_vm(monkeypatch, ["condition", "measurement"])
-    run, node_set, ctx, rare, _, curie, train, tables = ve._setup(run, "v", "c")
+    run, node_set, ctx, rare, _, curie, train, _, tables = ve._setup(run, "v", "c")
     test = ve._load_counts(run / ve.COUNT_FILES["test"])
     recs = ve._score_all(ctx, node_set, rare, curie, train, test, tables)
     by_pop = {}
@@ -404,3 +450,117 @@ def test_score_refuses_bad_examples_before_reading_test_facts(tmp_path, monkeypa
         with pytest.raises(SystemExit):
             ve.main(["score", str(run), "--examples", str(bad)])
     assert not (run / "voi_scores.tsv").exists()
+
+
+# --------------------------------------------------------------------------------------
+# Review fixes: vocab bounds, set-aside counts, node-set consistency, pick blindness,
+# exclusions
+# --------------------------------------------------------------------------------------
+
+def _arr(rows):
+    a = np.array(rows, dtype=np.int64)
+    return {"umbrella": a[:, 0].astype(np.int32), "member_pos": a[:, 1].astype(np.int32),
+            "domain": a[:, 2].astype(np.int32), "vocab": a[:, 3].astype(np.int32),
+            "n_all": a[:, 4], "n_incident": a[:, 5]}
+
+
+def test_fact_index_refuses_a_vocab_index_beyond_the_table():
+    import pytest
+    arr = _arr([(1, 0, 0, 2, 30, 30), (1, 1, 0, 5, 40, 40), (1, 0, -1, -1, 99, 99)])
+    fi = ve._FactIndex(arr)
+    m = fi.matrix(1, 0, [0, 1], 6, "n_all")
+    assert m[0, 2] == 30 and m[1, 5] == 40
+    with pytest.raises(ValueError):
+        fi.matrix(1, 0, [0, 1], 5, "n_all")      # vocab 5 >= V = 5: a drifted corpus
+
+
+def test_totals_ignore_set_aside_rows():
+    arr = _arr([(1, 0, -1, -1, 30, 10), (1, 1, -1, -1, 40, 20),
+                (1, ve.SET_ASIDE_MULTI, -1, -1, 7, 3),
+                (1, ve.SET_ASIDE_UMBRELLA_ONLY, -1, -1, 50, 25)])
+    assert ve._totals(arr, "n_all") == {(1, 0): 30, (1, 1): 40}
+    assert ve._set_aside(arr, "n_all") == {"two or more members": 7, "umbrella only": 50}
+    assert ve._set_aside(arr, "n_incident") == {"two or more members": 3,
+                                                "umbrella only": 25}
+
+
+def test_check_node_set_refuses_a_label_dag_that_is_not_the_models():
+    import pytest
+    ve.check_node_set(NODE_SET, dict(NODE_SET, pruned=[], n_docs=9))
+    moved = dict(NODE_SET, parents=[["A", []], ["B", ["A"]], ["C", ["A"]], ["D", ["A"]],
+                                    ["E", ["C"]]])
+    with pytest.raises(SystemExit, match="label_dag.json"):
+        ve.check_node_set(NODE_SET, moved)
+    with pytest.raises(SystemExit, match="label_dag.json"):
+        ve.check_node_set(NODE_SET, dict(NODE_SET, nodes=["A", "C", "B", "D", "E"]))
+
+
+def _scores_header(run):
+    return (run / "voi_scores.tsv").read_text().splitlines()[0]
+
+
+def test_score_refuses_a_rescore_unless_flagged_with_the_same_picks(tmp_path, monkeypatch):
+    import hashlib
+    import pytest
+    run = _synthetic_run(tmp_path)
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    ex = tmp_path / "examples.tsv"
+    ex.write_text(f"umbrella\n{RUN_NODES[0]}\n")
+    assert ve.main(["score", str(run), "--examples", str(ex)]) == 0
+    h = hashlib.sha256(ex.read_bytes()).hexdigest()
+    assert _scores_header(run) == f"# picks_sha256={h}"
+    _guard_test_facts(monkeypatch)
+    # Refusal 1: scores exist and --rescore-same-picks is not given (same picks).
+    with pytest.raises(SystemExit, match="rescore-same-picks"):
+        ve.main(["score", str(run), "--examples", str(ex)])
+    # Refusal 2: --rescore-same-picks given, but the picks changed.
+    ex2 = tmp_path / "examples2.tsv"
+    ex2.write_text(f"umbrella\n{RUN_NODES[1]}\n")
+    with pytest.raises(SystemExit, match="picks"):
+        ve.main(["score", str(run), "--examples", str(ex2), "--rescore-same-picks"])
+    with pytest.raises(SystemExit):
+        ve.main(["score", str(run), "--no-examples", "--rescore-same-picks"])
+    assert _scores_header(run) == f"# picks_sha256={h}"
+    # Allowed: the same picks, flagged.
+    monkeypatch.undo()
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    assert ve.main(["score", str(run), "--examples", str(ex), "--rescore-same-picks"]) == 0
+    assert _scores_header(run) == f"# picks_sha256={h}"
+
+
+def test_tables_and_score_refuse_a_run_with_no_exclusion_codes(tmp_path, monkeypatch):
+    import pytest
+    run = _synthetic_run(tmp_path)
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    ctx = _fake_ctx(["condition", "measurement"])
+    ctx.own_idx = {}
+    monkeypatch.setattr(ve, "_context", lambda run: ctx)
+    with pytest.raises(SystemExit, match="exclu"):
+        ve.main(["tables", str(run)])
+    with pytest.raises(SystemExit, match="exclu"):
+        ve.main(["score", str(run), "--no-examples"])
+
+
+def test_tables_and_score_print_pooled_exclusions_and_set_aside(tmp_path, monkeypatch,
+                                                                 capsys):
+    run = _synthetic_run(tmp_path)
+    # Add set-aside rows to both count files: 25 / 5 two-member, 40 / 30 umbrella-only.
+    for split in ("train", "test"):
+        p = run / ve.COUNT_FILES[split]
+        with np.load(p) as z:
+            a = {k: z[k] for k in z.files}
+        extra = _arr([(1, ve.SET_ASIDE_MULTI, -1, -1, 25, 5),
+                      (1, ve.SET_ASIDE_UMBRELLA_ONLY, -1, -1, 40, 30)])
+        np.savez_compressed(p, **{k: np.concatenate([a[k], extra[k]]) for k in a})
+    _patch_vm(monkeypatch, ["condition", "measurement"])
+    assert ve.main(["tables", str(run)]) == 0
+    out = capsys.readouterr().out
+    assert "with at least one excluded code: 1" in out
+    assert "set aside, two or more members positive: train 25; test 25 (incident <20)" in out
+    assert "set aside, positive only at the umbrella: train 40; test 40 (incident 30)" in out
+    assert "MONDO:" not in out
+    assert ve.main(["score", str(run), "--no-examples"]) == 0
+    out = capsys.readouterr().out
+    assert "with at least one excluded code: 1" in out
+    assert "set aside, positive only at the umbrella: train 40; test 40 (incident 30)" in out
+    assert "MONDO:" not in out

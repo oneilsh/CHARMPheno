@@ -38,7 +38,8 @@ import numpy as np
 
 __all__ = ["umbrella_members", "subtree", "model_table", "exclusions",
            "empirical_mi", "score_pair", "kept_members", "nested_free", "summary_lines",
-           "umb_index", "row_keys", "count_presence", "run_counts", "main"]
+           "umb_index", "row_keys", "count_presence", "check_node_set", "run_counts",
+           "main"]
 
 FACT_FLOOR = 20     # a fact needs >= 20 members-patients with it and >= 20 without (egress floor)
 MEMBER_FLOOR = 20   # a member needs >= 20 held-out patients to count
@@ -273,6 +274,12 @@ def summary_lines(results):
 
 COUNT_FILES = {"train": "voi_eval_counts_train.npz", "test": "voi_eval_counts_test.npz"}
 
+# Set-aside rows: `(umbrella, SET_ASIDE_*, -1, -1)` keys count the patients of an umbrella
+# that do NOT qualify, so the run can report how many were set aside. Every consumer of
+# the member rows reads `member_pos >= 0` only (`_totals`, `_FactIndex`).
+SET_ASIDE_MULTI = -2           # positive on two or more members
+SET_ASIDE_UMBRELLA_ONLY = -3   # positive at the umbrella, on none of its members
+
 
 def umb_index(umbrellas):
     """The structure `row_keys` reads, from `umbrella_members` output.
@@ -296,24 +303,34 @@ def row_keys(label, feats, umb_index, prior):
     `label` is the fit-width closure label vector (index e = engine id e); `feats`
     {domain: vocab indices present}. A row qualifies for an umbrella when exactly one of
     its members is positive (the closure puts a patient labelled anywhere in a member's
-    subtree on that member, so this is "in exactly one member's subtree"); rows positive
-    on two members are set aside, as the test population is defined. A qualifying row
-    emits one key per fact present and one member total `(u, pos, -1, -1, incident)`.
+    subtree on that member, so this is "in exactly one member's subtree"). A qualifying
+    row emits one key per fact present and one member total `(u, pos, -1, -1, incident)`.
+    Rows that do not qualify are set aside, as the test population is defined, and
+    counted once per umbrella with no fact keys: `(u, SET_ASIDE_MULTI, -1, -1, incident)`
+    when positive on two or more members, `(u, SET_ASIDE_UMBRELLA_ONLY, -1, -1,
+    incident)` when positive at the umbrella itself but on none of its members.
     `incident` is 1 when `prior` is None (train) or the umbrella is not in `prior` (the
     engine ids with a pre-index attestation at or under them).
     """
-    by_member = umb_index["by_member"]
-    hits = {}
+    by_member, members = umb_index["by_member"], umb_index["members"]
+    hits, positive_umbs = {}, []
     for e, v in enumerate(label):
         if v is not None and v > 0:
             for u, pos in by_member.get(e, ()):
                 hits.setdefault(u, []).append(pos)
+            if e in members:
+                positive_umbs.append(e)
     out = []
+    for u in positive_umbs:
+        if u not in hits:
+            inc = 1 if prior is None or u not in prior else 0
+            out.append((u, SET_ASIDE_UMBRELLA_ONLY, -1, -1, inc))
     for u, ps in hits.items():
+        inc = 1 if prior is None or u not in prior else 0
         if len(ps) != 1:
+            out.append((u, SET_ASIDE_MULTI, -1, -1, inc))
             continue
         pos = ps[0]
-        inc = 1 if prior is None or u not in prior else 0
         for d, idx in feats.items():
             for v in idx:
                 out.append((u, pos, int(d), int(v), inc))
@@ -334,17 +351,31 @@ def _present(vec):
     return [int(i) for i in np.flatnonzero(arr)]
 
 
-def count_presence(df, umbrellas, feat_cols, *, prior_col=None, label_col="label"):
+def count_presence(df, umbrellas, feat_cols, *, prior_col=None, label_col="label",
+                   min_fact_total=None):
     """Member x fact patient counts per umbrella over `df` (one row per patient).
 
     `mapPartitions` over `row_keys` then `reduceByKey`: each key `(umbrella, member_pos,
     domain, vocab)` gets `n_all` (qualifying patients with the fact; for domain -1 the
-    member's qualifying patients) and `n_incident` (those with no pre-index attestation
-    under the umbrella; equals `n_all` without `prior_col`). Domain d is the position of
-    the feature column in `feat_cols`. The umbrella structures and column names ride ONE
-    broadcast, destroyed before returning (ADR 0047: nothing array-shaped in a task
-    closure). Returns int32 key arrays and int64 count arrays, sorted by key.
+    member's qualifying patients, or the set-aside patients when `member_pos < 0`) and
+    `n_incident` (those with no pre-index attestation under the umbrella; equals `n_all`
+    without `prior_col`). Domain d is the position of the feature column in `feat_cols`.
+    The umbrella structures and column names ride ONE broadcast, destroyed before
+    returning (ADR 0047: nothing array-shaped in a task closure).
+
+    `min_fact_total` (the test split passes `FACT_FLOOR`) drops, before anything reaches
+    the driver, every fact key (domain >= 0) of an (umbrella, domain, vocab) whose n_all
+    summed over the umbrella's members is below it: fewer patients have that fact than
+    the candidate floor asks for in any population or member subset, so it can never be
+    a candidate. Rows with domain < 0 always stay. The training split is NOT filtered:
+    the frequency baseline ranks by training prevalence and must see every fact.
+
+    The result streams to the driver partition by partition (`toLocalIterator`) into
+    typed arrays (32 bytes per key, not a list of Python tuples), then is sorted by key.
+    Returns int32 key arrays and int64 count arrays.
     """
+    from array import array
+
     from spark_vi.core.broadcast import destroy_broadcast
     feat_cols = [str(c) for c in feat_cols]
     cols = [label_col, *feat_cols] + ([prior_col] if prior_col else [])
@@ -365,21 +396,41 @@ def count_presence(df, umbrellas, feat_cols, *, prior_col=None, label_col="label
             for u, pos, d, v, inc in row_keys(label, feats, idx, prior):
                 yield (u, pos, d, v), (1, inc)
 
+    key_cols = ("umbrella", "member_pos", "domain", "vocab")
+    buf = {c: array("i") for c in key_cols}
+    buf.update(n_all=array("q"), n_incident=array("q"))
+    counts = None
     try:
-        got = (df.select(*cols).rdd.mapPartitions(_local)
-               .reduceByKey(lambda a, b: (a[0] + b[0], a[1] + b[1])).collect())
+        counts = (df.select(*cols).rdd.mapPartitions(_local)
+                  .reduceByKey(lambda a, b: (a[0] + b[0], a[1] + b[1])))
+        kept = counts
+        if min_fact_total is not None:
+            floor = int(min_fact_total)       # a scalar in the closure, nothing more
+            counts = counts.cache()
+            facts = counts.filter(lambda kv: kv[0][2] >= 0)
+            ok = (facts.map(lambda kv: ((kv[0][0], kv[0][2], kv[0][3]), kv[1][0]))
+                  .reduceByKey(lambda a, b: a + b)
+                  .filter(lambda kv: kv[1] >= floor)
+                  .mapValues(lambda _: None))
+            kept = (counts.filter(lambda kv: kv[0][2] < 0)
+                    .union(facts.map(lambda kv: ((kv[0][0], kv[0][2], kv[0][3]), kv))
+                           .join(ok).map(lambda kv: kv[1][0])))
+        for (u, p, d, v), (a, inc) in kept.toLocalIterator():
+            buf["umbrella"].append(u)
+            buf["member_pos"].append(p)
+            buf["domain"].append(d)
+            buf["vocab"].append(v)
+            buf["n_all"].append(a)
+            buf["n_incident"].append(inc)
     finally:
+        if counts is not None and counts.is_cached:
+            counts.unpersist()
         destroy_broadcast(bc)
-    got.sort()
-    n = len(got)
-    out = {"umbrella": np.empty(n, np.int32), "member_pos": np.empty(n, np.int32),
-           "domain": np.empty(n, np.int32), "vocab": np.empty(n, np.int32),
-           "n_all": np.empty(n, np.int64), "n_incident": np.empty(n, np.int64)}
-    for i, ((u, p, d, v), (a, inc)) in enumerate(got):
-        out["umbrella"][i], out["member_pos"][i] = u, p
-        out["domain"][i], out["vocab"][i] = d, v
-        out["n_all"][i], out["n_incident"][i] = a, inc
-    return out
+    out = {c: np.frombuffer(buf[c], dtype=np.int32).copy() for c in key_cols}
+    out.update({c: np.frombuffer(buf[c], dtype=np.int64).copy()
+                for c in ("n_all", "n_incident")})
+    order = np.lexsort((out["vocab"], out["domain"], out["member_pos"], out["umbrella"]))
+    return {k: v[order] for k, v in out.items()}
 
 
 def _feature_cols(df):
@@ -429,23 +480,56 @@ def _with_test_prior(test_df, run_dir, node_set, sidecar_uri, col="_voi_prior"):
     return test_df.join(hist, "person_id", "left"), pairs
 
 
-def run_counts(train_df, test_df, run_dir, *, sidecar_uri=None):
+def check_node_set(file_ns, model_ns):
+    """Refuse (SystemExit) when `label_dag.json`'s node set is not the fitted model's.
+
+    The counting pass indexes the label vector (built on the MODEL's node set by
+    `attach_heads_targets`) by engine ids taken from `label_dag.json`, and the VM
+    subcommands read the same file; if the two disagree in node order or parents, every
+    count lands on the wrong member. `model_ns` is `model._ns().to_dict()`; ids are
+    compared as strings, as JSON writes them."""
+    def norm(ns):
+        nodes = [str(n) for n in ns["nodes"]]
+        parents = {str(n): sorted(str(p) for p in ps) for n, ps in ns["parents"]}
+        return nodes, parents
+    f_nodes, f_par = norm(file_ns)
+    m_nodes, m_par = norm(model_ns)
+    if f_nodes != m_nodes:
+        raise SystemExit(f"[voi-eval] label_dag.json's node set is not the fitted model's: "
+                         f"{len(f_nodes)} vs {len(m_nodes)} kept nodes, "
+                         f"{len(set(f_nodes) ^ set(m_nodes))} in one only (or the engine "
+                         "order differs)")
+    moved = sum(f_par.get(n) != m_par.get(n) for n in m_nodes)
+    if moved or set(f_par) != set(m_par):
+        raise SystemExit(f"[voi-eval] label_dag.json's node set is not the fitted model's: "
+                         f"{moved} node(s) with other parents")
+
+
+def run_counts(train_df, test_df, run_dir, *, model_node_set, sidecar_uri=None):
     """Counting pass of the readout's `--voi-eval` mode: `count_presence` over the
     training sample (prior None: every row incident) and the test split (prior from the
-    conversion sidecar), each written to the run dir (`COUNT_FILES`). Both frames carry
-    the fit-width `label` (`attach_heads_targets`). Logs pooled counts only."""
+    conversion sidecar; fact keys below `FACT_FLOOR` patients dropped before the driver
+    collect), each written to the run dir (`COUNT_FILES`). Both frames carry the
+    fit-width `label` (`attach_heads_targets`, on the model's node set
+    `model_node_set` = `model._ns().to_dict()`, which must equal `label_dag.json`'s,
+    `check_node_set`). Logs pooled counts only."""
     run_dir = Path(run_dir)
     node_set = json.loads((run_dir / "label_dag.json").read_text())["node_set"]
+    check_node_set(node_set, model_node_set)
     umbs = umbrella_members(node_set)
     print(f"[voi-eval]   {len(umbs):,} umbrellas (kept nodes with >= 2 kept children)",
           flush=True)
     test_p, pairs = _with_test_prior(test_df, run_dir, node_set, sidecar_uri)
     try:
-        for split, df, pc in (("train", train_df, None), ("test", test_p, "_voi_prior")):
-            arr = count_presence(df, umbs, _feature_cols(df), prior_col=pc)
+        # Train unfiltered (the frequency baseline reads every fact); test facts below
+        # the candidate floor never reach the driver.
+        for split, df, pc, floor in (("train", train_df, None, None),
+                                     ("test", test_p, "_voi_prior", FACT_FLOOR)):
+            arr = count_presence(df, umbs, _feature_cols(df), prior_col=pc,
+                                 min_fact_total=floor)
             path = run_dir / COUNT_FILES[split]
             np.savez_compressed(path, **arr)
-            tot = arr["domain"] == -1
+            tot = (arr["domain"] == -1) & (arr["member_pos"] >= 0)
             print(f"[voi-eval]   {split}: {len(arr['umbrella']):,} count rows over "
                   f"{len(np.unique(arr['umbrella'][tot])):,} umbrellas touched -> "
                   f"{path.name}", flush=True)
@@ -509,10 +593,38 @@ def _mondo_info(version, cache):
 
 
 def _totals(arr, col):
-    """{(umbrella, member_pos): count} from the member-total rows."""
-    t = arr["domain"] == -1
+    """{(umbrella, member_pos): count} from the member-total rows (set-aside rows,
+    `member_pos < 0`, excluded)."""
+    t = (arr["domain"] == -1) & (arr["member_pos"] >= 0)
     return {(int(u), int(p)): int(n) for u, p, n in
             zip(arr["umbrella"][t], arr["member_pos"][t], arr[col][t])}
+
+
+SET_ASIDE_NAMES = {SET_ASIDE_MULTI: "two or more members",
+                   SET_ASIDE_UMBRELLA_ONLY: "umbrella only"}
+
+
+def _set_aside(arr, col):
+    """{set-aside kind: patients summed over umbrellas} from the set-aside rows."""
+    t = arr["domain"] == -1
+    mp, n = arr["member_pos"][t], arr[col][t]
+    return {name: int(n[mp == code].sum()) for code, name in SET_ASIDE_NAMES.items()}
+
+
+def _floored(n):
+    """A pooled patient count for the log: below the egress floor (1..19) -> '<20'."""
+    return f"<{FACT_FLOOR}" if 0 < n < FACT_FLOOR else str(n)
+
+
+def _set_aside_lines(train, test):
+    """Pooled set-aside counts per split (summed over umbrellas: a patient set aside
+    under two umbrellas counts twice). Counts only, floored."""
+    tr, te, ti = _set_aside(train, "n_all"), _set_aside(test, "n_all"), \
+        _set_aside(test, "n_incident")
+    what = {"two or more members": "two or more members positive",
+            "umbrella only": "positive only at the umbrella"}
+    return [f"set aside, {what[k]}: train {_floored(tr[k])}; test {_floored(te[k])} "
+            f"(incident {_floored(ti[k])}) [patients summed over umbrellas]" for k in what]
 
 
 class _FactIndex:
@@ -538,10 +650,20 @@ class _FactIndex:
         nn = self.arr[col][rows]
         # Vectorised (the files hold millions of rows): member position -> output row
         # through a lookup table; keys are unique, so plain assignment is exact.
+        # A vocab index outside the model's table means the counts come from another
+        # corpus than the fit's lambda: refuse rather than drop facts silently.
+        if len(vv) and (int(vv.min()) < 0 or int(vv.max()) >= V):
+            raise ValueError(f"[voi-eval] count rows hold vocab indices outside 0..{V - 1} "
+                             f"(min {int(vv.min())}, max {int(vv.max())}): the count files "
+                             "do not match the fitted model's vocabulary")
+        member = mp >= 0
+        mp, vv, nn = mp[member], vv[member], nn[member]
+        if not len(mp):
+            return out
         lut = np.full(max(int(mp.max()), max(positions)) + 1, -1, dtype=np.int64)
         lut[np.asarray(positions, dtype=np.int64)] = np.arange(len(positions))
         r = lut[mp]
-        ok = (r >= 0) & (vv >= 0) & (vv < V)
+        ok = r >= 0
         out[r[ok], vv[ok]] = nn[ok]
         return out
 
@@ -613,18 +735,36 @@ def _clean(x):
     return str(x).replace("\t", " ").replace("|", "/")
 
 
+def _check_exclusions(ctx, node_set):
+    """Refuse a context with no attestation codes at all (a code map that matched
+    nothing would leave every diagnosis code a candidate and inflate the model's
+    ranking); return the pooled count line of umbrellas with at least one excluded code."""
+    if not any(ctx.own_idx.values() if ctx.own_idx else ()):
+        raise SystemExit("[voi-eval] no attestation codes found in the code map "
+                         "(code_map.tsv matched no condition vocabulary index): the "
+                         "exclusions would be empty, refusing")
+    umbs, sub = umbrella_members(node_set), subtree(node_set)
+    n = sum(bool(exclusions(ctx.own_idx, sub[u])) for u in umbs)
+    return f"umbrellas with at least one excluded code: {n} of {len(umbs)}"
+
+
 def _setup(run, mondo_version, mondo_cache):
+    """Shared start of `tables` and `score`: the node set, the context, the Mondo names,
+    the training counts, the test member TOTALS only (`totals_only`), and the model
+    tables. Refuses a context with no exclusion codes before any count file is read."""
     run = Path(run)
     node_set = json.loads((run / "label_dag.json").read_text())["node_set"]
     _check_engine_ids(run, node_set)
     ctx = _context(run)
+    _check_exclusions(ctx, node_set)
     rare, label_of = _mondo_info(mondo_version, mondo_cache)
     label_of = {k: _clean(v) for k, v in label_of.items()}
     curie = {i + 1: str(c) for i, c in enumerate(node_set["nodes"])}
     train = _load_counts(run / COUNT_FILES["train"])
-    test_tot = _totals(_load_counts(run / COUNT_FILES["test"], totals_only=True), "n_all")
-    tables = _model_tables(ctx, node_set, _totals(train, "n_all"), test_tot)
-    return run, node_set, ctx, rare, label_of, curie, train, tables
+    test_totals = _load_counts(run / COUNT_FILES["test"], totals_only=True)
+    tables = _model_tables(ctx, node_set, _totals(train, "n_all"),
+                           _totals(test_totals, "n_all"))
+    return run, node_set, ctx, rare, label_of, curie, train, test_totals, tables
 
 
 def _dom_name(ctx, d):
@@ -633,7 +773,7 @@ def _dom_name(ctx, d):
 
 def cmd_tables(run, mondo_version, mondo_cache):
     """Write voi_model_tables.tsv (top 15 per (umbrella, domain)); print pooled counts."""
-    run, node_set, ctx, rare, label_of, curie, _, tables = _setup(
+    run, node_set, ctx, rare, label_of, curie, train, test_totals, tables = _setup(
         run, mondo_version, mondo_cache)
     sub = subtree(node_set)
     umbs = umbrella_members(node_set)
@@ -653,11 +793,13 @@ def cmd_tables(run, mondo_version, mondo_cache):
     us = {u for u, _ in tables}
     print(f"# VOI model tables: {run.name}. Counts only.")
     print(f"umbrellas (kept nodes with >= 2 kept children): {len(umbs)}")
+    print(_check_exclusions(ctx, node_set))
     print(f"  with >= 2 kept members (>= {MEMBER_FLOOR} test patients each) and a "
           f"profile: {len(us)} (rare-tagged {sum(curie[u] in rare for u in us)})")
     for d in range(len(ctx.lams)):
         print(f"  (umbrella, {_dom_name(ctx, d)}) pairs with a table: "
               f"{sum(1 for _, dd in tables if dd == d)}")
+    print("\n".join(_set_aside_lines(train, test_totals)))
     print(f"per-pair top {TOP_TABLE} -> {path} (workspace-internal)")
     return 0
 
@@ -707,8 +849,42 @@ SCORE_COLS = ("n_cand", "spearman", "model_5", "random_5", "freq_5", "oracle_5",
               "model_10", "random_10", "freq_10", "oracle_10")
 
 
-def _write_scores(path, recs, curie, label_of):
+PICKS_PREFIX = "# picks_sha256="
+
+
+def _picks_hash(examples):
+    """sha256 of the examples file's bytes, or "none" for --no-examples."""
+    import hashlib
+    if examples is None:
+        return "none"
+    return hashlib.sha256(Path(examples).read_bytes()).hexdigest()
+
+
+def _check_rescore(path, picks_hash, rescore_same_picks):
+    """Pick blindness, enforced: `score` runs once per run dir. With voi_scores.tsv
+    already there, refuse unless `--rescore-same-picks` is given AND the file was scored
+    with the same picks (same examples-file hash; a file without the header line counts
+    as different). Seeing the held-out results and then changing the picks is exactly
+    what the build order forbids. Checked before any test fact is read."""
+    path = Path(path)
+    if not path.exists():
+        return
+    with open(path) as fh:
+        first = fh.readline().rstrip("\n")
+    old = first[len(PICKS_PREFIX):] if first.startswith(PICKS_PREFIX) else None
+    if not rescore_same_picks:
+        raise SystemExit(f"[voi-eval] {path} exists: the run was already scored. Pass "
+                         "--rescore-same-picks (with the same examples file) to re-score; "
+                         "the picks cannot change once the held-out results are seen")
+    if old != picks_hash:
+        raise SystemExit(f"[voi-eval] {path} was scored with other picks (sha256 "
+                         f"{old or 'unrecorded'}, now {picks_hash}): the picks cannot "
+                         "change once the held-out results are seen")
+
+
+def _write_scores(path, recs, curie, label_of, picks_hash):
     with open(path, "w") as fh:
+        fh.write(f"{PICKS_PREFIX}{picks_hash}\n")
         fh.write("umbrella\tname\tpopulation\tdomain\tn_members\tmajority\trare\t"
                  "eligible\tnested_free\t" + "\t".join(SCORE_COLS) + "\n")
         for r in recs:
@@ -828,22 +1004,28 @@ def _example_md(ctx, node_set, curie, label_of, test, tables, picks):
     return "\n".join(out) + "\n"
 
 
-def cmd_score(run, examples, mondo_version, mondo_cache):
-    """Score every (umbrella, domain) on both populations; write voi_scores.tsv and,
-    with picks, voi_examples.md; print pooled counts and `summary_lines`.
+def cmd_score(run, examples, mondo_version, mondo_cache, rescore_same_picks=False):
+    """Score every (umbrella, domain) on both populations; write voi_scores.tsv (first
+    line: the picks' sha256) and, with picks, voi_examples.md; print pooled counts and
+    `summary_lines`.
 
-    The examples file is read and checked first, against the blind model tables only,
-    before the test fact counts are loaded."""
+    The examples file is read and checked first (and the run refused if it was already
+    scored, `_check_rescore`), against the blind model tables only, before the test fact
+    counts are loaded."""
     picks = _read_examples(examples) if examples is not None else None
-    run, node_set, ctx, rare, label_of, curie, train, tables = _setup(
+    path = Path(run) / "voi_scores.tsv"
+    picks_hash = _picks_hash(examples)
+    _check_rescore(path, picks_hash, rescore_same_picks)
+    run, node_set, ctx, rare, label_of, curie, train, _, tables = _setup(
         run, mondo_version, mondo_cache)
     if picks is not None:
         _check_picks(picks, curie, tables)
     test = _load_counts(run / COUNT_FILES["test"])
     recs = _score_all(ctx, node_set, rare, curie, train, test, tables)
-    path = run / "voi_scores.tsv"
-    _write_scores(path, recs, curie, label_of)
+    _write_scores(path, recs, curie, label_of, picks_hash)
     print(f"# VOI ranking validation: {run.name}. Counts and medians only.")
+    print(_check_exclusions(ctx, node_set))
+    print("\n".join(_set_aside_lines(train, test)))
     for pop in POPULATIONS:
         rs = [r for r in recs if r["population"] == pop]
         el = [r for r in rs if r["eligible"]]
@@ -880,10 +1062,14 @@ def main(argv=None):
                            help="TSV with an 'umbrella' column (Mondo curies), picked "
                                 "from voi_model_tables.tsv before scoring")
             g.add_argument("--no-examples", action="store_true")
+            s.add_argument("--rescore-same-picks", action="store_true",
+                           help="re-score a run already scored, with the same examples "
+                                "file (sha256 in voi_scores.tsv's first line)")
     a = p.parse_args(argv)
     if a.cmd == "tables":
         return cmd_tables(a.run, a.mondo_version, a.mondo_cache)
-    return cmd_score(a.run, a.examples, a.mondo_version, a.mondo_cache)
+    return cmd_score(a.run, a.examples, a.mondo_version, a.mondo_cache,
+                     rescore_same_picks=a.rescore_same_picks)
 
 
 if __name__ == "__main__":
