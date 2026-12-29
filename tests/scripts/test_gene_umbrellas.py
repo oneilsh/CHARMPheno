@@ -69,3 +69,18 @@ def test_too_few_tokens_does_not_qualify(tmp_path):
     tok, vmap = gu.topic_gene_tokens(d, ns)
     recs = gu.qualify(gu.umbrellas(ns), links, {}, tok, vmap, 20.0)
     assert recs[0]["n_evidenced"] == 1
+
+
+def test_single_nodes_count_evidence_on_linked_genes(tmp_path):
+    d, ns = _run(tmp_path, 30.0, 5.0)
+    links, _, _ = gu.mondo_gene_links(NODES, EDGES)
+    direct, _ = gu.direct_gene_links(EDGES)
+    tok, vmap = gu.topic_gene_tokens(d, ns)
+    recs = gu.single_nodes([n for n in ns["nodes"]], links, direct, tok, vmap,
+                           {"MONDO:2"}, 20.0)
+    by = {r["node"]: r for r in recs}
+    assert set(by) == {"MONDO:1", "MONDO:2", "MONDO:3"}      # MONDO:4 has no gene
+    assert by["MONDO:2"]["evidenced"] and by["MONDO:2"]["top_linked"] and by["MONDO:2"]["rare"]
+    assert not by["MONDO:3"]["evidenced"] and by["MONDO:3"]["direct"] is False
+    lines = gu.single_lines(recs, 4, 20.0)
+    assert "3 with a linked gene" in lines[0] and "linked genes: 1 (rare-tagged 1" in lines[1]

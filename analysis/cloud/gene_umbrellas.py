@@ -24,6 +24,10 @@ over the members' summed support; support counts training documents at the node 
 below it) is reported, because a belief that always names the majority member is the
 baseline every gain must beat.
 
+Second count (single-disease gene testing): every kept node with a linked gene, the
+expected tokens its topic holds on those genes, whether its heaviest gene is one of
+them, and whether it is rare-tagged.
+
     PYTHONPATH=charmpheno python3 analysis/cloud/gene_umbrellas.py <run>
         [--min-tokens 20] [--mondo-version V] [--mondo-cache DIR] [--out NAME]
 """
@@ -40,9 +44,9 @@ GERMLINE_GENE = "RO:0004003"
 HGNC_PREFIX = "http://identifiers.org/hgnc/"
 
 
-def mondo_gene_links(nodes_df, edges_df) -> tuple[dict, dict, int]:
-    """({Mondo curie: set of HGNC numbers} over the node and its Mondo descendants,
-    {curie: name}, number of germline links given only as NCBI Gene ids)."""
+def direct_gene_links(edges_df) -> tuple[dict, int]:
+    """({Mondo curie: set of HGNC numbers} from its own germline links, number of links
+    given only as NCBI Gene ids)."""
     g = edges_df.loc[edges_df["relation"] == GERMLINE_GENE, ["subject", "object"]]
     direct: dict = {}
     n_ncbi = 0
@@ -51,6 +55,13 @@ def mondo_gene_links(nodes_df, edges_df) -> tuple[dict, dict, int]:
             direct.setdefault(s, set()).add(int(o[len(HGNC_PREFIX):]))
         else:
             n_ncbi += 1
+    return direct, n_ncbi
+
+
+def mondo_gene_links(nodes_df, edges_df) -> tuple[dict, dict, int]:
+    """({Mondo curie: set of HGNC numbers} over the node and its Mondo descendants,
+    {curie: name}, number of germline links given only as NCBI Gene ids)."""
+    direct, n_ncbi = direct_gene_links(edges_df)
     sub = edges_df.loc[edges_df["predicate"] == "biolink:subclass_of", ["subject", "object"]]
     kids: dict = {}
     for s, o in zip(sub["subject"].astype(str), sub["object"].astype(str)):
@@ -68,6 +79,49 @@ def mondo_gene_links(nodes_df, edges_df) -> tuple[dict, dict, int]:
         return out
     names = dict(zip(nodes_df["id"].astype(str), nodes_df["name"].astype(str)))
     return {n: genes(n) for n in set(direct) | set(kids)}, names, n_ncbi
+
+
+def single_nodes(kept, links: dict, direct: dict, tok: dict, vmap: dict, rare: set,
+                 min_tokens: float) -> list[dict]:
+    """One record per kept node with a linked gene in the vocabulary (single-disease
+    gene testing: the node alone, no umbrella). `linked_tokens`: expected gene tokens
+    of the node's topic on its linked genes; `share`: their share of the topic's gene
+    tokens; `top_linked`: the topic's heaviest gene is a linked gene."""
+    out = []
+    for n in sorted(kept):
+        gs = {g for g in links.get(n, ()) if g in vmap}
+        if not gs or n not in tok:
+            continue
+        row = tok[n]
+        lt = float(sum(row[vmap[g]] for g in gs))
+        tot = float(row.sum())
+        top = int(np.argmax(row))
+        out.append({"node": n, "n_genes": len(gs),
+                    "direct": bool({g for g in direct.get(n, ()) if g in vmap}),
+                    "linked_tokens": lt, "share": lt / tot if tot > 0 else 0.0,
+                    "top_linked": top in {vmap[g] for g in gs},
+                    "evidenced": lt >= min_tokens, "rare": n in rare})
+    return out
+
+
+def single_lines(recs: list[dict], n_kept: int, min_tokens: float) -> list[str]:
+    ev = [r for r in recs if r["evidenced"]]
+    lines = [
+        f"single nodes: {n_kept} kept; {len(recs)} with a linked gene in the vocabulary "
+        f"({sum(r['direct'] for r in recs)} linked directly, the rest only through "
+        f"Mondo descendants)",
+        f"  topic holds >= {min_tokens:g} expected tokens on its linked genes: {len(ev)} "
+        f"(rare-tagged {sum(r['rare'] for r in ev)}; directly linked "
+        f"{sum(r['direct'] for r in ev)})",
+        f"  >= 10 expected tokens: {sum(1 for r in recs if r['linked_tokens'] >= 10)} "
+        f"(rare-tagged {sum(1 for r in recs if r['linked_tokens'] >= 10 and r['rare'])})",
+    ]
+    if ev:
+        lines.append(f"  among the {len(ev)}: the topic's heaviest gene is a linked gene in "
+                     f"{sum(r['top_linked'] for r in ev)}; median share of the topic's gene "
+                     f"tokens on linked genes {np.median([r['share'] for r in ev]):.2f}; "
+                     f"median linked genes {np.median([r['n_genes'] for r in ev]):.0f}")
+    return lines
 
 
 def umbrellas(node_set: dict) -> dict:
@@ -174,6 +228,18 @@ def main(argv=None) -> int:
                      f"{r['n_linked']}\t{r['n_evidenced']}\t{r['n_genes']}\t"
                      f"{r['majority_share']:.3f}\n")
     print(f"per-umbrella list -> {out} (workspace-internal)")
+    direct, _ = direct_gene_links(m.edges_df)
+    kept = [str(n) for n in ns["nodes"]]
+    srecs = single_nodes(kept, links, direct, tok, vmap, rare, a.min_tokens)
+    print("\n".join(single_lines(srecs, len(kept), a.min_tokens)))
+    sout = a.run / a.out.replace("umbrellas", "single_nodes")
+    with open(sout, "w") as fh:
+        fh.write("node\tname\tn_genes\tdirect\tlinked_tokens\tshare\ttop_linked\trare\n")
+        for r in srecs:
+            fh.write(f"{r['node']}\t{names.get(r['node'], '')}\t{r['n_genes']}\t"
+                     f"{int(r['direct'])}\t{r['linked_tokens']:.1f}\t{r['share']:.3f}\t"
+                     f"{int(r['top_linked'])}\t{int(r['rare'])}\n")
+    print(f"per-node list -> {sout} (workspace-internal)")
     return 0
 
 
