@@ -159,3 +159,12 @@ The 0197 adoption was an override on a ribbon cost of −0.0014 against a −0.0
 threshold. On this set the same read misses by 0.0034. Whether `corpus` stays the
 configuration of record is the maintainer's call.
 
+### The hierarchy read (`hierarchy_read.py`, 2026-12-29)
+
+The mechanism holds: members' own heads do not move (−0.0001), but their ancestors' heads
+lose (rare ancestors −0.0034, other ancestors −0.0007), and each member's stacked change
+tracks its ancestors' (Spearman +0.44). Leaves' own heads gain a little (0.606 → 0.612)
+while parents' lose. Stacking lifts the own head by +0.08 (depth 4) to +0.13 (depth 6 and
+below) and keeps stacked AUC level with depth (0.70–0.72). Leaves are not the weakest
+band under stacking (0.717). Write-up: [insight 0112](../insights/0112-the-corpus-seeded-background-sharpens-leaf-heads-but-weakens-parent-heads-and-stacking-passes-the-parents-loss-down.md).
+
