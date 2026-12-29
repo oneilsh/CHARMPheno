@@ -24,6 +24,10 @@ over the members' summed support; support counts training documents at the node 
 below it) is reported, because a belief that always names the majority member is the
 baseline every gain must beat.
 
+Third block, gene-profile recovery (spec 2026-12-29-gene-profile-recovery-design):
+nodes selected blind to the links (>= 20 expected gene tokens, any gene), the share of
+their gene tokens on linked genes against a corpus-rate null and a swap null.
+
 Second count (single-disease gene testing): every kept node with a linked gene, the
 expected tokens its topic holds on those genes, whether its heaviest gene is one of
 them, and whether it is rare-tagged.
@@ -154,6 +158,83 @@ def topic_gene_tokens(run: Path, node_set: dict) -> tuple[dict, dict]:
     return {n: np.asarray(lam[n_bg + i]) - eta for i, n in enumerate(nodes)}, vmap
 
 
+def gene_frequencies(run: Path) -> np.ndarray:
+    """(V_gene,) each gene's share of all topics' expected gene tokens (background
+    included): the corpus-rate null's gene frequencies."""
+    man = json.loads((run / "manifest.json").read_text())
+    m = next(i for i, x in enumerate(man["domain_names"]) if "gene" in str(x).lower())
+    lam = np.asarray(np.load(run / "gated_pc_result.npz", mmap_mode="r")[f"lambda_{m}"])
+    col = (lam - lam.min()).sum(axis=0)
+    return col / col.sum()
+
+
+def recovery(kept, links: dict, tok: dict, vmap: dict, freq: np.ndarray, rare: set,
+             min_total: float = 20.0) -> list[dict]:
+    """Gene-profile recovery (spec 2026-12-29), per selected node. Selection is blind
+    to the links: the topic's total expected gene tokens >= `min_total`, and at least
+    one linked gene in the vocabulary. `share`: the topic's gene tokens on linked
+    genes; `top_linked`: its heaviest gene is linked; `best_rank`: 1 + the genes
+    with strictly more tokens than its best linked gene; `null_share`: the
+    corpus-rate null's share, `freq` summed over the linked genes."""
+    out = []
+    for n in sorted(kept):
+        if n not in tok:
+            continue
+        idx = sorted({vmap[g] for g in links.get(n, ()) if g in vmap})
+        row = tok[n]
+        total = float(row.sum())
+        if not idx or total < min_total:
+            continue
+        best = float(row[idx].max())
+        out.append({"node": n, "total": total, "share": float(row[idx].sum()) / total,
+                    "top_linked": int(np.argmax(row)) in set(idx),
+                    "best_rank": int((row > best).sum()) + 1,
+                    "null_share": float(freq[idx].sum()), "rare": n in rare,
+                    "linked_idx": idx})
+    return out
+
+
+def add_swap_null(recs: list[dict], tok: dict) -> None:
+    """Adds `swap_share` (the topic's share on another selected node's linked genes,
+    averaged over every other selected node) and `swap_top` (the fraction of those
+    gene sets holding the topic's heaviest gene). nan with one node."""
+    for r in recs:
+        row = tok[r["node"]]
+        total, top = float(row.sum()), int(np.argmax(row))
+        others = [o["linked_idx"] for o in recs if o is not r]
+        if not others:
+            r["swap_share"] = r["swap_top"] = float("nan")
+            continue
+        r["swap_share"] = float(np.mean([row[ix].sum() / total for ix in others]))
+        r["swap_top"] = float(np.mean([top in set(ix) for ix in others]))
+
+
+def recovery_lines(recs: list[dict]) -> list[str]:
+    def block(rs, label):
+        if not rs:
+            return [f"{label}: 0 nodes"]
+        sh = np.array([r["share"] for r in rs])
+        nu = np.array([r["null_share"] for r in rs])
+        sw = np.array([r.get("swap_share", float("nan")) for r in rs])
+        top = sum(r["top_linked"] for r in rs)
+        n = len(rs)
+        return [
+            f"{label}: {n} nodes · median share of gene tokens on linked genes "
+            f"{np.median(sh):.2f} · corpus null {np.median(nu):.2f} · swap null "
+            f"{np.nanmedian(sw) if np.isfinite(sw).any() else float('nan'):.2f}",
+            f"  beats the corpus null in {int((sh > nu).sum())}/{n} · beats the swap null "
+            f"in {int((sh > sw).sum())}/{n}",
+            f"  heaviest gene linked in {top}/{n} · expected under the corpus null "
+            f"{nu.sum():.1f} · under the swap null "
+            f"{np.nansum([r.get('swap_top', float('nan')) for r in rs]):.1f} · median rank "
+            f"of the best linked gene {np.median([r['best_rank'] for r in rs]):.0f}",
+        ]
+    rare = [r for r in recs if r["rare"]]
+    return ([f"gene-profile recovery, selected: {len(recs)} nodes (rare-tagged {len(rare)}; "
+             f"selection: >= 20 expected gene tokens, any gene, and a linked gene)"]
+            + block(recs, "all selected") + block(rare, "rare-tagged"))
+
+
 def qualify(umbs: dict, links: dict, support: dict, tok: dict, vmap: dict,
             min_tokens: float) -> list[dict]:
     """One record per umbrella: members, gene-linked members, members with carrier
@@ -240,6 +321,19 @@ def main(argv=None) -> int:
                      f"{int(r['direct'])}\t{r['linked_tokens']:.1f}\t{r['share']:.3f}\t"
                      f"{int(r['top_linked'])}\t{int(r['rare'])}\n")
     print(f"per-node list -> {sout} (workspace-internal)")
+    freq = gene_frequencies(a.run)
+    rrecs = recovery(kept, links, tok, vmap, freq, rare, 20.0)
+    add_swap_null(rrecs, tok)
+    print("\n".join(recovery_lines(rrecs)))
+    rout = a.run / a.out.replace("umbrellas", "recovery")
+    with open(rout, "w") as fh:
+        fh.write("node\tname\ttotal\tshare\tnull_share\tswap_share\ttop_linked\t"
+                 "best_rank\trare\n")
+        for r in rrecs:
+            fh.write(f"{r['node']}\t{names.get(r['node'], '')}\t{r['total']:.1f}\t"
+                     f"{r['share']:.3f}\t{r['null_share']:.3f}\t{r['swap_share']:.3f}\t"
+                     f"{int(r['top_linked'])}\t{r['best_rank']}\t{int(r['rare'])}\n")
+    print(f"per-node list -> {rout} (workspace-internal)")
     return 0
 
 

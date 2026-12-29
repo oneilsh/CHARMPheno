@@ -84,3 +84,42 @@ def test_single_nodes_count_evidence_on_linked_genes(tmp_path):
     assert not by["MONDO:3"]["evidenced"] and by["MONDO:3"]["direct"] is False
     lines = gu.single_lines(recs, 4, 20.0)
     assert "3 with a linked gene" in lines[0] and "linked genes: 1 (rare-tagged 1" in lines[1]
+
+
+def test_recovery_selects_blind_to_links_and_scores_against_both_nulls():
+    vmap = {100: 0, 200: 1, 300: 2, 400: 3}
+    freq = np.array([0.1, 0.2, 0.3, 0.4])
+    tok = {"A": np.array([30.0, 5.0, 5.0, 0.0]),     # 40 tokens, linked {100}: share .75
+           "B": np.array([2.0, 6.0, 10.0, 12.0]),    # 30 tokens, linked {200, 300}
+           "C": np.array([15.0, 0.0, 0.0, 0.0])}     # 15 tokens: not selected, though all linked
+    links = {"A": {100}, "B": {200, 300}, "C": {100}, "D": {100}}
+    recs = gu.recovery(["A", "B", "C", "D"], links, tok, vmap, freq, {"B"}, 20.0)
+    by = {r["node"]: r for r in recs}
+    assert set(by) == {"A", "B"}
+    a, b = by["A"], by["B"]
+    assert abs(a["share"] - 0.75) < 1e-12 and a["top_linked"] and a["best_rank"] == 1
+    assert abs(a["null_share"] - 0.1) < 1e-12
+    assert abs(b["share"] - 16 / 30) < 1e-12 and not b["top_linked"]
+    assert b["best_rank"] == 2 and abs(b["null_share"] - 0.5) < 1e-12 and b["rare"]
+    gu.add_swap_null(recs, tok)
+    assert abs(a["swap_share"] - 10 / 40) < 1e-12      # A's topic on B's genes
+    assert a["swap_top"] == 0.0                          # A's top gene (100) not in B's set
+    assert abs(b["swap_share"] - 2 / 30) < 1e-12 and b["swap_top"] == 0.0
+    lines = gu.recovery_lines(recs)
+    assert "selected: 2 nodes (rare-tagged 1;" in lines[0]
+    assert any("beats the corpus null in 2/2" in ln for ln in lines)
+    assert any("rare-tagged: 1 nodes" in ln for ln in lines)
+
+
+def test_swap_null_with_one_node_is_nan(tmp_path):
+    recs = gu.recovery(["A"], {"A": {100}}, {"A": np.array([25.0, 0.0])}, {100: 0, 200: 1},
+                       np.array([0.5, 0.5]), set(), 20.0)
+    gu.add_swap_null(recs, {"A": np.array([25.0, 0.0])})
+    assert np.isnan(recs[0]["swap_share"]) and np.isnan(recs[0]["swap_top"])
+    assert gu.recovery_lines(recs)      # no crash
+
+
+def test_gene_frequencies_are_shares_of_all_topics(tmp_path):
+    d, ns = _run(tmp_path, 30.0, 25.0)
+    f = gu.gene_frequencies(d)
+    assert abs(f.sum() - 1.0) < 1e-9 and f[0] > f[2]
