@@ -621,14 +621,36 @@ def test_widen_writes_the_descendant_code_map(tmp_path, monkeypatch, capsys):
         {"corpus_manifest": {"cdr": "proj.ds", "billing": "bill"}}))
     seen = {}
 
+    def fake_maps(vocab_cids, cdr, billing, **kw):
+        seen.update(maps=sorted(vocab_cids))
+        return [(101, 300)]                       # 101 maps to 300 (outside the vocab)
+
     def fake_pairs(vocab_cids, cdr, billing, **kw):
         seen.update(vocab=sorted(vocab_cids), cdr=cdr, billing=billing)
-        return [(100, 101), (200, 201), (100, 100)]
+        return [(100, 300), (200, 201), (100, 100)]
+    monkeypatch.setattr(ve, "bq_maps_to", fake_maps)
     monkeypatch.setattr(ve, "bq_descendant_pairs", fake_pairs)
     assert ve.main(["widen", str(run)]) == 0
-    assert seen == {"vocab": [100, 101, 200, 201], "cdr": "proj.ds", "billing": "bill"}
+    assert seen == {"maps": [100, 101, 200, 201], "vocab": [100, 101, 200, 201, 300],
+                    "cdr": "proj.ds", "billing": "bill"}
     lines = (run / ve.WIDEN_FILE).read_text().splitlines()
     assert lines[0] == "std_cid\tnode_cid"
-    assert sorted(lines[1:]) == ["101\t1000", "201\t2000"]
+    # 300 is below 100 (node 1000); 101 maps to 300, so it joins node 1000 too
+    assert sorted(lines[1:]) == ["101\t1000", "201\t2000", "300\t1000"]
     out = capsys.readouterr().out
-    assert "2 condition vocabulary codes" in out and "2 nodes" in out
+    assert "3 condition codes" in out and "2 nodes" in out
+
+
+def test_widen_code_map_adds_codes_that_map_to_an_excluded_code():
+    own = {10: {100}}
+    out = ve.widen_code_map(own, [(100, 101)], maps_to=[(900, 100), (901, 101), (902, 555)])
+    assert out == {10: {101, 900, 901}}           # 902 maps to a code no node holds
+
+
+def test_lineage_adds_every_members_kept_ancestors():
+    ns = {"nodes": ["A", "B", "C", "D", "X"],
+          "parents": [["A", []], ["B", ["A"]], ["C", ["B"]], ["D", ["B", "X"]], ["X", ["A"]]],
+          "support": []}
+    lin = ve.lineage(ns)
+    # umbrella B: its subtree + A + D's other parent X; umbrella A (children B, X): all
+    assert lin == {1: [1, 2, 3, 4, 5], 2: [1, 2, 3, 4, 5]}

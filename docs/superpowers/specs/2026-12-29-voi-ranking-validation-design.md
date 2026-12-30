@@ -94,8 +94,12 @@ pattern. That is an honest interpretability result, and the paper frames it that
   The model tables showed more specific codes for a member's own diagnosis among the top
   facts (SNOMED "hypertrophic obstructive cardiomyopathy" for hypertrophic
   cardiomyopathy; "hemoglobin SS disease" codes for sickle cell disease), which are
-  informative only because they are the diagnosis. `voi_eval.py widen` writes
-  `code_map_descendants.tsv`; `score` refuses without it (`--no-widen` overrides).
+  informative only because they are the diagnosis. Second step of the same amendment,
+  after the first widening missed some: also the codes that attest any kept Mondo
+  ancestor of a member (a coarser name for the member's own disease), and codes whose
+  "Maps to" standard equivalent is excluded. Codes of unrelated diseases (comorbidities)
+  stay candidates. `voi_eval.py widen` writes `code_map_descendants.tsv`; `score` refuses
+  without it (`--no-widen` overrides).
 
 ### Held-out information (one Spark pass over the train and test splits)
 

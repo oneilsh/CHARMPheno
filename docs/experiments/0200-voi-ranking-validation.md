@@ -48,7 +48,8 @@ The spec is normative; in short:
   qualifying training patients. The presence model uses L = 40, rho = 0.3. Excluded facts:
   the condition codes in 0197's code map (`code_map.tsv`) that attest the umbrella or any
   node below it, and (pre-score amendment, see the run log) every condition code the OMOP
-  concept hierarchy places below one of them.
+  concept hierarchy places below one of them, the codes of every kept Mondo ancestor of a
+  member, and codes whose "Maps to" standard equivalent is excluded.
 - **Qualifying patients:** label-year labels (closure on the fitted node set) in exactly
   one member's subtree, counted on a 25% sample of the training split and on the whole test
   split. Primary population: all of them. Secondary: incident at the umbrella, meaning no
@@ -169,6 +170,18 @@ tail -60 "$RUNS_DIR/0200-voi-ranking-validation/job_log.md"
   caught by design: codes above or beside the excluded ones (a generic "cardiomyopathy"
   is shared by all members and stays). Measurement, drug and gene facts cannot name a
   diagnosis and are unaffected.
+- 2026-12-30. Amendment, second step (still no test fact read). The first widening
+  (+333 condition vocabulary codes over all umbrellas) removed "hypertrophic obstructive
+  cardiomyopathy" but not the rest. A hierarchy check of the picks' members showed why:
+  "multiple congenital cysts of kidney" attests polycystic kidney disease, the Mondo parent
+  of autosomal dominant polycystic kidney disease (and is the SNOMED parent of its code);
+  the hemoglobin SS codes attest anemia and inherited hemoglobinopathy, Mondo ancestors of
+  sickle cell disease, whose code map holds only the hemoglobin SC codes; one
+  "hypertrophic cardiomyopathy" concept (40565500) has no hierarchy rows at all. Added:
+  exclude the codes of every kept ancestor of a member (`voi_eval.lineage`), and codes
+  whose "Maps to" target is excluded. Unrelated diagnoses (aortic dissection, sarcoidosis,
+  end-stage renal disease) stay candidates. Side finding, for aou-on-mondo upstream:
+  hemoglobin SS codes do not attest sickle cell disease in this mapping.
 - 2026-12-29. Proposed picks, confirmed by the examples file the maintainer writes (its
   sha256 is the first line of `voi_scores.tsv`). From the blind, unwidened model tables; the amendment changes which
   facts are candidates, not which umbrellas qualify): MONDO:0000426 autosomal dominant

@@ -77,6 +77,36 @@ def subtree(node_set):
     return out
 
 
+def lineage(node_set):
+    """{umbrella engine id: sorted engine ids whose attestation codes are excluded}: the
+    umbrella's subtree plus every kept ancestor of every member.
+
+    Why the ancestors: a code that attests a Mondo ancestor of a member names the member's
+    own disease at a coarser grain ("multiple congenital cysts of kidney" attests
+    polycystic kidney disease, the parent of autosomal dominant polycystic kidney disease;
+    the hemoglobin SS codes attest inherited hemoglobinopathy, the parent of sickle cell
+    disease). Codes of unrelated diseases (a comorbidity such as aortic dissection) stay
+    candidates. Kept ancestors stand in for Mondo's: the fitted DAG keeps Mondo's
+    ancestry among kept nodes. Exp 0200 pre-score amendment."""
+    kids = _children(node_set)
+    pars = {e: set() for e in kids}
+    for p, ks in kids.items():
+        for k in ks:
+            pars[k].add(p)
+
+    def anc(e):
+        seen, stack = set(), list(pars.get(e, ()))
+        while stack:
+            n = stack.pop()
+            if n not in seen:
+                seen.add(n)
+                stack.extend(pars.get(n, ()))
+        return seen
+    sub = subtree(node_set)
+    return {u: sorted(set(sub[u]).union(*(anc(m) for m in ms)))
+            for u, ms in umbrella_members(node_set).items()}
+
+
 def exclusions(own_idx, sub):
     """Vocab indices (domain 0) that attest any node in `sub` (the umbrella's subtree)."""
     out = set()
@@ -88,7 +118,7 @@ def exclusions(own_idx, sub):
 WIDEN_FILE = "code_map_descendants.tsv"   # the exp 0200 pre-score amendment
 
 
-def widen_code_map(own_by_node, pairs):
+def widen_code_map(own_by_node, pairs, maps_to=()):
     """{node_cid: {std_cid}}: the condition codes the OMOP concept hierarchy places below
     a node's attestation codes, that do not already attest that node.
 
@@ -98,7 +128,10 @@ def widen_code_map(own_by_node, pairs):
     crisis" under sickle cell disease) names the same diagnosis; left in, it ranks as an
     informative fact only because it IS the diagnosis. `pairs` are (ancestor, descendant)
     rows of `concept_ancestor` (a transitive closure, so one hop suffices); a descendant
-    of an attesting code joins every node that code attests. Exp 0200, decided before
+    of an attesting code joins every node that code attests. `maps_to` are (code,
+    standard code) "Maps to" rows: a code whose standard equivalent is now a node's
+    (non-standard concepts have no hierarchy rows; exp 0200 found a second "hypertrophic
+    cardiomyopathy" concept with none) joins that node too. Exp 0200, decided before
     `score` read any test fact."""
     by_anc = {}
     for node, stds in own_by_node.items():
@@ -109,6 +142,14 @@ def widen_code_map(own_by_node, pairs):
         for node in by_anc.get(int(a), ()):
             if int(d) not in own_by_node[node]:
                 out.setdefault(node, set()).add(int(d))
+    holders = {}
+    for node in own_by_node:
+        for c in set(own_by_node[node]) | out.get(node, set()):
+            holders.setdefault(c, set()).add(node)
+    for c, t in maps_to:
+        for node in holders.get(int(t), ()):
+            if int(c) not in own_by_node[node]:
+                out.setdefault(node, set()).add(int(c))
     return out
 
 
@@ -143,6 +184,30 @@ def bq_descendant_pairs(vocab_cids, cdr, billing, *, bq_bin="bq", batch=1000):
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             raise SystemExit(f"[voi-eval] bq query failed (batch {i // batch}): "
+                             f"{res.stderr.strip()}")
+        rdr = csv.reader(res.stdout.splitlines())
+        next(rdr, None)
+        out += [(int(r[0]), int(r[1])) for r in rdr if len(r) >= 2 and r[0].strip()]
+    return out
+
+
+def bq_maps_to(vocab_cids, cdr, billing, *, bq_bin="bq", batch=1000):
+    """(code, standard code) valid "Maps to" rows of `<cdr>.concept_relationship` for
+    `vocab_cids` (self-maps dropped). Targeted client-side `bq query`; a test seam."""
+    import csv
+    import subprocess
+    ids = sorted({int(c) for c in vocab_cids})
+    out = []
+    for i in range(0, len(ids), batch):
+        in_list = ",".join(str(c) for c in ids[i:i + batch])
+        sql = (f"SELECT concept_id_1, concept_id_2 FROM `{cdr}.concept_relationship` "
+               f"WHERE concept_id_1 IN ({in_list}) AND relationship_id = 'Maps to' "
+               f"AND concept_id_1 != concept_id_2 AND invalid_reason IS NULL")
+        cmd = [bq_bin, "--project_id", billing, "--format", "csv", "query",
+               "--use_legacy_sql=false", "--max_rows", "100000000", "--quiet", sql]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise SystemExit(f"[voi-eval] bq query failed (maps-to batch {i // batch}): "
                              f"{res.stderr.strip()}")
         rdr = csv.reader(res.stdout.splitlines())
         next(rdr, None)
@@ -749,10 +814,10 @@ def _model_tables(ctx, node_set, train_tot, test_tot):
     """{(umbrella, domain): model_table output} for every umbrella with >= 2 kept members
     (>= 20 test patients, `kept_members`) that have a profile. The prior is the kept
     members' qualifying TRAINING patients; excluded facts are the domain-0 attestation
-    codes of every node in the umbrella's subtree (widened by the concept hierarchy when
-    `WIDEN_FILE` is present). `test_tot` is the population's member
+    codes of every node in the umbrella's `lineage` (its subtree and every member's kept
+    ancestors), widened by the concept hierarchy when `WIDEN_FILE` is present. `test_tot` is the population's member
     totals: n_all for the all-patients population, n_incident for the incident one."""
-    umbs, sub = umbrella_members(node_set), subtree(node_set)
+    umbs, sub, lin = umbrella_members(node_set), subtree(node_set), lineage(node_set)
     out = {}
     for u, members in sorted(umbs.items()):
         tt = {m: test_tot.get((u, pos), 0) for pos, m in enumerate(members)}
@@ -761,7 +826,7 @@ def _model_tables(ctx, node_set, train_tot, test_tot):
             continue
         pos_of = {m: pos for pos, m in enumerate(members)}
         prior = {m: train_tot.get((u, pos_of[m]), 0) for m in kept}
-        excl0 = exclusions(_excl_idx(ctx), sub[u])
+        excl0 = exclusions(_excl_idx(ctx), lin[u])
         for d, lam in enumerate(ctx.lams):
             try:
                 tab = model_table(lam, ctx.sh["evidence"], ctx.n_bg, ctx.block, kept,
@@ -821,8 +886,8 @@ def _check_exclusions(ctx, node_set):
         raise SystemExit("[voi-eval] no attestation codes found in the code map "
                          "(code_map.tsv matched no condition vocabulary index): the "
                          "exclusions would be empty, refusing")
-    umbs, sub = umbrella_members(node_set), subtree(node_set)
-    n = sum(bool(exclusions(_excl_idx(ctx), sub[u])) for u in umbs)
+    umbs, lin = umbrella_members(node_set), lineage(node_set)
+    n = sum(bool(exclusions(_excl_idx(ctx), lin[u])) for u in umbs)
     line = f"umbrellas with at least one excluded code: {n} of {len(umbs)}"
     ex = getattr(ctx, "excl_idx", None)
     if ex is None:
@@ -1099,17 +1164,19 @@ def cmd_widen(run, bq_bin="bq", batch=1000):
     cm = json.loads((run / "manifest.json").read_text()).get("corpus_manifest", {})
     if not cm.get("cdr") or not cm.get("billing"):
         raise SystemExit("[voi-eval] widen: no cdr/billing in the run's manifest.json")
-    pairs = bq_descendant_pairs(vm0, cm["cdr"], cm["billing"], bq_bin=bq_bin, batch=batch)
-    extra = widen_code_map(own, pairs)
+    maps = bq_maps_to(vm0, cm["cdr"], cm["billing"], bq_bin=bq_bin, batch=batch)
+    pairs = bq_descendant_pairs(vm0 | {t for _, t in maps}, cm["cdr"], cm["billing"],
+                                bq_bin=bq_bin, batch=batch)
+    extra = widen_code_map(own, pairs, maps)
     with open(run / WIDEN_FILE, "w") as fh:
         fh.write("std_cid\tnode_cid\n")
         for node in sorted(extra):
             for c in sorted(extra[node]):
                 fh.write(f"{c}\t{node}\n")
     codes = {c for cs in extra.values() for c in cs}
-    print(f"[voi-eval] widen: {len(pairs)} concept_ancestor rows over {len(vm0)} condition "
-          f"vocabulary codes; {len(codes)} condition vocabulary codes added to the "
-          f"exclusions of {len(extra)} nodes -> {run / WIDEN_FILE}")
+    print(f"[voi-eval] widen: {len(maps)} 'Maps to' rows, {len(pairs)} concept_ancestor rows "
+          f"over {len(vm0)} condition vocabulary codes; {len(codes)} condition codes added "
+          f"to the exclusions of {len(extra)} nodes -> {run / WIDEN_FILE}")
     return 0
 
 
