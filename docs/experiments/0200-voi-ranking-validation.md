@@ -1,7 +1,7 @@
 ---
 id: 200
 slug: voi-ranking-validation
-status: running
+status: done
 model_class: readout
 # NOT A FIT. Re-reads the finished run 0197: a counting pass in the readout
 # (--voi-eval) and the value-of-information (VOI) tables and scores on the workspace VM
@@ -11,7 +11,7 @@ model_class: readout
 
 # 0200 — VOI ranking validation: do the topics rank the facts that separate sibling diseases?
 
-**Status:** running (step 1 done; the example pick is next). **Date:** 2026-12-29. **Run re-read:**
+**Status:** done (2026-12-30). See [Results](#results) and insight [0113](../insights/0113-topic-voi-ranks-held-out-information-in-conditions-drugs-and-measurements-but-genes-cannot-be-validated-and-diagnosis-codes-leak-past-the-code-map.md). **Date:** 2026-12-29. **Run re-read:**
 [0197](0197-background-corpus-init.md) (the configuration of record; Mondo 2026-06-02).
 **Spec:** [2026-12-29-voi-ranking-validation-design](../superpowers/specs/2026-12-29-voi-ranking-validation-design.md).
 **Plan:** [2026-12-29-voi-ranking-validation-plan](../superpowers/plans/2026-12-29-voi-ranking-validation-plan.md).
@@ -133,6 +133,78 @@ python3 analysis/cloud/voi_eval.py score \
 tail -60 "$RUNS_DIR/0200-voi-ranking-validation/job_log.md"
 ```
 
+## Results
+
+Scored 2026-12-30 at 0a76bf44 (`voi_eval.py score`, picks file sha256 in `voi_scores.tsv`),
+with the exclusions amended before scoring (run log). Pooled from the job log; per-pair
+scores and the worked examples stay in the 0197 run directory.
+
+**Coverage.** All qualifying patients: 2,312 (umbrella, domain) pairs scored, 1,789
+eligible (at least 10 candidate facts) over 577 umbrellas (54 rare-tagged), 883 nested-free.
+Incident: 1,788 scored, 1,299 eligible over 446 umbrellas (26 rare-tagged), 665 nested-free.
+
+**All qualifying patients, by domain** (eligible pairs; "> random" and "> frequency" are
+the share of pairs where the model's top 5 carry more held-out information):
+
+| domain | pairs | median Spearman (pairs > 0) | top 5 > random | top 5 > frequency | top 5 / oracle (median) | H1 | H2 |
+|---|--:|---|--:|--:|--:|---|---|
+| condition | 550 | 0.150 (494) | 501 (91%) | 372 (68%) | 0.39 | holds | holds |
+| drug | 562 | 0.171 (469) | 484 (86%) | 429 (76%) | 0.45 | holds | holds |
+| measurement | 577 | 0.127 (431) | 430 (75%) | 453 (79%) | 0.26 | holds | holds |
+| gene | 100 | −0.002 (50) | 41 (41%) | 50 (50%) | 0.29 | fails | fails |
+
+Nested-free pairs read the same (condition 0.154, drug 0.142, measurement 0.095, gene
+−0.068).
+
+**By majority share** (median Spearman, condition / drug / measurement): majority ≤ 0.5:
+0.189 / 0.267 / 0.204; 0.5–0.8: 0.175 / 0.186 / 0.140; > 0.8: 0.097 / 0.113 / 0.086. The
+ranking is best when the members are balanced; a dominant member shrinks it but does not
+remove it.
+
+**Rare-tagged umbrellas:** condition 47 pairs, Spearman 0.218, top 5 > random 44, >
+frequency 38; drug 50 pairs, 0.171, 40 and 40; measurement 54 pairs, 0.142, 38 and 45; gene
+1 pair.
+
+**Incident patients** (no attestation of the umbrella or below before the index): weaker
+but H1 and H2 hold in the three clinical domains. Condition 415 pairs, Spearman 0.087, >
+random 309 (74%), > frequency 221 (53%); drug 435, 0.066, 294 (68%), 248 (57%);
+measurement 446, 0.044, 272 (61%), 320 (72%). Gene: 3 eligible pairs (H1 holds, H2 does
+not; too few to read). Rare-tagged incident measurement is the one negative cell (26
+pairs, −0.018).
+
+**Worked examples** (MONDO:0000426 autosomal dominant disease, MONDO:0000591 intrinsic
+cardiomyopathy, MONDO:0006025 autosomal recessive disease). No row of any example clears
+the publication rule (every member × present/absent cell ≥ 20), so the examples are
+published as model tables, with the held-out validation carried by the pooled result.
+- Gene tables are model-only ("not validated": no gene fact clears the candidate floor in
+  any of the three): FBN1, PKD1, PKD2 lead autosomal dominant disease (Marfan syndrome vs
+  ADPKD); TTN (dilated), MYBPC3 and MYH7 (hypertrophic) lead intrinsic cardiomyopathy;
+  CFTR leads autosomal recessive disease. Below the top 1 to 3 the gene rows are diffuse
+  (for sickle cell disease possibly ancestry-linked; not checked).
+- Clinical tables read as care patterns and complications: aortic dissection, aneurysm,
+  scoliosis, warfarin and atenolol for Marfan syndrome; kidney transplant, end-stage
+  renal disease, cerebral aneurysm, tacrolimus for ADPKD; left bundle branch block,
+  spironolactone, sacubitril/valsartan, carvedilol for dilated cardiomyopathy; systolic
+  anterior motion of the mitral valve, sudden cardiac death, verapamil for hypertrophic;
+  asthma, eosinophils, sarcoidosis, prednisone, mepolizumab for restrictive (through the
+  topics of its descendants: pulmonary eosinophilia, cardiac sarcoidosis,
+  hypereosinophilic syndrome); hydroxyurea, reticulocytes, hemoglobin F, iron overload
+  for sickle cell disease; dornase alfa, pancreatic enzymes, tobramycin, secondary
+  diabetes for cystic fibrosis.
+- Caveat for the sickle cell example: in this mapping the sickle cell disease label is
+  attested by the hemoglobin SC codes only (run log), so that member is the HbSC group.
+
+**Reading.** On held-out patients, across every qualifying group of sibling diseases, the
+topics rank the facts that separate the siblings: the ranking agrees with held-out
+information in most groups and beats a frequency list in two thirds to four fifths of
+them, in conditions, drugs and measurements, including rare-tagged groups and (more
+weakly) patients not yet diagnosed at the umbrella. The model's top 5 carry a quarter to
+a half of the best achievable top 5. Genes cannot be validated this way: Mendelian carrier
+counts per group fall under the floor of 20, so the gene contrast stays a model-only
+illustration (with 0199's recovery result as its population-level support). The claim
+supported is the spec's narrow one ("the topics recognise what distinguishes sibling
+diseases"), partly through each disease's care pattern, not a test-ordering policy.
+
 ## Run log
 
 - 2026-12-29. Planned.
@@ -197,3 +269,6 @@ tail -60 "$RUNS_DIR/0200-voi-ranking-validation/job_log.md"
   facts are candidates, not which umbrellas qualify): MONDO:0000426 autosomal dominant
   disease (the gene example: FBN1, PKD1, PKD2 lead its gene table), MONDO:0000591
   intrinsic cardiomyopathy (rare-tagged), MONDO:0006025 autosomal recessive disease.
+- 2026-12-30. Scored (0a76bf44, on the workspace VM, no Spark). Picks confirmed as
+  proposed (`examples.tsv`: MONDO:0000426, MONDO:0000591, MONDO:0006025). Results above.
+  Done.
