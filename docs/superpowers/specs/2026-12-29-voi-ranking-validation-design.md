@@ -95,9 +95,10 @@ pattern. That is an honest interpretability result, and the paper frames it that
   facts (SNOMED "hypertrophic obstructive cardiomyopathy" for hypertrophic
   cardiomyopathy; "hemoglobin SS disease" codes for sickle cell disease), which are
   informative only because they are the diagnosis. Second step of the same amendment,
-  after the first widening missed some: also the codes that attest any kept Mondo
-  ancestor of a member (a coarser name for the member's own disease), and codes whose
-  "Maps to" standard equivalent is excluded. Codes of unrelated diseases (comorbidities)
+  after the first widening missed some: also the codes that attest a member's kept parents
+  (a member under a second parent is often coded by that parent's name), and codes whose
+  "Maps to" standard equivalent is excluded. Parents, not every ancestor: an all-ancestors
+  rule was tried and removed comorbidities held by broad ancestors (step 3). Codes of unrelated diseases (comorbidities)
   stay candidates. `voi_eval.py widen` writes `code_map_descendants.tsv`; `score` refuses
   without it (`--no-widen` overrides).
 

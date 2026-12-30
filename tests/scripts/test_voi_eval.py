@@ -647,10 +647,11 @@ def test_widen_code_map_adds_codes_that_map_to_an_excluded_code():
     assert out == {10: {101, 900, 901}}           # 902 maps to a code no node holds
 
 
-def test_lineage_adds_every_members_kept_ancestors():
-    ns = {"nodes": ["A", "B", "C", "D", "X"],
-          "parents": [["A", []], ["B", ["A"]], ["C", ["B"]], ["D", ["B", "X"]], ["X", ["A"]]],
+def test_lineage_adds_members_direct_parents_not_further_ancestors():
+    ns = {"nodes": ["R", "A", "B", "C", "D", "X", "Y"],
+          "parents": [["R", []], ["A", ["R"]], ["B", ["A"]], ["C", ["B"]],
+                      ["D", ["B", "X"]], ["X", ["Y"]], ["Y", ["R"]]],
           "support": []}
     lin = ve.lineage(ns)
-    # umbrella B: its subtree + A + D's other parent X; umbrella A (children B, X): all
-    assert lin == {1: [1, 2, 3, 4, 5], 2: [1, 2, 3, 4, 5]}
+    # umbrella B (3): subtree {B, C, D} + D's other parent X (6); not A, Y or R
+    assert lin[3] == [3, 4, 5, 6]

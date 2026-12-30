@@ -79,31 +79,24 @@ def subtree(node_set):
 
 def lineage(node_set):
     """{umbrella engine id: sorted engine ids whose attestation codes are excluded}: the
-    umbrella's subtree plus every kept ancestor of every member.
+    umbrella's subtree plus every member's kept parents.
 
-    Why the ancestors: a code that attests a Mondo ancestor of a member names the member's
-    own disease at a coarser grain ("multiple congenital cysts of kidney" attests
-    polycystic kidney disease, the parent of autosomal dominant polycystic kidney disease;
-    the hemoglobin SS codes attest inherited hemoglobinopathy, the parent of sickle cell
-    disease). Codes of unrelated diseases (a comorbidity such as aortic dissection) stay
-    candidates. Kept ancestors stand in for Mondo's: the fitted DAG keeps Mondo's
-    ancestry among kept nodes. Exp 0200 pre-score amendment."""
+    Why the parents: a member classified under a second parent is often coded by that
+    parent's name ("multiple congenital cysts of kidney" attests polycystic kidney disease,
+    a parent of autosomal dominant polycystic kidney disease; the hemoglobin SS codes
+    attest inherited hemoglobinopathy, a parent of sickle cell disease). Direct parents
+    only, not every ancestor: broad ancestors (kidney disease, cardiovascular disease)
+    hold the codes of unrelated diagnoses, and excluding them removed comorbidities such
+    as aortic dissection and end-stage renal disease (exp 0200, amendment step 3). A
+    generic code of the umbrella's own parent ("cardiomyopathy") stays: it names no
+    member."""
     kids = _children(node_set)
     pars = {e: set() for e in kids}
     for p, ks in kids.items():
         for k in ks:
             pars[k].add(p)
-
-    def anc(e):
-        seen, stack = set(), list(pars.get(e, ()))
-        while stack:
-            n = stack.pop()
-            if n not in seen:
-                seen.add(n)
-                stack.extend(pars.get(n, ()))
-        return seen
     sub = subtree(node_set)
-    return {u: sorted(set(sub[u]).union(*(anc(m) for m in ms)))
+    return {u: sorted(set(sub[u]).union(*(pars[m] for m in ms)))
             for u, ms in umbrella_members(node_set).items()}
 
 
@@ -815,7 +808,7 @@ def _model_tables(ctx, node_set, train_tot, test_tot):
     (>= 20 test patients, `kept_members`) that have a profile. The prior is the kept
     members' qualifying TRAINING patients; excluded facts are the domain-0 attestation
     codes of every node in the umbrella's `lineage` (its subtree and every member's kept
-    ancestors), widened by the concept hierarchy when `WIDEN_FILE` is present. `test_tot` is the population's member
+    parents), widened by the concept hierarchy when `WIDEN_FILE` is present. `test_tot` is the population's member
     totals: n_all for the all-patients population, n_incident for the incident one."""
     umbs, sub, lin = umbrella_members(node_set), subtree(node_set), lineage(node_set)
     out = {}

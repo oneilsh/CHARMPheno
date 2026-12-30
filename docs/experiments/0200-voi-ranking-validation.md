@@ -48,8 +48,8 @@ The spec is normative; in short:
   qualifying training patients. The presence model uses L = 40, rho = 0.3. Excluded facts:
   the condition codes in 0197's code map (`code_map.tsv`) that attest the umbrella or any
   node below it, and (pre-score amendment, see the run log) every condition code the OMOP
-  concept hierarchy places below one of them, the codes of every kept Mondo ancestor of a
-  member, and codes whose "Maps to" standard equivalent is excluded.
+  concept hierarchy places below one of them, the codes of each member's kept parents, and
+  codes whose "Maps to" standard equivalent is excluded.
 - **Qualifying patients:** label-year labels (closure on the fitted node set) in exactly
   one member's subtree, counted on a 25% sample of the training split and on the whole test
   split. Primary population: all of them. Secondary: incident at the umbrella, meaning no
@@ -182,6 +182,16 @@ tail -60 "$RUNS_DIR/0200-voi-ranking-validation/job_log.md"
   whose "Maps to" target is excluded. Unrelated diagnoses (aortic dissection, sarcoidosis,
   end-stage renal disease) stay candidates. Side finding, for aou-on-mondo upstream:
   hemoglobin SS codes do not attest sickle cell disease in this mapping.
+- 2026-12-30. Amendment, step 3 (still no test fact read). The all-ancestors rule removed
+  every leak found (+574 condition vocabulary codes over all umbrellas; 855 of 855
+  umbrellas with an excluded code) but overshot: broad kept ancestors (kidney disease,
+  cardiovascular disease) hold the codes of unrelated diagnoses, so aortic dissection,
+  aortic aneurysm, scoliosis, end-stage renal disease and cerebral aneurysm left the
+  autosomal dominant disease table. Decision (maintainer): exclude the codes of each
+  member's direct kept parents, not every ancestor. This still covers the leaks found
+  (polycystic kidney disease and inherited hemoglobinopathy are direct parents of the
+  members concerned). Generic "cardiomyopathy" (the umbrella's own parent) returns as a
+  candidate: an unspecified code that names no member.
 - 2026-12-29. Proposed picks, confirmed by the examples file the maintainer writes (its
   sha256 is the first line of `voi_scores.tsv`). From the blind, unwidened model tables; the amendment changes which
   facts are candidates, not which umbrellas qualify): MONDO:0000426 autosomal dominant
